@@ -14,6 +14,7 @@ while the module is in alpha.
 
 - A validation party is of one faction, the one whose free characters make more whole parties; with many parallel parties the pool used to mix factions, and the other faction's members attacked NPCs the run needs (Shadowfang Keep: the prisoner who opens the courtyard door).
 - A session a player started waits up to 15 minutes for its player who is dead, offline, out of the group or too far, instead of ending after the two recovery windows (two minutes by default, which ran on through the party's own wipe recovery while the player walked back from the graveyard).
+- A session a player started waits up to 15 minutes for its player who is dead, offline or too far (not for one who left the group), instead of ending after the two recovery windows (two minutes by default, which ran on through the party's own wipe recovery while the player walked back from the graveyard).
 
 ## [0.16.1-alpha] - 2026-11-16
 
