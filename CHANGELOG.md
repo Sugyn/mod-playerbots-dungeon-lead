@@ -9,6 +9,7 @@ while the module is in alpha.
 ### Changed
 
 - Built and tested against AzerothCore `45aabaa60` (mod-playerbots fork, branch `Playerbot`) and mod-playerbots `86d1a19c7`; no source change was needed.
+
 ### Fixed
 
 - A validation party is of one faction, the one whose free characters make more whole parties; with many parallel parties the pool used to mix factions, and the other faction's members attacked NPCs the run needs (Shadowfang Keep: the prisoner who opens the courtyard door).
