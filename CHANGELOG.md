@@ -11,7 +11,7 @@ while the module is in alpha.
 - Built and tested against AzerothCore `45aabaa60` (mod-playerbots fork, branch `Playerbot`) and mod-playerbots `86d1a19c7`; no source change was needed.
 ### Fixed
 
-- A validation party is of one faction: its members take the tank's faction only (the tank takes the faction with more free characters). With many parallel parties the pool used to fill up with the other faction, whose members attacked faction NPCs the run needs (Shadowfang Keep: the prisoner who opens the courtyard door).
+- A validation party is of one faction, the one whose free characters make more whole parties; with many parallel parties the pool used to mix factions, and the other faction's members attacked NPCs the run needs (Shadowfang Keep: the prisoner who opens the courtyard door).
 
 ## [0.16.1-alpha] - 2026-11-16
 
