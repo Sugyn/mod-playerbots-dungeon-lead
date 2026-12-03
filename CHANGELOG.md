@@ -6,6 +6,8 @@ while the module is in alpha.
 
 ## [Unreleased]
 
+## [0.17.0-alpha] - 2026-12-03
+
 ### Added
 
 - `AiPlayerbot.DungeonLead.QueueAutoStart` (off by default): a dungeon-finder group with a real player and a bot tank is led by the bot tank (session origin `queue`). When the route ends the leader hands the lead back; the bots leave the group a little after the dungeon finder reports the dungeon finished, so a route that ends short of the dungeon's end (a partly modeled dungeon) leaves the party in place and says what is not covered. A group in which a session has run - started by anyone, also one the player stopped - is not started again by the queue start in that dungeon instance; this is remembered per group and instance until the server restarts. The `queue_run_end` and `queue_breakup` telemetry events record how the run ended (route outcome and scope, the dungeon finder's state) and the bots' break-up.
