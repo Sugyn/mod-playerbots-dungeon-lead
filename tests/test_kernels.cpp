@@ -2160,6 +2160,9 @@ namespace
               "samples, diagnostics and re-pathing in place do not");
         Check(!LivenessCountsEvent("player_absence_start") && !LivenessCountsEvent("player_absence_end"),
               "the player's comings and goings are not the leader's progress");
+        Check(!LivenessCountsEvent("sim_player") && !LivenessCountsEvent("queue_run_end") &&
+                  !LivenessCountsEvent("queue_breakup"),
+              "what the simulated player and the queue start write on their own clocks is not the leader's progress");
         Check(!LivenessApplies(LeadState::Travelling, false, true), "not a wait at a door or for an event");
         Check(!LivenessApplies(LeadState::Combat, false, false) && !LivenessApplies(LeadState::BossCombat, false, false),
               "not a fight: that has its own watch (FightWatchApplies)");
@@ -2701,6 +2704,128 @@ namespace
         Check(PartiesLeft(plenty, need, 0) == 0, "no classes: no parties");
     }
 
+    void TestSimPlayer()
+    {
+        Check(ChooseSimAction(0, false) == SimAction::Lag, "lowest draws: lag");
+        Check(ChooseSimAction(60, false) == SimAction::Still, "then stand still");
+        Check(ChooseSimAction(110, false) == SimAction::Away, "then away");
+        Check(ChooseSimAction(140, false) == SimAction::Die, "then die");
+        Check(ChooseSimAction(160, false) == SimAction::Logout, "then log out");
+        Check(ChooseSimAction(175, false) == SimAction::Leave, "then leave the group");
+        Check(ChooseSimAction(178, false) == SimAction::Follow, "most draws: play along");
+        Check(ChooseSimAction(0, true) == SimAction::Follow, "no lagging off in a fight");
+        Check(ChooseSimAction(160, true) == SimAction::Follow, "no logout in a fight");
+        Check(ChooseSimAction(140, true) == SimAction::Die, "dying in a fight is fine");
+        // at the default scale every absence stays under two minutes, below any session bound for a missing player
+        for (SimAction a : {SimAction::Lag, SimAction::Still, SimAction::Away, SimAction::Die, SimAction::Logout})
+            Check(SimActionMs(a, 999) < 120000 && SimActionMs(a, 999, 100) < 120000,
+                  "at the default scale an absence stays under two minutes");
+        // the default scale reproduces the unscaled durations exactly (earlier seeds replay as before)
+        {
+            struct Range { SimAction a; uint32_t lo, hi; };
+            bool same = true;
+            for (Range r : {Range{SimAction::Lag, 20000, 60000}, Range{SimAction::Still, 10000, 30000},
+                            Range{SimAction::Away, 30000, 90000}, Range{SimAction::Die, 15000, 50000},
+                            Range{SimAction::Logout, 30000, 90000}})
+                for (uint32_t roll = 0; roll < 1000; ++roll)
+                    same = same && SimActionMs(r.a, roll) == r.lo + (r.hi - r.lo) * roll / 1000 &&
+                           SimActionMs(r.a, roll, 100) == SimActionMs(r.a, roll);
+            Check(same, "scale 100 gives the original durations for every draw");
+        }
+        Check(SimActionMs(SimAction::Logout, 0, 600) == 180000 && SimActionMs(SimAction::Away, 999, 600) < 540000,
+              "scale 600: logouts of 3 to 9 minutes");
+        Check(SimActionMs(SimAction::Logout, 999, 1200) > 15 * 60 * 1000, "scale 1200: an absence can pass 15 minutes");
+        Check(SimActionMs(SimAction::Die, 0, 1200) == 180000, "the death wait scales too");
+        Check(SimActionMs(SimAction::Lag, 0, 50) == 20000, "a scale below 100 plays as 100");
+        Check(SimActionMs(SimAction::Lag, 0, 100000) == 20000 * 20, "a scale above the maximum plays as the maximum");
+        Check(SimActionMs(SimAction::Follow, 500, 600) == 0, "playing along has no duration at any scale");
+        Check(ClampSimAbsenceScale(0) == 100 && ClampSimAbsenceScale(600) == 600 && ClampSimAbsenceScale(5000) == 2000,
+              "absence scale bounds");
+        Check(SimActionMs(SimAction::Lag, 0) == 20000 && SimActionMs(SimAction::Follow, 500) == 0, "durations");
+        Check(kSimDecideMs == 60000, "the script decides once a minute");
+        Check(kSimChances[0] + kSimChances[1] + kSimChances[2] + kSimChances[3] + kSimChances[4] + kSimChances[5] == 178,
+              "the script's chances (per mille) add up to what the draws above rely on");
+        Check(RouteSimEvent(true, true) == SimEventRoute::Write && RouteSimEvent(true, false) == SimEventRoute::Write,
+              "an event whose session leader resolves is written");
+        Check(RouteSimEvent(false, true) == SimEventRoute::Hold,
+              "an event while the session exists but its leader does not resolve is held");
+        Check(RouteSimEvent(false, false) == SimEventRoute::LogOnly, "an event outside any session is only logged");
+        Check(!SimEventHoldExpired(kSimEventHoldMs - 1) && SimEventHoldExpired(kSimEventHoldMs),
+              "a held event is dropped after its bound");
+    }
+
+    void TestQueueStart()
+    {
+        QueueStartFacts f;
+        f.lfgGroup = f.inDungeon = f.routeKnown = f.playerPresent = f.tankBotReady = true;
+        Check(DecideQueueStart(f) == QueueStart::Start, "a queue group with a player and a bot tank inside: start");
+        QueueStartFacts g = f;
+        g.lfgGroup = false;
+        Check(DecideQueueStart(g) == QueueStart::Nothing, "not a dungeon-finder group: nothing");
+        g = f;
+        g.playerPresent = false;
+        Check(DecideQueueStart(g) == QueueStart::Nothing, "bots only: nothing (the canary's business)");
+        g = f;
+        g.tankIsPlayer = true;
+        Check(DecideQueueStart(g) == QueueStart::PlayerTanks, "the player tanks: the module does nothing");
+        g = f;
+        g.routeKnown = false;
+        Check(DecideQueueStart(g) == QueueStart::NotSupported, "unsupported dungeon: a message");
+        g = f;
+        g.tankBotReady = false;
+        Check(DecideQueueStart(g) == QueueStart::Wait, "the tank not in yet: wait");
+        g = f;
+        g.inCombat = true;
+        Check(DecideQueueStart(g) == QueueStart::Wait, "a fight on: wait");
+        g = f;
+        g.sessionRunning = true;
+        Check(DecideQueueStart(g) == QueueStart::SessionSeen, "a session of any origin runs: seen, never started over");
+        g.inDungeon = false;
+        Check(DecideQueueStart(g) == QueueStart::Nothing, "a session while the player is outside: nothing to remember");
+        g = f;
+        g.sessionRunning = true;
+        g.tankIsPlayer = true;
+        Check(DecideQueueStart(g) == QueueStart::SessionSeen, "a running session wins over the player tank");
+        g = f;
+        g.tankIsPlayer = true;
+        g.routeKnown = false;
+        Check(DecideQueueStart(g) == QueueStart::PlayerTanks,
+              "the player tanks in a dungeon without a route: the player's business, no message");
+        g.tankBotReady = false;
+        g.inCombat = true;
+        Check(DecideQueueStart(g) == QueueStart::PlayerTanks, "the player tanking wins over waiting too");
+        g = f;
+        g.routeKnown = false;
+        g.tankBotReady = false;
+        Check(DecideQueueStart(g) == QueueStart::NotSupported, "no route: said at once, whether or not the tank is in");
+        g = f;
+        g.inDungeon = false;
+        Check(DecideQueueStart(g) == QueueStart::Nothing, "still outside: nothing");
+        Check(SessionRequestedByPlayer(true, false), "a queue session is a player's session (waits for its player)");
+
+        Check(SessionHoldsCanarySlot(true, true, false), "an auto-canary session holds a slot");
+        Check(SessionHoldsCanarySlot(false, true, true), "a validation session with a simulated player holds a slot");
+        Check(!SessionHoldsCanarySlot(false, true, false), "a real player's own test run holds no slot");
+        Check(!SessionHoldsCanarySlot(false, false, true), "a simulated player's plain session holds no slot");
+        Check(!SessionHoldsCanarySlot(false, false, false), "a real player's session holds no slot");
+        Check(std::string(ToString(QueueRunEnd::Finished)) == "finished" &&
+                  std::string(ToString(QueueRunEnd::RouteDone)) == "route_done" &&
+                  std::string(ToString(QueueRunEnd::ModelDone)) == "model_done" &&
+                  std::string(ToString(QueueRunEnd::RouteEnded)) == "route_ended",
+              "queue run end names (telemetry)");
+        Check(!QueuedPartyStale(true, 1000, 300000), "a queued party with a leased tank holds its slot");
+        Check(QueuedPartyStale(false, 1000, 300000), "a queued party whose tank was released holds no slot");
+        Check(kQueueBreakupDelayMs == 30000, "the bots leave 30 s after the dungeon is reported finished");
+        Check(QueuedPartyStale(true, 300000, 300000), "a queued party past its bound holds no slot");
+        Check(DecideQueueRunEnd(true, true, true) == QueueRunEnd::Finished, "finder finished, full route done: the dungeon is done");
+        Check(DecideQueueRunEnd(true, true, false) == QueueRunEnd::Finished, "finder finished, partial model done: the finder decides");
+        Check(DecideQueueRunEnd(true, false, true) == QueueRunEnd::Finished, "finder finished although the route fell short: done");
+        Check(DecideQueueRunEnd(false, true, true) == QueueRunEnd::RouteDone, "full route done, finder not finished: stay");
+        Check(DecideQueueRunEnd(false, true, false) == QueueRunEnd::ModelDone, "partial model done, finder not finished: stay, say what is not covered");
+        Check(DecideQueueRunEnd(false, false, true) == QueueRunEnd::RouteEnded, "route ended short, finder not finished: stay");
+        Check(DecideQueueRunEnd(false, false, false) == QueueRunEnd::RouteEnded, "partial route ended short: stay");
+    }
+
     void TestLeaderOffGround()
     {
         Check(!LeaderOffGround(false, false), "height lookup finds the ground under the leader");
@@ -2986,6 +3111,8 @@ int main()
     TestMasterGate();
     TestLeaderOffGround();
     TestPartyTeam();
+    TestQueueStart();
+    TestSimPlayer();
     TestRunBack();
     TestLivenessWaitsForPlayer();
     TestFightWatch();

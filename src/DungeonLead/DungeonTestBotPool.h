@@ -11,6 +11,7 @@
 
 #include "Common.h"
 #include "SharedDefines.h"
+#include "ObjectGuid.h"
 
 #include <string>
 #include <vector>
@@ -105,6 +106,9 @@ namespace DungeonLead
     // Parties formed by RunTestParty() still assembling (session not started yet). Counted in the
     // shared canary concurrency budget like a running session.
     uint32 PendingTestPartyCount();
+
+    // Whether `guid` is a character this pool holds a lease on.
+    bool IsTestBotLeased(ObjectGuid guid);
 
     // Human-readable dump of every currently-tracked lease and its state.
     std::string TestBotPoolStatus();

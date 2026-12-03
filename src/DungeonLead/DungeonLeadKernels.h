@@ -609,12 +609,14 @@ namespace DungeonLeadKernel
     // 5 s); a longer gap was a fight or a recovery.
     constexpr uint32_t kEventWaitGapMs = 15000;
     // Events that say nothing has moved on do not count as progress: diagnostics, position samples
-    // and path decisions of a leader that stands (or re-paths) in place, and the player's comings
-    // and goings. Movement counts on its own.
+    // and path decisions of a leader that stands (or re-paths) in place, the player's comings and
+    // goings, and what the test tool's simulated player and the queue start write on their own
+    // clocks. Movement counts on its own.
     inline bool LivenessCountsEvent(std::string_view event)
     {
         return event != "walk_blocked" && event != "position_sample" && event != "path_decision" &&
-               event != "player_absence_start" && event != "player_absence_end";
+               event != "player_absence_start" && event != "player_absence_end" &&
+               event != "sim_player" && event != "queue_run_end" && event != "queue_breakup";
     }
     // A wait that is bounded on its own: an interaction in progress or issued, or a step's event
     // wait that ticked within kEventWaitGapMs.
@@ -2791,6 +2793,211 @@ namespace DungeonLeadKernel
         if (!partiesAlliance && !partiesHorde)
             return 2;
         return partiesAlliance >= partiesHorde ? 0 : 1;
+    }
+
+    // ---- Simulated player (test tool) -------------------------------------------------------
+    // What the simulated player of a validation party does next. Once a minute the script draws a
+    // number in [0, 1000) and picks an action with these chances (per mille); the durations keep
+    // every absence under two minutes at the default absence scale - below the shortest bound a
+    // session sets for a missing real player (the recovery abort after act + escalate, 120 s by
+    // default; a session that waits for its player waits longer) - so a scripted absence does not
+    // end the run, except leaving the group, which ends it as it would for a player. The absence
+    // scale of the test tool stretches the durations to exercise those bounds on purpose.
+    enum class SimAction : uint8_t
+    {
+        Follow,   // plays along (its own follow and class AI)
+        Lag,      // stays behind for a while
+        Still,    // stands still briefly
+        Away,     // marked away (AFK) and standing
+        Die,      // dies; comes back after a while (accepts a resurrection)
+        Logout,   // logs out and back in
+        Leave,    // leaves the group (ends the run)
+    };
+
+    inline char const* ToString(SimAction a)
+    {
+        switch (a)
+        {
+            case SimAction::Follow: return "follow";
+            case SimAction::Lag:    return "lag";
+            case SimAction::Still:  return "still";
+            case SimAction::Away:   return "away";
+            case SimAction::Die:    return "die";
+            case SimAction::Logout: return "logout";
+            case SimAction::Leave:  return "leave";
+        }
+        return "?";
+    }
+
+    constexpr uint32_t kSimDecideMs = 60000;
+    // per mille per decision, in this order: lag, still, away, die, logout, leave
+    constexpr uint32_t kSimChances[6] = {60, 50, 30, 20, 15, 3};
+
+    inline SimAction ChooseSimAction(uint32_t roll, bool partyInCombat)
+    {
+        uint32_t edge = 0;
+        SimAction const order[6] = {SimAction::Lag, SimAction::Still, SimAction::Away,
+                                    SimAction::Die, SimAction::Logout, SimAction::Leave};
+        for (int i = 0; i < 6; ++i)
+        {
+            edge += kSimChances[i];
+            if (roll < edge)
+            {
+                // a player does not walk away or log out in the middle of a fight
+                if (partyInCombat && order[i] != SimAction::Die)
+                    return SimAction::Follow;
+                return order[i];
+            }
+        }
+        return SimAction::Follow;
+    }
+
+    // Where a simulated player's event goes: into its session's record when the session's leader can be
+    // resolved right now, held for a while when the session still exists but its leader cannot be
+    // resolved at this instant (the leader's AI is momentarily gone), logged only when no session
+    // exists. A held event is written as soon as the leader resolves, and dropped (logged) after the
+    // bound below.
+    enum class SimEventRoute : uint8_t
+    {
+        Write,
+        Hold,
+        LogOnly,
+    };
+
+    constexpr uint32_t kSimEventHoldMs = 60000;
+    constexpr uint32_t kSimEventHoldMax = 16;
+
+    inline SimEventRoute RouteSimEvent(bool leaderResolved, bool sessionExists)
+    {
+        return leaderResolved ? SimEventRoute::Write : sessionExists ? SimEventRoute::Hold : SimEventRoute::LogOnly;
+    }
+
+    inline bool SimEventHoldExpired(uint32_t heldMs)
+    {
+        return heldMs >= kSimEventHoldMs;
+    }
+
+    // The test tool's absence scale (AiPlayerbot.DungeonLead.ValidationSimAbsenceScale), in percent of
+    // the durations below: 100 = as drawn (the default, and what earlier seeds reproduce); more
+    // stretches every action's duration, so a campaign can exercise absences of several minutes.
+    // Never below 100: the script does not play shorter than its own base.
+    constexpr uint32_t kSimAbsenceScaleMin = 100;
+    constexpr uint32_t kSimAbsenceScaleMax = 2000;
+
+    inline uint32_t ClampSimAbsenceScale(uint32_t scalePct)
+    {
+        return scalePct < kSimAbsenceScaleMin ? kSimAbsenceScaleMin
+               : scalePct > kSimAbsenceScaleMax ? kSimAbsenceScaleMax : scalePct;
+    }
+
+    // How long an action lasts, from a second draw in [0, 1000): min + draw spread over the range,
+    // then scaled. At the default scale (100) the durations are 10 s to 90 s - below the shortest
+    // bound a session sets for a missing player; a larger scale deliberately exceeds it.
+    inline uint32_t SimActionMs(SimAction a, uint32_t roll, uint32_t scalePct = kSimAbsenceScaleMin)
+    {
+        uint32_t lo = 0, hi = 0;
+        switch (a)
+        {
+            case SimAction::Lag:    lo = 20000; hi = 60000; break;
+            case SimAction::Still:  lo = 10000; hi = 30000; break;
+            case SimAction::Away:   lo = 30000; hi = 90000; break;
+            case SimAction::Die:    lo = 15000; hi = 50000; break;
+            case SimAction::Logout: lo = 30000; hi = 90000; break;
+            default: return 0;
+        }
+        uint32_t const base = lo + (hi - lo) * (roll % 1000) / 1000;
+        uint32_t const scale = ClampSimAbsenceScale(scalePct);
+        return scale == kSimAbsenceScaleMin ? base : uint32_t(uint64_t(base) * scale / 100);
+    }
+
+    // ---- Start from the dungeon queue (AiPlayerbot.DungeonLead.QueueAutoStart) ---------------
+    struct QueueStartFacts
+    {
+        bool lfgGroup = false;         // a group the dungeon finder formed
+        bool inDungeon = false;        // the player is inside the group's dungeon
+        bool routeKnown = false;       // the module has a route for it
+        bool playerPresent = false;    // at least one real player (or simulated player) in the group
+        bool tankIsPlayer = false;     // the group's tank is a real player
+        bool tankBotReady = false;     // a bot tank is in the dungeon with the player
+        bool sessionRunning = false;   // someone in the group already leads a session
+        bool inCombat = false;
+    };
+
+    enum class QueueStart : uint8_t
+    {
+        Nothing,        // not a dungeon-finder group with a player in its dungeon
+        SessionSeen,    // a session of any origin leads the group: the queue start never starts one there
+        Wait,           // not yet: the tank is not in, or a fight is on
+        Start,          // the bot tank leads the run (origin queue)
+        PlayerTanks,    // the player is the tank: they lead, the module does nothing
+        NotSupported,   // no route for this dungeon: one short message to the party
+    };
+
+    inline QueueStart DecideQueueStart(QueueStartFacts const& f)
+    {
+        if (!f.lfgGroup || !f.playerPresent || !f.inDungeon)
+            return QueueStart::Nothing;
+        if (f.sessionRunning)
+            return QueueStart::SessionSeen;
+        if (f.tankIsPlayer)
+            return QueueStart::PlayerTanks;
+        if (!f.routeKnown)
+            return QueueStart::NotSupported;
+        if (!f.tankBotReady || f.inCombat)
+            return QueueStart::Wait;
+        return QueueStart::Start;
+    }
+
+    // Whether a running session takes one of the CanaryMaxConcurrent slots: an auto-canary session
+    // always does; a test session does when its master is a simulated player (a validation party,
+    // however it was started). A real player's own `startdungeon test` never does.
+    inline bool SessionHoldsCanarySlot(bool autoCanaryOrigin, bool testMode, bool masterIsSimulated)
+    {
+        return autoCanaryOrigin || (testMode && masterIsSimulated);
+    }
+
+    // A validation party waiting in the dungeon finder holds a concurrency slot only while its tank is
+    // still leased and it has not waited past the bound; a released or timed-out party holds none.
+    inline bool QueuedPartyStale(bool tankLeased, uint32_t waitedMs, uint32_t timeoutMs)
+    {
+        return !tankLeased || waitedMs >= timeoutMs;
+    }
+
+    // After the dungeon finder reports a queue session's dungeon finished, the bots leave the group
+    // after this long (the player has the loot window and the dungeon finder's teleport out).
+    constexpr uint32_t kQueueBreakupDelayMs = 30000;
+
+    // How the end of a queue session's route is told and handled. The bots leave the group only when
+    // the dungeon finder itself reports the dungeon finished: a route that ends short of the
+    // dungeon's real end (a partial model, a mandatory stop that failed) or ends before the finder
+    // credits the last boss leaves the party in place with the lead handed back.
+    enum class QueueRunEnd : uint8_t
+    {
+        Finished,       // the finder reports the dungeon finished: thank, hand back, bots leave later
+        RouteDone,      // the whole dungeon is modeled and its route done, the finder does not show it finished yet
+        ModelDone,      // the modeled route is done, parts of the dungeon are not modeled
+        RouteEnded,     // the route ended short: a mandatory stop failed or nothing could be checked
+    };
+
+    inline char const* ToString(QueueRunEnd e)
+    {
+        switch (e)
+        {
+            case QueueRunEnd::Finished:  return "finished";
+            case QueueRunEnd::RouteDone: return "route_done";
+            case QueueRunEnd::ModelDone: return "model_done";
+            case QueueRunEnd::RouteEnded: return "route_ended";
+        }
+        return "?";
+    }
+
+    inline QueueRunEnd DecideQueueRunEnd(bool finderFinished, bool routeComplete, bool fullScope)
+    {
+        if (finderFinished)
+            return QueueRunEnd::Finished;
+        if (!routeComplete)
+            return QueueRunEnd::RouteEnded;
+        return fullScope ? QueueRunEnd::RouteDone : QueueRunEnd::ModelDone;
     }
 }
 

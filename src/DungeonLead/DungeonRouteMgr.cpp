@@ -22,6 +22,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <utility>
 
 void DungeonRouteMgr::Load()
 {
@@ -218,8 +219,28 @@ DungeonLeadState& DungeonRouteMgr::State(ObjectGuid guid)
 
 void DungeonRouteMgr::ResetState(ObjectGuid guid)
 {
+    RunEndObserver observer;
+    DungeonRunTag tag;
+    {
+        std::lock_guard<std::mutex> lock(mtx);
+        auto it = states.find(guid);
+        if (it == states.end())
+            return;
+        if (queueRunObserver && it->second.origin == DungeonLeadSessionOrigin::Queue)
+        {
+            observer = queueRunObserver;
+            tag = MakeRunTag(it->second);
+        }
+        states.erase(it);
+    }
+    if (observer)
+        observer(guid, tag);
+}
+
+void DungeonRouteMgr::SetQueueRunObserver(RunEndObserver observer)
+{
     std::lock_guard<std::mutex> lock(mtx);
-    states.erase(guid);
+    queueRunObserver = std::move(observer);
 }
 
 void DungeonRouteMgr::ResetRouteProgress(ObjectGuid guid)
@@ -407,6 +428,7 @@ char const* ToString(DungeonLeadSessionOrigin v)
     {
         case DungeonLeadSessionOrigin::Manual:     return "manual";
         case DungeonLeadSessionOrigin::AutoCanary: return "auto_canary";
+        case DungeonLeadSessionOrigin::Queue:      return "queue";
     }
     return "unknown";
 }
