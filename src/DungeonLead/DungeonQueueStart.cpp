@@ -13,6 +13,7 @@
 #include "DungeonLeadKernels.h"
 #include "DungeonRouteMgr.h"
 #include "DungeonSimPlayer.h"
+#include "DungeonTelemetryV2.h"
 #include "Group.h"
 #include "GroupMgr.h"
 #include "LFGMgr.h"
