@@ -265,6 +265,7 @@ struct DungeonLeadState
     // where the talk step's NPC was last seen and since when it hasn't moved
     float talkNpcX = 0.f, talkNpcY = 0.f;
     uint32 talkNpcStillSince = 0;
+    bool talkGoneTold = false;  // the talk step's wait for an NPC that is not alive was reported
     // The use/talk action (cast/Use/gossip select) was issued for the current step and we
     // are now waiting for its real effect to be observed, not re-issuing it every tick. Cleared by
     // ResetStepState()/AdvanceStep() like every other per-step field.
@@ -347,6 +348,12 @@ struct DungeonLeadState
     uint32 lastEventTs = 0;         // getMSTime() of this session's last v2 event
     uint32 livenessMoveTs = 0;      // last time the leader moved kLivenessMoveYd from the mark below
     float livenessX = 0.f, livenessY = 0.f, livenessZ = 0.f;
+    // Fight watch (DungeonLeadKernel::FightWatchApplies): the last event that says a fight moved on
+    // (FightCountsEvent: a kill), the last time the enemies holding it lost health (FightDamageProgress)
+    // and that function's mark. All restart while the fight is not watched.
+    uint32 fightEventTs = 0;
+    uint32 fightDamageTs = 0;
+    DungeonLeadKernel::FightHealthMark fightHealth;
     uint32 walkBlockedSince = 0;    // Travelling, but the leader's combat flag keeps the walk idle
     uint32 walkBlockedReportTs = 0; // last walk_blocked event (0 = none in this episode)
     std::map<uint64, uint8> stragglerBrought;  // times each bot was brought to the leader (recovery escalation)
@@ -484,6 +491,16 @@ struct DungeonLeadState
         announcedStep = -1;
         arrivedTold = false;
         arrivedTs = 0;
+        spotIndex = 0;
+        // per-step waits and flags (ResetStepState clears the same on a retry)
+        eventWaitMs = eventWaitLastTs = talkTriedTs = 0;
+        talkNpcStillSince = 0;
+        talkGoneTold = false;
+        interactionIssued = false;
+        interactionAskedPlayer = false;
+        pullNoSightSince = pullPatrolSince = pullStopSince = 0;
+        packResolutionKey = 0;
+        ccFailed.clear();
         packId = 0;
         packState = DungeonLeadKernel::PackState::Unknown;
         packLocked.clear();

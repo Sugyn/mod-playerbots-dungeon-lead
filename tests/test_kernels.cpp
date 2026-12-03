@@ -2162,7 +2162,7 @@ namespace
               "the player's comings and goings are not the leader's progress");
         Check(!LivenessApplies(LeadState::Travelling, false, true), "not a wait at a door or for an event");
         Check(!LivenessApplies(LeadState::Combat, false, false) && !LivenessApplies(LeadState::BossCombat, false, false),
-              "not a fight");
+              "not a fight: that has its own watch (FightWatchApplies)");
         Check(!LivenessApplies(LeadState::WipeRecovery, false, false), "not a wipe recovery (bounded on its own)");
         Check(!LivenessApplies(LeadState::Recovery, false, false), "not a recovery (bounded on its own)");
         Check(!LivenessApplies(LeadState::Completing, false, false), "not a finished route held for its player");
@@ -2295,6 +2295,321 @@ namespace
             PartyFacts deadAfk = dead;
             deadAfk.master.away = true;
             Check(!LivenessWaitsForPlayer(true, deadAfk, p, kPlayerWaitMaxMs, 0), "absent past the bound and marked away: watched");
+        }
+    }
+
+    void TestTalkTargetGone()
+    {
+        using G = TalkTargetGone;
+        TalkTargetFacts f;
+        f.waitLeftMs = 600000;
+        Check(DecideTalkTargetGone(f) == G::Missing, "an NPC never seen: wait for it, bounded");
+        f.hostileToUs = true;
+        f.effectDone = true;
+        f.respawnInMs = 1000;
+        Check(DecideTalkTargetGone(f) == G::Missing, "nothing else counts while it is not known dead");
+
+        // known dead: the guard passes in order
+        TalkTargetFacts d;
+        d.knownDead = true;
+        d.waitLeftMs = 600000;
+        d.hostileToUs = true;
+        Check(DecideTalkTargetGone(d) == G::NotOurs, "dead and hostile to the party (killed in passing): the talk was never ours, skip");
+        d.respawnInMs = 60000;
+        Check(DecideTalkTargetGone(d) == G::NotOurs, "a respawn of an NPC that is not ours changes nothing");
+        d.effectDone = true;
+        Check(DecideTalkTargetGone(d) == G::EffectDone, "what the talk is for is done: the step is done");
+        d.hostileToUs = false;
+        Check(DecideTalkTargetGone(d) == G::EffectDone, "also for the party's own NPC");
+
+        TalkTargetFacts ours;
+        ours.knownDead = true;
+        ours.waitLeftMs = 600000;
+        Check(DecideTalkTargetGone(ours) == G::Dead, "the party's NPC dead with no respawn: the objective fails at once");
+        ours.respawnInMs = 700000;
+        Check(DecideTalkTargetGone(ours) == G::Dead, "a respawn after the wait is over is not waited for");
+        ours.respawnInMs = 600000;
+        Check(DecideTalkTargetGone(ours) == G::WaitRespawn, "a respawn right at the end of the wait is");
+        ours.respawnInMs = 0;
+        Check(DecideTalkTargetGone(ours) == G::WaitRespawn, "and one that is due now");
+        ours.respawnInMs = 300000;
+        ours.waitLeftMs = 100000;
+        Check(DecideTalkTargetGone(ours) == G::Dead, "what is left of the wait counts, not the whole wait");
+
+        // The Alliance party that kills the Horde prisoner in passing: the first pass settles the step
+        // where the wait used to run the whole event wait twice.
+        {
+            TalkTargetFacts adamant;
+            adamant.knownDead = true;
+            adamant.hostileToUs = true;
+            adamant.waitLeftMs = 600000;
+            adamant.respawnInMs = -1;
+            Check(DecideTalkTargetGone(adamant) == G::NotOurs, "dead hostile prisoner: skipped on the first pass");
+        }
+        // The party's own NPC that is due back: waits, and once the NPC is alive the branch is not entered
+        {
+            uint32_t const wait = 600000, tick = 5000;
+            uint32_t waited = 0;
+            G last = G::Missing;
+            int64_t respawn = 240000;
+            while (waited < wait)
+            {
+                TalkTargetFacts r;
+                r.knownDead = true;
+                r.waitLeftMs = wait - waited;
+                r.respawnInMs = respawn;
+                last = DecideTalkTargetGone(r);
+                if (last != G::WaitRespawn || respawn <= 0)
+                    break;
+                waited += tick;
+                respawn -= tick;
+            }
+            Check(last == G::WaitRespawn && waited == 240000, "an NPC due back in four minutes is waited for until it is back");
+        }
+        Check(std::string(ToString(G::Missing)) == "missing" && std::string(ToString(G::Dead)) == "dead" &&
+                  std::string(ToString(G::NotOurs)) == "not_ours",
+              "the outcomes have names for the event");
+    }
+
+    void TestFightWatch()
+    {
+        // which events are the fight's progress: kills only
+        Check(FightCountsEvent("mob_died") && FightCountsEvent("boss_killed"), "a kill is a fight's progress");
+        Check(!FightCountsEvent("target_plan") && !FightCountsEvent("cc_landed") && !FightCountsEvent("cc_released") &&
+                  !FightCountsEvent("mark_moon") && !FightCountsEvent("combat_unit_joined") &&
+                  !FightCountsEvent("mob_fleeing"),
+              "what an enemy that evades, flees or reappears keeps writing is not: plans, marks, joins");
+        Check(!FightCountsEvent("member_died") && !FightCountsEvent("member_revived") && !FightCountsEvent("state_transition") &&
+                  !FightCountsEvent("pack_state") && !FightCountsEvent("pull_state") && !FightCountsEvent("fight_started"),
+              "nor are deaths of members, state, pack and pull changes");
+        Check(!FightCountsEvent("waiting") && !FightCountsEvent("leash_hold") && !FightCountsEvent("dead_member_state"),
+              "nor is what repeats while a fight stands still");
+        Check(!FightCountsEvent("position_sample") && !FightCountsEvent("walk_blocked") && !FightCountsEvent("path_decision") &&
+                  !FightCountsEvent("player_absence_start"),
+              "nor is any diagnostic or sample");
+        Check(LivenessCountsEvent("waiting") && LivenessCountsEvent("leash_hold") && LivenessCountsEvent("target_plan"),
+              "the other states' watch counts them as before");
+
+        // which states and sessions are watched
+        Check(FightWatchApplies(LeadState::Combat, false, false) && FightWatchApplies(LeadState::BossCombat, false, false),
+              "both fight states are watched");
+        Check(!FightWatchApplies(LeadState::Travelling, false, false) && !FightWatchApplies(LeadState::PostCombat, false, false) &&
+                  !FightWatchApplies(LeadState::WipeRecovery, false, false),
+              "no other state is a fight");
+        Check(!FightWatchApplies(LeadState::Combat, true, false), "not a paused session");
+        Check(!FightWatchApplies(LeadState::BossCombat, false, true), "not one waiting for its real player");
+        // the player's exemption of a fight is the stall watch's own, measured from the leader only while it is
+        // the party's position: a player alive in the dungeon is no wait while the leader is outside, and
+        // a stalled fight is watched; a player offline or dead is a wait whatever the leader does
+        {
+            ReadinessPolicy const rp;
+            PartyFacts inFight;
+            inFight.hasGroup = true;
+            inFight.master.assigned = true;
+            inFight.master.online = inFight.master.alive = inFight.master.sameMap = true;
+            inFight.master.distance = 10.0f;
+            PartyFacts tooFar = inFight;
+            tooFar.master.distance = rp.leash + 100.0f;
+            PartyFacts leaderOutside = tooFar;
+            leaderOutside.leaderOnDungeonMap = false;
+            leaderOutside.master.sameMap = false;
+            PartyFacts deadMaster = leaderOutside;
+            deadMaster.master.alive = false;
+            auto const fightWatched = [&](PartyFacts const& f, uint32_t absentMs, uint32_t afkMs) {
+                return FightWatchApplies(LeadState::Combat, false, LivenessWaitsForPlayer(true, f, rp, absentMs, afkMs));
+            };
+            Check(fightWatched(inFight, 0, 0), "a present player, the leader in the dungeon: the fight is watched");
+            Check(!fightWatched(tooFar, 0, 0) && fightWatched(tooFar, kPlayerWaitMaxMs, 0),
+                  "a player too far from a leader in the dungeon: the fight waits for 15 minutes of it, then is watched");
+            Check(fightWatched(leaderOutside, 0, 0),
+                  "a player too far from a leader that is outside says nothing: the fight is watched at once");
+            Check(!fightWatched(deadMaster, 0, 0) && fightWatched(deadMaster, kPlayerWaitMaxMs, 0),
+                  "a dead player counts whatever the leader does: 15 minutes, then watched");
+            PartyFacts away = inFight;
+            away.master.away = true;
+            Check(!fightWatched(away, 0, 0) && fightWatched(away, 0, kPlayerWaitMaxMs),
+                  "a player marked away: 15 minutes of the mark, then watched");
+        }
+        Check(kFightStallMs > kSessionStallMs, "a fight has the longer limit");
+
+        // the enemies holding a fight as one number
+        Check(FightEnemyMix(1) + FightEnemyMix(2) == FightEnemyMix(2) + FightEnemyMix(1), "the signature has no order");
+        Check(FightEnemyMix(1) + FightEnemyMix(2) != FightEnemyMix(1) + FightEnemyMix(3), "another enemy, another signature");
+        Check(FightEnemyMix(1) != FightEnemyMix(2), "units differ");
+        Check(FightEnemyMix(1) + FightEnemyMix(4) != FightEnemyMix(2) + FightEnemyMix(3) &&
+                  FightEnemyMix(1) + FightEnemyMix(2) + FightEnemyMix(3) != FightEnemyMix(6) &&
+                  FightEnemyMix(5) != 0,
+              "sets whose ids merely add up the same are not the same set");
+        {
+            // every pair of units among thirty consecutive ids has a signature of its own, and none is a single unit's
+            std::vector<uint64_t> seen;
+            for (uint64_t a = 1; a <= 30; ++a)
+            {
+                seen.push_back(FightEnemyMix(a));
+                for (uint64_t b = a + 1; b <= 30; ++b)
+                    seen.push_back(FightEnemyMix(a) + FightEnemyMix(b));
+            }
+            std::sort(seen.begin(), seen.end());
+            Check(std::adjacent_find(seen.begin(), seen.end()) == seen.end(),
+                  "no two of the sets of one or two units look alike: swapping one enemy for another shows");
+        }
+
+        // damage: a new low of at least a hundredth of the enemies' health
+        {
+            FightHealthMark m;
+            Check(!FightDamageProgress(m, 7, 10000, 10000), "the first sample only sets the mark");
+            Check(!FightDamageProgress(m, 7, 10000, 10000), "nothing lost");
+            Check(!FightDamageProgress(m, 7, 9950, 10000), "half a percent is not yet damage");
+            Check(FightDamageProgress(m, 7, 9890, 10000), "a percent below the mark is damage (the small losses add up)");
+            Check(!FightDamageProgress(m, 7, 9890, 10000), "the same health again is none");
+            Check(!FightDamageProgress(m, 7, 10000, 10000), "healing is none");
+            Check(!FightDamageProgress(m, 7, 9890, 10000), "hurt back to the old low is none: an enemy that heals up and is hit again");
+            Check(FightDamageProgress(m, 7, 9700, 10000), "a new low is");
+            Check(!FightDamageProgress(m, 8, 5000, 10000), "a changed set starts the mark over without counting");
+            Check(!FightDamageProgress(m, 8, 5000, 10000), "and from there nothing changed");
+            Check(FightDamageProgress(m, 8, 4900, 10000), "damage to the new set counts");
+            FightHealthMark tiny;
+            FightDamageProgress(tiny, 1, 40, 40);
+            Check(FightDamageProgress(tiny, 1, 39, 40), "enemies with little health: one point is damage");
+            FightHealthMark none;
+            FightDamageProgress(none, 0, 0, 0);
+            Check(!FightDamageProgress(none, 0, 0, 0), "no enemies in reach: no damage");
+        }
+        Check(!FightStalled(kFightStallMs - 1, kFightStallMs + 1000), "an event within the limit keeps the fight alive");
+        Check(!FightStalled(kFightStallMs + 1000, kFightStallMs - 1), "so does damage within the limit");
+        Check(FightStalled(kFightStallMs, kFightStallMs), "neither for the limit is a stall");
+
+        // Guard passes of a fight, as WatchSessionLiveness runs them every 2 s.
+        struct Fight
+        {
+            FightHealthMark mark;
+            uint32_t eventTs = 0, damageTs = 0, stalledAt = 0;
+            bool stalled = false;
+            void Pass(uint32_t now, LeadState state, bool paused, bool waitsForPlayer, uint64_t signature, uint64_t health,
+                      uint64_t maxHealth, char const* event = nullptr)
+            {
+                if (!FightWatchApplies(state, paused, waitsForPlayer))
+                {
+                    eventTs = damageTs = now;
+                    mark = FightHealthMark();
+                    return;
+                }
+                if (event && FightCountsEvent(event))
+                    eventTs = now;
+                if (!eventTs)
+                    eventTs = now;
+                if (!damageTs)
+                    damageTs = now;
+                if (FightDamageProgress(mark, signature, health, maxHealth))
+                    damageTs = now;
+                if (!stalled && FightStalled(now - eventTs, now - damageTs))
+                {
+                    stalled = true;
+                    stalledAt = now;
+                }
+            }
+        };
+        uint32_t const sec = 1000, minute = 60000;
+        uint32_t const t0 = 10 * sec;
+        {
+            // the surviving add: unhurt, unreachable, a diagnostic every few seconds
+            Fight f;
+            for (uint32_t t = t0; t < t0 + kFightStallMs - 2 * sec; t += 2 * sec)
+                f.Pass(t, LeadState::BossCombat, false, false, 5, 80000, 80000, t % (10 * sec) == 0 ? "waiting" : nullptr);
+            Check(!f.stalled, "a fight with no progress for under the limit is not cut");
+            for (uint32_t t = t0 + kFightStallMs - 2 * sec; t < t0 + kFightStallMs + 20 * sec; t += 2 * sec)
+                f.Pass(t, LeadState::BossCombat, false, false, 5, 80000, 80000, t % (10 * sec) == 0 ? "leash_hold" : nullptr);
+            Check(f.stalled && f.stalledAt <= t0 + kFightStallMs + 2 * sec,
+                  "the readiness wait and the leash hold repeating do not hold the fight open: it stalls at the limit");
+        }
+        {
+            // a long fight where only health bars move: no death for an hour, no event at all
+            Fight f;
+            uint64_t health = 3000000;
+            for (uint32_t t = t0; t < t0 + 60 * minute; t += 2 * sec)
+            {
+                if ((t - t0) % (30 * sec) == 0)
+                    health -= 20000;  // two thirds of a percent every 30 s: a percent every 45 s
+                f.Pass(t, LeadState::BossCombat, false, false, 9, health, 3000000);
+            }
+            Check(!f.stalled, "damage alone keeps a fight alive for as long as it lasts");
+        }
+        {
+            // damage that stops: the clock runs from the last drop
+            Fight f;
+            uint64_t health = 100000;
+            for (uint32_t t = t0; t < t0 + 3 * minute; t += 2 * sec)
+            {
+                health = health > 100 ? health - 100 : health;
+                f.Pass(t, LeadState::Combat, false, false, 9, health, 100000);
+            }
+            uint32_t const lastDrop = f.damageTs;  // the pass that saw the last percent go
+            for (uint32_t t = t0 + 3 * minute; t < lastDrop + kFightStallMs + 10 * sec; t += 2 * sec)
+                f.Pass(t, LeadState::Combat, false, false, 9, health, 100000);
+            Check(f.stalled && f.stalledAt >= lastDrop + kFightStallMs - 4 * sec && f.stalledAt <= lastDrop + kFightStallMs + 4 * sec,
+                  "after the last damage the fight stalls one limit later");
+        }
+        {
+            // an enemy that evades, heals up, is hit again to the same low and heals again
+            Fight f;
+            for (uint32_t t = t0; t < t0 + kFightStallMs + 30 * sec; t += 2 * sec)
+                f.Pass(t, LeadState::Combat, false, false, 3, ((t - t0) / (20 * sec)) % 2 ? 40000 : 50000, 100000);
+            Check(f.stalled, "health going up and down between the same two values is no progress");
+        }
+        {
+            // an add flickering in and out of reach, nobody hurting it
+            Fight f;
+            for (uint32_t t = t0; t < t0 + kFightStallMs + 30 * sec; t += 2 * sec)
+                f.Pass(t, LeadState::Combat, false, false, ((t - t0) / (2 * sec)) % 2 ? 3 : 4, 70000, 70000);
+            Check(f.stalled, "a set that keeps changing does not count as damage");
+        }
+        {
+            // a kill every few minutes keeps a fight alive (the enemies change, nobody needs to be hurt in between)
+            Fight f;
+            for (uint32_t t = t0; t < t0 + 60 * minute; t += 2 * sec)
+                f.Pass(t, LeadState::BossCombat, false, false, 9, 90000, 90000, (t - t0) % (8 * minute) == 0 ? "mob_died" : nullptr);
+            Check(!f.stalled, "a kill every eight minutes keeps a fight alive");
+        }
+        {
+            // an enemy that keeps evading, fleeing or reappearing: a new plan, a mark, a join every few
+            // minutes, a member down now and then - none of it hurts anything
+            char const* const churn[] = {"target_plan", "cc_landed", "combat_unit_joined", "mark_moon", "member_died",
+                                         "member_revived", "mob_fleeing", "cc_released", "state_transition"};
+            Fight f;
+            uint32_t n = 0;
+            for (uint32_t t = t0; t < t0 + 2 * kFightStallMs; t += 2 * sec)
+                f.Pass(t, LeadState::Combat, false, false, 5, 80000, 80000,
+                       (t - t0) % (90 * sec) == 0 ? churn[n++ % (sizeof(churn) / sizeof(churn[0]))] : nullptr);
+            Check(f.stalled && f.stalledAt <= t0 + kFightStallMs + 2 * sec,
+                  "events that repeat while nothing is hurt or killed do not reset the clock: it stalls at the limit");
+        }
+        {
+            // the player's absence: exempt for the bounded time, then the fight limit
+            Fight f;
+            for (uint32_t t = t0; t < t0 + kPlayerWaitMaxMs; t += 2 * sec)
+                f.Pass(t, LeadState::BossCombat, false, true, 5, 80000, 80000);
+            Check(!f.stalled, "a fight held for an absent player is not watched while the wait is bounded");
+            uint32_t const back = t0 + kPlayerWaitMaxMs;
+            for (uint32_t t = back; t < back + kFightStallMs - 2 * sec; t += 2 * sec)
+                f.Pass(t, LeadState::BossCombat, false, false, 5, 80000, 80000);
+            Check(!f.stalled, "the limit counts from the end of the wait");
+            for (uint32_t t = back + kFightStallMs - 2 * sec; t < back + kFightStallMs + 10 * sec; t += 2 * sec)
+                f.Pass(t, LeadState::BossCombat, false, false, 5, 80000, 80000);
+            Check(f.stalled, "and then ends the session");
+        }
+        {
+            // a pause is a pause; leaving the fight starts the clocks over
+            Fight f;
+            for (uint32_t t = t0; t < t0 + 2 * kFightStallMs; t += 2 * sec)
+                f.Pass(t, LeadState::Combat, true, false, 5, 80000, 80000);
+            Check(!f.stalled, "a paused session is not cut");
+            Fight g;
+            for (uint32_t t = t0; t < t0 + kFightStallMs - 2 * sec; t += 2 * sec)
+                g.Pass(t, LeadState::Combat, false, false, 5, 80000, 80000);
+            g.Pass(t0 + kFightStallMs, LeadState::PostCombat, false, false, 0, 0, 0);
+            for (uint32_t t = t0 + kFightStallMs + 2 * sec; t < t0 + 2 * kFightStallMs - 4 * sec; t += 2 * sec)
+                g.Pass(t, t < t0 + kFightStallMs + 8 * sec ? LeadState::PostCombat : LeadState::Combat, false, false, 6, 50000, 50000);
+            Check(!g.stalled, "the next fight starts with fresh clocks");
         }
     }
 
@@ -2673,6 +2988,8 @@ int main()
     TestPartyTeam();
     TestRunBack();
     TestLivenessWaitsForPlayer();
+    TestFightWatch();
+    TestTalkTargetGone();
     TestValidationRefill();
     TestSpawnSpots();
     TestRouteWaypointFallback();

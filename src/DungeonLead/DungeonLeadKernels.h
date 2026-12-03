@@ -599,9 +599,10 @@ namespace DungeonLeadKernel
 
     // Liveness: a session whose leader neither moved nor produced a progress event for this long is
     // stuck where no other rule sees it; it ends as session_stalled instead of running into an
-    // outside timeout. Exempt: what is bounded on its own - fights, wipe recovery, a recovery, a
-    // wait at a door or for a step's event (`boundedWait`) - a pause, a finished route held for its
-    // player, and a session waiting for its real player (`waitsForPlayer`, LivenessWaitsForPlayer).
+    // outside timeout. Exempt: what is bounded on its own - wipe recovery, a recovery, a wait at a
+    // door or for a step's event (`boundedWait`) - a pause, a finished route held for its player,
+    // and a session waiting for its real player (`waitsForPlayer`, LivenessWaitsForPlayer). A
+    // fight is watched by its own, longer limit (kFightStallMs, FightWatchApplies below).
     constexpr uint32_t kSessionStallMs = 5 * 60 * 1000;
     constexpr float kLivenessMoveYd = 2.0f;
     // Walk ticks of a step's event wait closer than this belong to one wait (a talk step asks every
@@ -642,6 +643,77 @@ namespace DungeonLeadKernel
     inline bool SessionStalled(uint32_t msSinceEvent, uint32_t msSinceMove, uint32_t limitMs = kSessionStallMs)
     {
         return msSinceEvent >= limitMs && msSinceMove >= limitMs;
+    }
+
+    // ---- fights ----
+    //
+    // Nothing else ends a fight that never ends: the brain keeps the combat state while any living
+    // member of the party has the combat flag with an enemy within reach, and one enemy that cannot
+    // be reached, hurt or shaken off (evading, unattackable, out of the tank's sight) holds it
+    // for ever. A fight is therefore watched like any other state, with its own limit and its own
+    // idea of progress:
+    //  - a kill: `mob_died` / `boss_killed` - an enemy of the fight is gone for good. Nothing else
+    //    that is written during a fight counts: a target plan, a crowd control mark, a join, a
+    //    pack or pull change, a death or revival of a member all repeat when an enemy keeps evading,
+    //    fleeing or reappearing, and would hold a fight open for ever;
+    //  - damage: the health of the enemies holding the fight going down for good (FightDamageProgress)
+    //    - a long fight whose only change is health bars is progress, and not a stall;
+    //  - the leader's movement does not count: a tank chasing an enemy that keeps running home moves
+    //    without the fight moving.
+    // Limit: 10 minutes without either - twice the stall limit of the other states and well past
+    // an ordinary fight, which ends within a few minutes of its start; a fight that is really being
+    // fought deals damage or kills something all the while.
+    constexpr uint32_t kFightStallMs = 10 * 60 * 1000;
+    inline bool FightCountsEvent(std::string_view event)
+    {
+        return event == "mob_died" || event == "boss_killed";
+    }
+    // The fight states are watched, outside a pause and outside the wait for the session's real
+    // player (the same exemption, for the same bounded time, as any watched state).
+    inline bool FightWatchApplies(LeadState s, bool paused, bool waitsForPlayer)
+    {
+        return !paused && !waitsForPlayer && (s == LeadState::Combat || s == LeadState::BossCombat);
+    }
+    // The enemies holding a fight as one number, independent of their order: the sum of a mix of
+    // each unit's id. It changes when an enemy joins or leaves - and must tell sets apart whose ids
+    // merely add up the same.
+    inline uint64_t FightEnemyMix(uint64_t id)
+    {
+        uint64_t z = id + 0x9E3779B97F4A7C15ull;
+        z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9ull;
+        z = (z ^ (z >> 27)) * 0x94D049BB133111EBull;
+        return z ^ (z >> 31);
+    }
+    // The lowest total health the enemies holding the fight have had since the set last changed.
+    // Damage counts when the total falls by at least a hundredth of its maximum below that mark -
+    // only a new low counts, so an enemy that heals up and is hurt again by the same amount (or one
+    // that flickers in and out of reach) is no progress; a changed set (one joined, one died or left
+    // reach: deaths are events of their own) starts the mark over without counting.
+    constexpr uint64_t kFightDamageDivisor = 100;
+    struct FightHealthMark
+    {
+        bool set = false;
+        uint64_t signature = 0;
+        uint64_t low = 0;
+    };
+    inline bool FightDamageProgress(FightHealthMark& mark, uint64_t signature, uint64_t health, uint64_t maxHealth)
+    {
+        if (!mark.set || mark.signature != signature)
+        {
+            mark.set = true;
+            mark.signature = signature;
+            mark.low = health;
+            return false;
+        }
+        uint64_t const step = std::max<uint64_t>(1, maxHealth / kFightDamageDivisor);
+        if (health + step > mark.low)
+            return false;
+        mark.low = health;
+        return true;
+    }
+    inline bool FightStalled(uint32_t msSinceEvent, uint32_t msSinceDamage, uint32_t limitMs = kFightStallMs)
+    {
+        return msSinceEvent >= limitMs && msSinceDamage >= limitMs;
     }
 
     // Whether the brain's current state allows a fight to be opened (grind's opportunistic pulls
@@ -2074,6 +2146,61 @@ namespace DungeonLeadKernel
         if (requirement == DungeonObjectiveRequirement::Optional)
             return ObjectiveFailureAction::Skip;
         return failedRounds < maxRounds ? ObjectiveFailureAction::Retry : ObjectiveFailureAction::Abort;
+    }
+
+    // A talk step whose NPC is not alive. What the step does depends on whether the NPC is known
+    // dead and why the step existed:
+    //  - not known dead (never seen, not spawned yet, despawned): wait for it, bounded by the
+    //    event wait - an event may still spawn it;
+    //  - the step's effect already happened (the door it opens is open): done;
+    //  - hostile to the party: the talk was never the party's (the route lists both factions'
+    //    NPCs; the party can only talk to its own) - skipped, as with a live hostile NPC;
+    //  - friendly and due to respawn within the wait that is left: wait for it;
+    //  - friendly and dead for good: the talk was the party's, cannot happen any more, and what
+    //    it was for (the door behind it) cannot be done - a required objective that fails at once
+    //    instead of after the event wait, through the usual retry rounds.
+    enum class TalkTargetGone : uint8_t
+    {
+        Missing,      // not known dead: keep looking, bounded
+        EffectDone,   // dead, and the step's effect is in the world
+        NotOurs,      // dead, and hostile to the party: skip
+        WaitRespawn,  // dead, will respawn within the wait left: wait
+        Dead,         // dead for good: the objective fails
+    };
+
+    inline char const* ToString(TalkTargetGone d)
+    {
+        switch (d)
+        {
+            case TalkTargetGone::Missing:     return "missing";
+            case TalkTargetGone::EffectDone:  return "effect_done";
+            case TalkTargetGone::NotOurs:     return "not_ours";
+            case TalkTargetGone::WaitRespawn: return "wait_respawn";
+            case TalkTargetGone::Dead:        return "dead";
+        }
+        return "unknown";
+    }
+
+    struct TalkTargetFacts
+    {
+        bool knownDead = false;     // a corpse is there, or the party killed it
+        bool effectDone = false;    // the step's effect is observable and has happened
+        bool hostileToUs = false;   // the NPC's faction is hostile to the leader
+        int64_t respawnInMs = -1;   // time to its respawn, -1 = none or unknown
+        uint32_t waitLeftMs = 0;    // what is left of the step's event wait
+    };
+
+    inline TalkTargetGone DecideTalkTargetGone(TalkTargetFacts const& f)
+    {
+        if (!f.knownDead)
+            return TalkTargetGone::Missing;
+        if (f.effectDone)
+            return TalkTargetGone::EffectDone;
+        if (f.hostileToUs)
+            return TalkTargetGone::NotOurs;
+        if (f.respawnInMs >= 0 && f.respawnInMs <= int64_t(f.waitLeftMs))
+            return TalkTargetGone::WaitRespawn;
+        return TalkTargetGone::Dead;
     }
 
     // ---------------------------------------------------------------------------------------
