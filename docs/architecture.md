@@ -112,6 +112,28 @@ the fallback of a walk that failed within its bound, with a `member_teleport` ev
 own death is `WipeRecovery`. The route resumes after the last checkpoint confirmed
 safe, so nothing that was only passed over stays skipped because of a wipe.
 
+A session a player started waits for that player instead of running the recovery windows
+(`RecoveryTimeoutSeconds`, `RecoveryEscalationSeconds`) out: while the player is dead, offline or
+beyond the leash, the recovery waits, up to 15 minutes of one absence. The absence is timed by its
+own clock, from the first guard pass that misses the player, and is not a recovery's to open or
+close: fights, the party's own wipe recovery, a bot's run back and a change of the reason (dead,
+then alive far away, then a bot drinking) neither pause nor restart it. It ends only when the
+player has been back (online, alive, in the group, within the leash) for a minute of consecutive
+passes; the next absence is a new wait with its own 15 minutes. "Too far" and "on another map" are
+measured from the leader, so they count only while the leader is the party's position - alive, in
+the world and on the dungeon's map. While it is not (dead, a ghost in the graveyard's map, running
+back, or a corpse beside the player) such a pass says nothing about the player: no absence starts, it
+is not counted as the player being back, and an open absence is frozen, so the leader's own run
+back is never charged to the player's 15 minutes; the leader's absence has its own bounds (the wipe
+recovery's limits, the stall watch). Dead, offline and out of the group count whatever the leader
+does. A player who has left
+the group (online or not; a dropped connection keeps the membership) is not waited for: the normal windows apply, from that moment. Nothing in the
+wait acts on the player's character. The stall watch (`session_stalled`: no progress and no leader
+movement for 5 minutes) is paused for a player's session while its player is away, or present but
+marked away, and only for the same 15 minutes of that absence or mark; a leader that is stuck in a
+state the recovery does not judge therefore still ends the session, 5 minutes after the bound. An
+absence starts and ends with `player_absence_start` / `player_absence_end` events.
+
 ### Doors and events
 
 A closed door on the way is opened the way a player can - by hand, with a key a bot carries, or
