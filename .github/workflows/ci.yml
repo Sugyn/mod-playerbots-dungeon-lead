@@ -66,8 +66,8 @@ jobs:
     timeout-minutes: 180
     env:
       # Keep in step with "Tested with" in README.md.
-      AC_SHA: e7e2e288e7d9ec30e2dfe6f417178a95986fcbb2
-      PLAYERBOTS_SHA: 405f81196161017eebae3ee7a612d786a3ed2a9d
+      AC_SHA: 45aabaa60ce2ec7f545a01ca5f5cc85ebcc958b8
+      PLAYERBOTS_SHA: 86d1a19c774a181354556706c8cb5a34fa0b5ac2
       CCACHE_DIR: ${{ github.workspace }}/.ccache
       CCACHE_BASEDIR: ${{ github.workspace }}
       CCACHE_COMPILERCHECK: content
