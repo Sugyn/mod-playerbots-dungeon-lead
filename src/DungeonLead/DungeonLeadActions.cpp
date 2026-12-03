@@ -963,6 +963,8 @@ bool DungeonLead::WatchSessionLiveness(PlayerbotAI* botAI, DungeonLeadState& st,
                     fightStalled ? "no progress event and no damage in the fight" : "no progress event and no movement",
                     snapshot.Done());
         RecordRunSummary(botAI, "session_stalled");
+        botAI->TellMasterNoFacing(fightStalled ? "Dungeon lead: this fight is not getting anywhere, stopping - the lead is yours"
+                                               : "Dungeon lead: no progress for a while, stopping - the lead is yours");
         Stop(botAI, /*giveLeaderBack*/ true);
         return false;
     }
