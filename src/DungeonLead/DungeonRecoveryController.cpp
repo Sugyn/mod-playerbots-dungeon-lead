@@ -103,7 +103,7 @@ bool DungeonRecoveryController::Update(PlayerbotAI* botAI, DungeonPartySnapshot 
         DungeonLead::RecordEventV2(
             botAI, "player_absence_start",
             DungeonLeadKernel::JsonLine()
-                .Str("why", DungeonLeadKernel::ToString(DungeonLeadKernel::AbsenceCauseOf(party.facts, DungeonPartyState::Policy())))
+                .Str("why", DungeonLeadKernel::ToString(presence.cause))
                 .Num("distance", party.facts.master.sameMap ? double(party.facts.master.distance) : -1.0)
                 .Str("state", DungeonLeadKernel::ToString(st.state))
                 .Done());
@@ -112,6 +112,7 @@ bool DungeonRecoveryController::Update(PlayerbotAI* botAI, DungeonPartySnapshot 
                                    DungeonLeadKernel::JsonLine()
                                        .Num("ms", presence.awayMs)
                                        .Num("back_ms", DungeonLeadKernel::kPlayerBackMs)
+                                       .Str("why", DungeonLeadKernel::ToString(presence.cause))
                                        .Str("how", "back_for_minute")
                                        .Str("state", DungeonLeadKernel::ToString(st.state))
                                        .Done());
@@ -126,7 +127,10 @@ bool DungeonRecoveryController::Update(PlayerbotAI* botAI, DungeonPartySnapshot 
                            (pullHoldExpired && (st.state == LeadState::PrePull || st.state == LeadState::BossPrep))) &&
                           bot->IsAlive() && !st.paused;
     Player* who = nullptr;
-    RecoveryReason const observed = eligible ? Observe(botAI, party, pullHoldExpired, who) : RecoveryReason::None;
+    // "The player is too far" from a leader that is not the party's position (dead, in the
+    // graveyard's map, on its way back) is no recovery: see RecoveryObservedFor.
+    RecoveryReason const observed = DungeonLeadKernel::RecoveryObservedFor(
+        eligible ? Observe(botAI, party, pullHoldExpired, who) : RecoveryReason::None, party.facts);
 
     // An ordinary wait (eating, drinking, healing up) does not run through a fight: its clock would
     // be long past the abort mark when the fight ends. It starts afresh after the fight if still
@@ -233,7 +237,7 @@ bool DungeonRecoveryController::Update(PlayerbotAI* botAI, DungeonPartySnapshot 
     // above does not end the absence: only the player's presence does (ObservePlayerPresence).
     bool const waitsForPlayer = DungeonLeadKernel::RecoveryWaitsForPlayer(
         observed, DungeonLeadKernel::SessionRequestedByPlayer(true, st.origin == DungeonLeadSessionOrigin::AutoCanary),
-        party.facts.master);
+        party.facts.master, DungeonLeadKernel::LeaderIsReference(party.facts));
     uint32 const playerWaitMs = DungeonLeadKernel::PlayerWaitClock(st.recovery, waitsForPlayer, now);
 
     DungeonLeadKernel::RecoveryPolicy policy;
@@ -407,6 +411,7 @@ bool DungeonRecoveryController::Update(PlayerbotAI* botAI, DungeonPartySnapshot 
                                          .Str("reason", DungeonLeadKernel::ToString(observed))
                                          .Str("member", who ? who->GetName() : "")
                                          .Bool("player_wait", waitsForPlayer)
+                                         .Str("why", DungeonLeadKernel::ToString(st.recovery.absence.cause))
                                          .Num("away_ms", DungeonLeadKernel::PlayerAbsentMs(st.recovery, now))
                                          .Num("bound_ms", waitsForPlayer ? DungeonLeadKernel::kPlayerWaitMaxMs : uint32_t(0))
                                          .Done());

@@ -200,8 +200,22 @@ namespace DungeonLeadKernel
         bool hasGroup = false;
         bool selfInCombat = false;  // used when there is no group
         MasterFacts master;
+        // Where the leader stands, for what the master's position is measured against: alive, in the
+        // world and on the dungeon's map (the leader's own run back after a wipe is none of these
+        // until it is in the dungeon again).
+        bool leaderAlive = true;
+        bool leaderInWorld = true;
+        bool leaderOnDungeonMap = true;
         std::vector<PartyMemberFacts> members;  // whole group, leader included
     };
+
+    // The leader is the reference for "the player is too far" only when it can be the party's
+    // position: alive (a corpse is no party, even one beside the player), in the world and on the
+    // dungeon's map.
+    inline bool LeaderIsReference(PartyFacts const& f)
+    {
+        return f.leaderAlive && f.leaderInWorld && f.leaderOnDungeonMap;
+    }
 
     struct ReadinessPolicy
     {
@@ -322,7 +336,9 @@ namespace DungeonLeadKernel
     {
         if (!sessionRequestedByPlayer || !f.master.assigned)
             return false;
-        if (MasterUnavailable(f) || MasterTooFar(f, p))
+        // A master too far from a leader that is not the party's position is not waited for: the
+        // leader's own run back is, and it is watched (it moves, or it stalls).
+        if (MasterUnavailable(f) || (MasterTooFar(f, p) && LeaderIsReference(f)))
             return absentMs < kPlayerWaitMaxMs;
         return f.master.away && afkMs < kPlayerWaitMaxMs;
     }
@@ -1350,12 +1366,23 @@ namespace DungeonLeadKernel
     };
 
     // A player who is online and has left the group is not coming back: the recovery windows apply.
-    inline bool RecoveryWaitsForPlayer(RecoveryReason observed, bool sessionRequestedByPlayer, MasterFacts const& m)
+    // A player too far from a leader that is not the party's position (LeaderIsReference) is no
+    // wait for the player either.
+    inline bool RecoveryWaitsForPlayer(RecoveryReason observed, bool sessionRequestedByPlayer, MasterFacts const& m,
+                                       bool leaderReference = true)
     {
         if (m.assigned && m.online && !m.inGroup)
             return false;
         return sessionRequestedByPlayer &&
-               (observed == RecoveryReason::MasterUnavailable || observed == RecoveryReason::MasterTooFar);
+               (observed == RecoveryReason::MasterUnavailable || (observed == RecoveryReason::MasterTooFar && leaderReference));
+    }
+
+    // "The player is too far" measured from a leader that is not the party's position says nothing
+    // about the player: no recovery for it (the leader's own run back has its bounds, and the
+    // stall watch sees a leader that does not get back).
+    inline RecoveryReason RecoveryObservedFor(RecoveryReason observed, PartyFacts const& f)
+    {
+        return observed == RecoveryReason::MasterTooFar && !LeaderIsReference(f) ? RecoveryReason::None : observed;
     }
 
     inline RecoveryStep DecidePlayerWait(uint32_t msAway)
@@ -1368,12 +1395,46 @@ namespace DungeonLeadKernel
     // the leader walks on).
     constexpr uint32_t kRecoveryRelapseMs = 90000;
 
+    // Why the player counts as missing, for the telemetry (None while present).
+    enum class AbsenceCause : uint8_t { None, Offline, Dead, LeftGroup, OtherMap, BeyondLeash };
+
+    inline char const* ToString(AbsenceCause c)
+    {
+        switch (c)
+        {
+            case AbsenceCause::None:        return "none";
+            case AbsenceCause::Offline:     return "offline";
+            case AbsenceCause::Dead:        return "dead";
+            case AbsenceCause::LeftGroup:   return "left_group";
+            case AbsenceCause::OtherMap:    return "other_map";
+            case AbsenceCause::BeyondLeash: return "beyond_leash";
+        }
+        return "unknown";
+    }
+
+    inline AbsenceCause AbsenceCauseOf(PartyFacts const& f, ReadinessPolicy const& p)
+    {
+        MasterFacts const& m = f.master;
+        if (!m.assigned)
+            return AbsenceCause::None;
+        if (!m.online)
+            return AbsenceCause::Offline;
+        if (!m.alive)
+            return AbsenceCause::Dead;
+        if (!m.inGroup)
+            return AbsenceCause::LeftGroup;
+        if (!m.sameMap)
+            return AbsenceCause::OtherMap;
+        return m.distance > p.leash ? AbsenceCause::BeyondLeash : AbsenceCause::None;
+    }
+
     // One absence of the player (dead, offline, too far, out of the group), as the guard passes see it.
     struct PlayerAbsence
     {
         uint32_t since = 0;      // away since (0 = not away)
         uint32_t backSince = 0;  // present, over consecutive passes, since (0 = not present)
         uint32_t backSeen = 0;   // the last pass that saw the player present
+        AbsenceCause cause = AbsenceCause::None;  // why the player counted as missing at the last such pass
     };
 
     // Recovery clocks. `reasonSince` restarts whenever the reason changes; `episodeSince` only
@@ -1392,6 +1453,7 @@ namespace DungeonLeadKernel
         // only by ObservePlayerPresence.
         PlayerAbsence absence;
         uint32_t awaySince = 0;  // the present player has been marked away since (0 = not marked)
+        uint32_t presenceSeen = 0;  // the last pass of ObservePlayerPresence
         // Last cleared recovery, to recognise a relapse.
         RecoveryReason clearedReason = RecoveryReason::None;
         RecoveryStep clearedStep = RecoveryStep::None;
@@ -1508,52 +1570,36 @@ namespace DungeonLeadKernel
         return f.master.assigned && !MasterUnavailable(f) && !MasterTooFar(f, p);
     }
 
-    // Why the player counts as missing, for the telemetry (None while present).
-    enum class AbsenceCause : uint8_t { None, Offline, Dead, LeftGroup, OtherMap, BeyondLeash };
-
-    inline char const* ToString(AbsenceCause c)
-    {
-        switch (c)
-        {
-            case AbsenceCause::None:        return "none";
-            case AbsenceCause::Offline:     return "offline";
-            case AbsenceCause::Dead:        return "dead";
-            case AbsenceCause::LeftGroup:   return "left_group";
-            case AbsenceCause::OtherMap:    return "other_map";
-            case AbsenceCause::BeyondLeash: return "beyond_leash";
-        }
-        return "unknown";
-    }
-
-    inline AbsenceCause AbsenceCauseOf(PartyFacts const& f, ReadinessPolicy const& p)
-    {
-        MasterFacts const& m = f.master;
-        if (!m.assigned)
-            return AbsenceCause::None;
-        if (!m.online)
-            return AbsenceCause::Offline;
-        if (!m.alive)
-            return AbsenceCause::Dead;
-        if (!m.inGroup)
-            return AbsenceCause::LeftGroup;
-        if (!m.sameMap)
-            return AbsenceCause::OtherMap;
-        return m.distance > p.leash ? AbsenceCause::BeyondLeash : AbsenceCause::None;
-    }
-
     // What one presence pass changed: an absence started, or ended because the player was back for
-    // kPlayerBackMs. `awayMs` (Ended): how long the player was away, until it came back.
+    // kPlayerBackMs. `cause`: why the player counted as missing (Started: now; Ended: at the last
+    // pass before it came back). `awayMs` (Ended): how long the player was away, until it came back.
     struct PresenceChange
     {
         enum class Kind : uint8_t { None, Started, Ended } kind = Kind::None;
+        AbsenceCause cause = AbsenceCause::None;
         uint32_t awayMs = 0;
     };
+
+    // Causes that do not depend on where the leader is.
+    inline bool AbsenceByPlayer(AbsenceCause c)
+    {
+        return c == AbsenceCause::Offline || c == AbsenceCause::Dead || c == AbsenceCause::LeftGroup;
+    }
 
     // The player's absence clock. Called on every guard pass, before the recovery controller
     // decides anything or returns early (a fight, a pause, the leader's death, a bot's run back):
     // an absence starts at the first pass that misses the player and ends only when the player has
     // been present for kPlayerBackMs. Opening, changing or closing a recovery never touches it, so
     // a wait for the player is bounded as a whole - across fights, bot reasons and reason changes.
+    //
+    // Offline, dead and out of the group count whatever the leader does. "On another map" and
+    // "beyond the leash" are measured from the leader, so they count only while the leader is the
+    // party's position (LeaderIsReference). Meanwhile - the leader dead, in the graveyard's map or
+    // on its way back - the pass says nothing about the player: no absence starts, none is
+    // counted as presence (the minute starts over), and an open absence is frozen: the time of
+    // those passes is left out of it, so what the leader's own absence costs is never charged to the
+    // player (the absence ends no earlier than 15 minutes of observed absence), and the leader's
+    // own absence is bounded elsewhere (the wipe recovery's limits, the stall watch).
     // Also times the mark "away" of a present player (the stall watch's own bound).
     inline PresenceChange ObservePlayerPresence(RecoveryTimers& t, PartyFacts const& f, ReadinessPolicy const& p,
                                                 uint32_t now)
@@ -1561,6 +1607,8 @@ namespace DungeonLeadKernel
         PlayerAbsence& a = t.absence;
         PresenceChange change;
         uint32_t const stamp = now ? now : 1;
+        uint32_t const passMs = t.presenceSeen ? stamp - t.presenceSeen : 0;
+        t.presenceSeen = stamp;
         if (!f.master.assigned)  // no player owns this session
         {
             a = PlayerAbsence{};
@@ -1574,13 +1622,27 @@ namespace DungeonLeadKernel
         }
         else
             t.awaySince = 0;
-        if (!PlayerPresent(f, p))
+        AbsenceCause const cause = AbsenceCauseOf(f, p);
+        if (!AbsenceByPlayer(cause) && !LeaderIsReference(f))
         {
+            a.backSince = a.backSeen = 0;
+            if (a.since)
+            {
+                a.since += passMs;
+                if (!a.since)
+                    a.since = 1;
+            }
+            return change;
+        }
+        if (cause != AbsenceCause::None)
+        {
+            a.cause = cause;
             a.backSince = a.backSeen = 0;
             if (!a.since)
             {
                 a.since = stamp;
                 change.kind = PresenceChange::Kind::Started;
+                change.cause = cause;
             }
             return change;
         }
@@ -1592,6 +1654,7 @@ namespace DungeonLeadKernel
         if (stamp - a.backSince >= kPlayerBackMs)
         {
             change.kind = PresenceChange::Kind::Ended;
+            change.cause = a.cause;
             change.awayMs = a.backSince - a.since;
             a = PlayerAbsence{};
         }

@@ -947,7 +947,7 @@ namespace
             ObserveRecovery(t, observed, now);
             if (early)
                 return RecoveryStep::Act;
-            bool const waits = RecoveryWaitsForPlayer(observed, true, f.master);
+            bool const waits = RecoveryWaitsForPlayer(observed, true, f.master, LeaderIsReference(f));
             uint32_t const away = PlayerWaitClock(t, waits, now);
             RecoveryStep step = DecideRecovery(observed, now - t.reasonSince, now - t.episodeSince, p);
             if (waits)
@@ -1073,13 +1073,17 @@ namespace
             uint32_t const t0 = 1000;
             int starts = 0, ends = 0;
             uint32_t endMs = 0;
+            AbsenceCause startCause = AbsenceCause::None, endCause = AbsenceCause::None;
             auto const tick = [&](PartyFacts const& f, uint32_t now) {
                 PresenceChange const c = ObservePlayerPresence(w, f, rp, now);
                 starts += c.kind == PresenceChange::Kind::Started;
+                if (c.kind == PresenceChange::Kind::Started && starts == 1)
+                    startCause = c.cause;
                 if (c.kind == PresenceChange::Kind::Ended)
                 {
                     ++ends;
                     endMs = c.awayMs;
+                    endCause = c.cause;
                 }
             };
             tick(here, t0);
@@ -1099,6 +1103,8 @@ namespace
             Check(starts == 1 && ends == 1, "present again: nothing more");
             tick(offline, t0 + 7 * kMin);
             Check(starts == 2, "the next absence starts again");
+            Check(startCause == AbsenceCause::Dead && endCause == AbsenceCause::BeyondLeash,
+                  "the start says dead, the end says beyond the leash: the cause in force when it ended");
             Check(AbsenceCauseOf(offline, rp) == AbsenceCause::Offline && AbsenceCauseOf(dead, rp) == AbsenceCause::Dead &&
                       AbsenceCauseOf(outside, rp) == AbsenceCause::LeftGroup && AbsenceCauseOf(far, rp) == AbsenceCause::BeyondLeash &&
                       AbsenceCauseOf(here, rp) == AbsenceCause::None,
@@ -1106,6 +1112,131 @@ namespace
             PartyFacts otherMap = here;
             otherMap.master.sameMap = false;
             Check(AbsenceCauseOf(otherMap, rp) == AbsenceCause::OtherMap, "... on another map");
+        }
+        // The leader's own absence is not the player's: the party's position is the leader's only while
+        // it is alive, in the world and on the dungeon's map.
+        {
+            auto const leader = [](PartyFacts f, bool alive, bool onDungeonMap) {
+                f.leaderAlive = alive;
+                f.leaderOnDungeonMap = onDungeonMap;
+                return f;
+            };
+            // as the party state sees them with the leader in the graveyard's map: the player is
+            // alive in the dungeon, which is another map from there
+            PartyFacts inDungeon = here;
+            inDungeon.master.sameMap = false;
+            Check(LeaderIsReference(here) && !LeaderIsReference(leader(here, false, true)) &&
+                      !LeaderIsReference(leader(here, true, false)),
+                  "alive and on the dungeon's map: the reference; a corpse beside the player or a leader on another map: not");
+            PartyFacts gone = here;
+            gone.leaderInWorld = false;
+            Check(!LeaderIsReference(gone), "a leader out of the world is no reference");
+
+            // wipe -> the leader released to the graveyard's map, the player alive in the dungeon -> the
+            // leader runs back -> the player is present: no absence at all
+            {
+                RecoveryTimers w;
+                bool everAbsent = false, everRecovering = false;
+                auto const tick = [&](PartyFacts const& f, uint32_t now, bool eligible) {
+                    // the controller's view: the player too far from a leader that is not the party is no reason
+                    pass(w, f, PlayerPresent(f, rp) ? R::None : RecoveryObservedFor(R::MasterTooFar, f), eligible, false, now);
+                    everAbsent = everAbsent || w.absence.since != 0;
+                    everRecovering = everRecovering || w.reason != R::None;
+                };
+                uint32_t t = 1000;
+                for (; t < 1000 + 30 * kSec; t += 2 * kSec)
+                    tick(here, t, true);
+                for (; t < 1000 + 2 * kMin; t += 2 * kSec)
+                    tick(leader(here, false, true), t, false);                  // the leader dies in the dungeon
+                for (; t < 1000 + 9 * kMin; t += 2 * kSec)
+                    tick(leader(inDungeon, false, false), t, false);            // a ghost at the graveyard, running back
+                for (; t < 1000 + 13 * kMin; t += 2 * kSec)
+                    tick(leader(inDungeon, true, false), t, true);              // revived outside, walking to the portal
+                for (; t < 1000 + 15 * kMin; t += 2 * kSec)
+                    tick(leader(here, true, true), t, true);                    // back in the dungeon
+                Check(!everAbsent, "the leader's own run back: the player never counted as missing");
+                Check(!everRecovering, "... and it opened no recovery");
+            }
+            // an open absence is frozen while the leader is not the reference: its time is left out
+            {
+                RecoveryTimers w;
+                uint32_t const t0 = 1000;
+                uint32_t t = t0;
+                for (; t < t0 + 5 * kMin; t += 10 * kSec)
+                    pass(w, far, R::MasterTooFar, true, false, t);
+                uint32_t const frozenFrom = t;
+                PartyFacts const farGhost = leader(far, false, false);
+                for (; t < frozenFrom + 10 * kMin; t += 10 * kSec)
+                    pass(w, farGhost, RecoveryObservedFor(R::MasterTooFar, farGhost), false, false, t);
+                Check(w.absence.since != 0, "the leader's absence does not end the player's");
+                Check(pass(w, far, R::MasterTooFar, true, false, t) == RecoveryStep::Act, "the leader back: still waiting");
+                Check(pass(w, far, R::MasterTooFar, true, false, t + 10 * kMin - 10 * kSec) == RecoveryStep::Act,
+                      "10 minutes of the leader's run back are not charged: 5 + 10 minutes of observed absence not yet over");
+                Check(pass(w, far, R::MasterTooFar, true, false, t + 10 * kMin) == RecoveryStep::Abort,
+                      "a player who never comes back is waited for 15 minutes of observed absence, then it ends");
+            }
+            // a leader that is dead beside the player is not a presence either: the minute needs the leader back
+            {
+                RecoveryTimers w;
+                uint32_t const t0 = 1000;
+                pass(w, far, R::MasterTooFar, true, false, t0);
+                uint32_t t = t0 + 10 * kSec;
+                for (; t < t0 + 4 * kMin; t += 2 * kSec)
+                    pass(w, leader(here, false, true), R::None, false, false, t);
+                Check(w.absence.since != 0, "the player beside a dead leader is not back");
+                for (uint32_t u = 0; u < 50 * kSec; u += 2 * kSec, t += 2 * kSec)
+                    pass(w, here, R::None, true, false, t);
+                Check(w.absence.since != 0, "less than a minute beside the revived leader");
+                for (uint32_t u = 0; u < 20 * kSec; u += 2 * kSec, t += 2 * kSec)
+                    pass(w, here, R::None, true, false, t);
+                Check(w.absence.since == 0, "a minute beside the leader: back");
+            }
+            // causes that do not depend on the leader count whatever it does
+            {
+                RecoveryTimers w;
+                uint32_t const t0 = 1000;
+                PartyFacts const ghostDead = leader(dead, false, false);
+                pass(w, leader(here, false, false), R::None, false, false, t0);
+                Check(w.absence.since == 0, "alive with the leader away: nothing");
+                PresenceChange c = ObservePlayerPresence(w, ghostDead, rp, t0 + 10 * kSec);
+                Check(c.kind == PresenceChange::Kind::Started && c.cause == AbsenceCause::Dead,
+                      "the player dies while the leader runs back: counted from the death");
+                for (uint32_t t = t0 + 20 * kSec; t < t0 + 6 * kMin; t += 10 * kSec)
+                    pass(w, ghostDead, R::None, false, false, t);
+                Check(pass(w, dead, R::MasterUnavailable, true, false, t0 + 6 * kMin) == RecoveryStep::Act, "the wait goes on");
+                Check(pass(w, dead, R::MasterUnavailable, true, false, t0 + 10 * kSec + kPlayerWaitMaxMs) == RecoveryStep::Abort,
+                      "15 minutes from the player's death, the leader's walk or not");
+                RecoveryTimers o;
+                PresenceChange c2 = ObservePlayerPresence(o, leader(offline, false, false), rp, t0);
+                Check(c2.kind == PresenceChange::Kind::Started && c2.cause == AbsenceCause::Offline, "offline counts too");
+                RecoveryTimers g;
+                PresenceChange c3 = ObservePlayerPresence(g, leader(outside, true, false), rp, t0);
+                Check(c3.kind == PresenceChange::Kind::Started && c3.cause == AbsenceCause::LeftGroup, "... and leaving the group");
+            }
+            // a player who left the dungeon while the leader is inside is absent
+            {
+                RecoveryTimers w;
+                PartyFacts outOfDungeon = here;
+                outOfDungeon.master.sameMap = false;
+                PresenceChange const c = ObservePlayerPresence(w, outOfDungeon, rp, 1000);
+                Check(c.kind == PresenceChange::Kind::Started && c.cause == AbsenceCause::OtherMap,
+                      "the leader in the dungeon, the player outside: an absence on another map");
+                Check(RecoveryObservedFor(R::MasterTooFar, outOfDungeon) == R::MasterTooFar, "a recovery for it");
+            }
+            Check(RecoveryObservedFor(R::MasterTooFar, leader(far, false, false)) == R::None,
+                  "too far from a leader that is not the party: no recovery");
+            Check(RecoveryObservedFor(R::MasterUnavailable, leader(offline, false, false)) == R::MasterUnavailable &&
+                      RecoveryObservedFor(R::PartyFragmented, leader(far, false, false)) == R::PartyFragmented,
+                  "other reasons are untouched");
+            Check(!RecoveryWaitsForPlayer(R::MasterTooFar, true, far.master, false) &&
+                      RecoveryWaitsForPlayer(R::MasterUnavailable, true, offline.master, false),
+                  "no wait for 'too far' from a leader that is not the party; one for an offline player");
+            // the stall watch: a leader that does not get back is watched, a gone player still waited for
+            Check(!LivenessWaitsForPlayer(true, leader(far, true, false), rp, 0, 0),
+                  "a leader outside the dungeon, the player 'far': not exempt - the leader is what is stuck");
+            Check(LivenessWaitsForPlayer(true, leader(dead, false, false), rp, kPlayerWaitMaxMs - 1, 0) &&
+                      !LivenessWaitsForPlayer(true, leader(dead, false, false), rp, kPlayerWaitMaxMs, 0),
+                  "a dead player: exempt for 15 minutes whatever the leader does");
         }
         // presence counts through fights, where the controller does not judge: a closed drink wait
         // neither ends the absence at once nor needs more than the minute
