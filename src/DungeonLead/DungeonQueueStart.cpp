@@ -13,11 +13,13 @@
 #include "DungeonLeadKernels.h"
 #include "DungeonRouteMgr.h"
 #include "DungeonSimPlayer.h"
+#include "DBCStores.h"
 #include "DungeonTelemetryV2.h"
 #include "Group.h"
 #include "GroupMgr.h"
 #include "LFGMgr.h"
 #include "Log.h"
+#include "Map.h"
 #include "ObjectAccessor.h"
 #include "Player.h"
 #include "Playerbots.h"
@@ -27,6 +29,7 @@
 #include <algorithm>
 #include <map>
 #include <mutex>
+#include <shared_mutex>
 #include <string>
 #include <vector>
 
@@ -142,29 +145,45 @@ namespace
         RecordQueueEvent(tank, tag, "queue_breakup", j);
     }
 
+    // The same run's entries: its tank, run and group.
+    bool SameRun(ObjectGuid tankA, DungeonRunTag const& tagA, ObjectGuid groupA, ObjectGuid tankB,
+                 DungeonRunTag const& tagB, ObjectGuid groupB)
+    {
+        return tankA == tankB && tagA.runId == tagB.runId && groupA == groupB;
+    }
+
     // Tells the party how a queue run's route ended, once the dungeon finder can be asked, records
-    // that, and schedules the bots' leaving when the finder reports the dungeon finished.
+    // that, and schedules the bots' leaving when the finder reports the dungeon finished. The lock
+    // only guards the lists: the work (chat, telemetry, the finder) runs on copies outside it, and
+    // its results are put back by run - an entry may have been refreshed meanwhile (the observer).
     void RunWatches(uint32 now)
     {
-        std::lock_guard<std::mutex> lock(g_breakupMtx);
-        for (auto it = g_watches.begin(); it != g_watches.end();)
+        std::vector<RunWatch> work;
         {
-            DungeonLead::QueueRunReport& r = it->report;
-            uint32 const sinceEnd = getMSTimeDiff(it->routeEndTs, now);
+            std::lock_guard<std::mutex> lock(g_breakupMtx);
+            work = g_watches;
+        }
+        std::vector<bool> remove(work.size(), false);
+        std::vector<Breakup> scheduled;
+        for (size_t n = 0; n < work.size(); ++n)
+        {
+            RunWatch& w = work[n];
+            DungeonLead::QueueRunReport& r = w.report;
+            uint32 const sinceEnd = getMSTimeDiff(w.routeEndTs, now);
             Group* group = sGroupMgr->GetGroupByGUID(r.group.GetCounter());
             // a party the player has left has no run to wait for
             if (!group || (!r.player.IsEmpty() && !group->IsMember(r.player)))
             {
-                RecordBreakupDropped(r.tank, r.tag, group ? "player_left" : "group_gone", it->told, sinceEnd);
-                it = g_watches.erase(it);
+                RecordBreakupDropped(r.tank, r.tag, group ? "player_left" : "group_gone", w.told, sinceEnd);
+                remove[n] = true;
                 continue;
             }
             lfg::LfgState const state = sLFGMgr->GetState(group->GetGUID());
             bool const finished = state == lfg::LFG_STATE_FINISHED_DUNGEON;
-            bool const finishedAtEnd = finished && !it->told;  // the finder had it finished when the end was told
-            if (!it->told)
+            bool const finishedAtEnd = finished && !w.told;  // the finder had it finished when the end was told
+            if (!w.told)
             {
-                it->told = true;
+                w.told = true;
                 DungeonLeadKernel::QueueRunEnd const kind =
                     DungeonLeadKernel::DecideQueueRunEnd(finished, r.routeComplete, r.fullScope);
                 DungeonLeadKernel::JsonLine j;
@@ -199,26 +218,44 @@ namespace
             else if (finished)
                 SayToParty(group, nullptr, "Dungeon lead: the dungeon is done - the bots leave the group in a moment. Thanks for the run!");
             if (!finished)
-            {
-                ++it;
                 continue;
-            }
             Breakup b;
             b.group = r.group;
             b.player = r.player;
             b.tank = r.tank;
             b.tag = r.tag;
             b.sinceTs = now;
-            b.routeEndTs = it->routeEndTs;
+            b.routeEndTs = w.routeEndTs;
             DungeonLeadKernel::JsonLine j;
             j.Str("phase", "scheduled")
                 .Num("delay_ms", DungeonLeadKernel::kQueueBreakupDelayMs)
                 .Str("trigger", finishedAtEnd ? "route_end" : "finder_finished_later")
                 .Num("since_route_end_ms", sinceEnd);
             RecordQueueEvent(b.tank, b.tag, "queue_breakup", j);
-            g_breakups.push_back(b);
-            it = g_watches.erase(it);
+            scheduled.push_back(b);
+            remove[n] = true;
         }
+        std::lock_guard<std::mutex> lock(g_breakupMtx);
+        for (size_t n = 0; n < work.size(); ++n)
+        {
+            RunWatch const& w = work[n];
+            for (auto it = g_watches.begin(); it != g_watches.end(); ++it)
+            {
+                if (!SameRun(it->report.tank, it->report.tag, it->report.group, w.report.tank, w.report.tag, w.report.group))
+                    continue;
+                if (remove[n])
+                    g_watches.erase(it);
+                else
+                {
+                    // what was done to it; its event numbering never goes back past what was written
+                    it->told = w.told;
+                    it->report.tag.eventSeq = std::max(it->report.tag.eventSeq, w.report.tag.eventSeq);
+                }
+                break;
+            }
+        }
+        for (Breakup const& b : scheduled)
+            g_breakups.push_back(b);
     }
 
     // The lineage of a run whose session state has just been erased: its last event_seq.
@@ -239,17 +276,20 @@ namespace
             refresh(b.tank, b.tag);
     }
 
+    // The due break-ups run on copies outside the lock (the group removal runs core hooks); each is
+    // taken off the list once done, by run.
     void RunBreakups(uint32 now)
     {
-        std::lock_guard<std::mutex> lock(g_breakupMtx);
-        for (auto it = g_breakups.begin(); it != g_breakups.end();)
+        std::vector<Breakup> due;
         {
-            if (getMSTimeDiff(it->sinceTs, now) < DungeonLeadKernel::kQueueBreakupDelayMs)
-            {
-                ++it;
-                continue;
-            }
-            if (Group* group = sGroupMgr->GetGroupByGUID(it->group.GetCounter()))
+            std::lock_guard<std::mutex> lock(g_breakupMtx);
+            for (Breakup const& b : g_breakups)
+                if (getMSTimeDiff(b.sinceTs, now) >= DungeonLeadKernel::kQueueBreakupDelayMs)
+                    due.push_back(b);
+        }
+        for (Breakup& b : due)
+        {
+            if (Group* group = sGroupMgr->GetGroupByGUID(b.group.GetCounter()))
             {
                 // every bot of the group, offline ones too; the player's own characters stay
                 std::vector<ObjectGuid> bots;
@@ -266,29 +306,38 @@ namespace
                     // nobody of the group keeps the player as its master after it leaves
                     if (PlayerbotAI* ai = m ? GET_PLAYERBOT_AI(m) : nullptr)
                         if (Player* master = ai->GetMaster())
-                            if (master->GetGUID() == it->player)
+                            if (master->GetGUID() == b.player)
                                 ai->SetMaster(nullptr);
                 }
                 LOG_INFO("playerbots.dungeonlead", "[DungeonLead] queue run done - {} bot(s) leave the group", bots.size());
                 for (ObjectGuid const& g : bots)
-                    if (Group* still = sGroupMgr->GetGroupByGUID(it->group.GetCounter()))
+                    if (Group* still = sGroupMgr->GetGroupByGUID(b.group.GetCounter()))
                         still->RemoveMember(g, GROUP_REMOVEMETHOD_LEAVE);
                 // the player stays: the group is read again, as it may be gone with its last bot
-                Group* after = sGroupMgr->GetGroupByGUID(it->group.GetCounter());
-                bool const inPlace = after && !it->player.IsEmpty() && after->IsMember(it->player);
+                Group* after = sGroupMgr->GetGroupByGUID(b.group.GetCounter());
+                bool const inPlace = after && !b.player.IsEmpty() && after->IsMember(b.player);
                 DungeonLeadKernel::JsonLine j;
                 j.Str("phase", "carried_out")
                     .Num("bots", uint32(bots.size()))
-                    .Num("waited_ms", getMSTimeDiff(it->sinceTs, now))
-                    .Num("since_route_end_ms", getMSTimeDiff(it->routeEndTs, now))
+                    .Num("waited_ms", getMSTimeDiff(b.sinceTs, now))
+                    .Num("since_route_end_ms", getMSTimeDiff(b.routeEndTs, now))
                     .Bool("player_in_place", inPlace)
                     .Num("members_left", after ? uint32(after->GetMembersCount()) : 0u);
-                RecordQueueEvent(it->tank, it->tag, "queue_breakup", j);
+                RecordQueueEvent(b.tank, b.tag, "queue_breakup", j);
             }
             else
-                RecordBreakupDropped(it->tank, it->tag, "group_gone", true, getMSTimeDiff(it->routeEndTs, now));
-            it = g_breakups.erase(it);
+                RecordBreakupDropped(b.tank, b.tag, "group_gone", true, getMSTimeDiff(b.routeEndTs, now));
         }
+        if (due.empty())
+            return;
+        std::lock_guard<std::mutex> lock(g_breakupMtx);
+        for (Breakup const& b : due)
+            for (auto it = g_breakups.begin(); it != g_breakups.end(); ++it)
+                if (SameRun(it->tank, it->tag, it->group, b.tank, b.tag, b.group))
+                {
+                    g_breakups.erase(it);
+                    break;
+                }
     }
 }
 
@@ -327,9 +376,18 @@ void DungeonLead::QueueStartTick()
     if (!sDungeonLeadConfig.dungeonLeadQueueAutoStart)
         return;
 
-    for (auto const& kv : ObjectAccessor::GetPlayers())
+    // The players are collected under the holder's lock and acted on after it is released: starting a
+    // session changes strategies, leadership and groups.
+    std::vector<ObjectGuid> candidates;
     {
-        Player* player = kv.second;
+        std::shared_lock<std::shared_mutex> lock(*HashMapHolder<Player>::GetLock());
+        for (auto const& kv : ObjectAccessor::GetPlayers())
+            if (kv.second && kv.second->IsInWorld() && IsPlayerLike(kv.second))
+                candidates.push_back(kv.first);
+    }
+    for (ObjectGuid const& candidate : candidates)
+    {
+        Player* player = ObjectAccessor::FindPlayer(candidate);
         if (!player || !player->IsInWorld() || !IsPlayerLike(player))
             continue;
         Group* group = player->GetGroup();

@@ -8,6 +8,7 @@
 
 #include "DungeonSimPlayer.h"
 
+#include "Common.h"
 #include "DungeonLeadActions.h"
 #include "DungeonLeadConfig.h"
 #include "DungeonTestBotPool.h"
@@ -83,6 +84,20 @@ namespace
     std::mutex g_mtx;
     std::unordered_map<uint64, uint32> g_marked;  // guid -> seed
     std::atomic<size_t> g_markedCount{0};          // the fast path while none is marked
+    // Teleports of simulated players waiting for the world update (any thread appends).
+    struct TeleportRecord
+    {
+        ObjectGuid sim;
+        std::string who;
+        uint32 fromMap = 0;
+        uint32 toMap = 0;
+        float x = 0.f, y = 0.f, z = 0.f;
+        bool byResurrection = false;
+        uint32 ts = 0;
+    };
+    constexpr size_t kTeleportRecordMax = 64;
+    std::mutex g_teleportMtx;
+    std::vector<TeleportRecord> g_teleports;
     // The script state: world thread only (GuardActiveSessions, SimPlayersTick, the test pool).
     std::unordered_map<uint64, SimState> g_state;
 
@@ -250,7 +265,7 @@ namespace
             simAI->SetMaster(leader);
             // the leader's own AI: the parameter is the AI of the session leader, which may be gone
             if (PlayerbotAI* tankAI = GET_PLAYERBOT_AI(leader))
-                if (DungeonLead::IsOn(tankAI) &&
+                if (DungeonLead::HasSession(tankAI) &&  // the state exists: State() creates none
                     sDungeonRouteMgr.State(leader->GetGUID()).masterGuid == sim->GetGUID())
                     tankAI->SetMaster(sim);
         }
@@ -364,6 +379,9 @@ void DungeonLead::MarkSimulatedPlayer(Player* player, uint32_t seed)
         g_marked[player->GetGUID().GetRawValue()] = seed;
         g_markedCount = g_marked.size();
     }
+    // A fresh mark starts a fresh script: nothing of an earlier one (its random stream, a "leave" it
+    // played, a logout in progress) carries over to the new seed.
+    g_state.erase(player->GetGUID().GetRawValue());
     // Its release waits for its script, as a player decides when to release (see SimPlayerHoldsRelease).
     if (PlayerbotAI* ai = GET_PLAYERBOT_AI(player))
         ai->ChangeStrategy("+dungeon lead run back", BOT_STATE_DEAD);
@@ -417,45 +435,84 @@ void DungeonLead::SimPlayerTeleported(Player* player, uint32_t mapId, float x, f
 {
     if (!IsSimulatedPlayer(player))
         return;
-    Group* group = player->GetGroup();
-    Player* leader = group ? ObjectAccessor::FindPlayer(group->GetLeaderGUID()) : nullptr;
-    PlayerbotAI* leaderAI = leader ? GET_PLAYERBOT_AI(leader) : nullptr;
-    // outside a session (entering or leaving the dungeon) there is nothing to record; the session's
-    // state counts, not its strategies, which an external reset takes away for a moment
-    if (!leaderAI || !DungeonLead::HasSession(leaderAI) ||
-        !DungeonLeadKernel::IsActive(sDungeonRouteMgr.State(leader->GetGUID()).state))
-        return;
+    // The hook runs on whichever thread moves the character (its own map's, as a ghost on a
+    // graveyard map): only the facts are taken here; the session's record is the world update's.
+    TeleportRecord r;
+    r.sim = player->GetGUID();
+    r.who = player->GetName();
+    r.fromMap = player->GetMapId();
+    r.toMap = mapId;
+    r.x = x;
+    r.y = y;
+    r.z = z;
     // Accepting a resurrection moves a player to where it was cast (the core teleports before it
     // revives, as for a client's accept) - the player's own step, not the module's.
-    bool const byResurrection = !player->IsAlive() && player->isResurrectRequested();
-    if (byResurrection)
-        LOG_INFO("playerbots.dungeonlead", "[DungeonLead] simulated player {} accepted a resurrection: map {} -> {}",
-                 player->GetName(), player->GetMapId(), mapId);
-    else
-        LOG_ERROR("playerbots.dungeonlead", "[DungeonLead] simulated player {} teleported during a session: map {} -> {}",
-                  player->GetName(), player->GetMapId(), mapId);
-    DungeonLead::RecordEvent(leaderAI, "sim_player", player->GetName() + " teleported",
-                             DungeonLeadKernel::JsonLine()
-                                 .Str("who", player->GetName())
-                                 .Str("action", "teleported")
-                                 .Str("phase", byResurrection ? "resurrection" : "observed")
-                                 .Num("from_map", player->GetMapId())
-                                 .Num("to_map", mapId)
-                                 .Num("to_x", x)
-                                 .Num("to_y", y)
-                                 .Num("to_z", z)
-                                 .Done());
+    r.byResurrection = !player->IsAlive() && player->isResurrectRequested();
+    r.ts = getMSTime();
+    std::lock_guard<std::mutex> lock(g_teleportMtx);
+    if (g_teleports.size() < kTeleportRecordMax)
+        g_teleports.push_back(r);
+}
+
+namespace
+{
+    // Teleports of simulated players taken since the last pass, judged against their session: only
+    // one during a session, after its start, is recorded (entering or leaving the dungeon is not).
+    void DrainTeleports()
+    {
+        std::vector<TeleportRecord> records;
+        {
+            std::lock_guard<std::mutex> lock(g_teleportMtx);
+            records.swap(g_teleports);
+        }
+        for (TeleportRecord const& r : records)
+        {
+            auto it = g_state.find(r.sim.GetRawValue());
+            PlayerbotAI* leaderAI = it != g_state.end() ? SessionLeaderAI(it->second) : nullptr;
+            if (!leaderAI)
+                continue;  // no session of its own to record in
+            DungeonLeadState const& st = sDungeonRouteMgr.State(it->second.leader);  // exists: it has a session
+            bool const afterStart = st.sessionStartTs && getMSTimeDiff(st.sessionStartTs, r.ts) < 0x7fffffffu;
+            if (!afterStart || !DungeonLeadKernel::IsActive(st.state))
+                continue;
+            if (r.byResurrection)
+                LOG_INFO("playerbots.dungeonlead", "[DungeonLead] simulated player {} accepted a resurrection: map {} -> {}",
+                         r.who, r.fromMap, r.toMap);
+            else
+                LOG_ERROR("playerbots.dungeonlead", "[DungeonLead] simulated player {} teleported during a session: map {} -> {}",
+                          r.who, r.fromMap, r.toMap);
+            DungeonLead::RecordEvent(leaderAI, "sim_player", r.who + " teleported",
+                                     DungeonLeadKernel::JsonLine()
+                                         .Str("who", r.who)
+                                         .Str("action", "teleported")
+                                         .Str("phase", r.byResurrection ? "resurrection" : "observed")
+                                         .Num("from_map", r.fromMap)
+                                         .Num("to_map", r.toMap)
+                                         .Num("to_x", r.x)
+                                         .Num("to_y", r.y)
+                                         .Num("to_z", r.z)
+                                         .Done());
+        }
+    }
 }
 
 void DungeonLead::SimPlayersTick()
 {
     if (g_state.empty() && g_deferredLogouts.empty())
+    {
+        if (g_markedCount.load(std::memory_order_relaxed))
+        {
+            std::lock_guard<std::mutex> lock(g_teleportMtx);
+            g_teleports.clear();  // nobody to record them for
+        }
         return;
+    }
     static uint32 lastTs = 0;
     uint32 const now = getMSTime();
     if (lastTs && getMSTimeDiff(lastTs, now) < kGlobalTickMs)
         return;
     lastTs = now;
+    DrainTeleports();
     for (auto it = g_deferredLogouts.begin(); it != g_deferredLogouts.end();)
     {
         Player* p = ObjectAccessor::FindPlayer(it->guid);

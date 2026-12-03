@@ -1864,6 +1864,9 @@ namespace
         Check(ClampSimAbsenceScale(0) == 100 && ClampSimAbsenceScale(600) == 600 && ClampSimAbsenceScale(5000) == 2000,
               "absence scale bounds");
         Check(SimActionMs(SimAction::Lag, 0) == 20000 && SimActionMs(SimAction::Follow, 500) == 0, "durations");
+        Check(kSimDecideMs == 60000, "the script decides once a minute");
+        Check(kSimChances[0] + kSimChances[1] + kSimChances[2] + kSimChances[3] + kSimChances[4] + kSimChances[5] == 178,
+              "the script's chances (per mille) add up to what the draws above rely on");
         Check(RouteSimEvent(true, true) == SimEventRoute::Write && RouteSimEvent(true, false) == SimEventRoute::Write,
               "an event whose session leader resolves is written");
         Check(RouteSimEvent(false, true) == SimEventRoute::Hold,
@@ -1906,6 +1909,18 @@ namespace
         g.tankIsPlayer = true;
         Check(DecideQueueStart(g) == QueueStart::SessionSeen, "a running session wins over the player tank");
         g = f;
+        g.tankIsPlayer = true;
+        g.routeKnown = false;
+        Check(DecideQueueStart(g) == QueueStart::PlayerTanks,
+              "the player tanks in a dungeon without a route: the player's business, no message");
+        g.tankBotReady = false;
+        g.inCombat = true;
+        Check(DecideQueueStart(g) == QueueStart::PlayerTanks, "the player tanking wins over waiting too");
+        g = f;
+        g.routeKnown = false;
+        g.tankBotReady = false;
+        Check(DecideQueueStart(g) == QueueStart::NotSupported, "no route: said at once, whether or not the tank is in");
+        g = f;
         g.inDungeon = false;
         Check(DecideQueueStart(g) == QueueStart::Nothing, "still outside: nothing");
         Check(SessionRequestedByPlayer(true, false), "a queue session is a player's session (waits for its player)");
@@ -1922,6 +1937,7 @@ namespace
               "queue run end names (telemetry)");
         Check(!QueuedPartyStale(true, 1000, 300000), "a queued party with a leased tank holds its slot");
         Check(QueuedPartyStale(false, 1000, 300000), "a queued party whose tank was released holds no slot");
+        Check(kQueueBreakupDelayMs == 30000, "the bots leave 30 s after the dungeon is reported finished");
         Check(QueuedPartyStale(true, 300000, 300000), "a queued party past its bound holds no slot");
         Check(DecideQueueRunEnd(true, true, true) == QueueRunEnd::Finished, "finder finished, full route done: the dungeon is done");
         Check(DecideQueueRunEnd(true, true, false) == QueueRunEnd::Finished, "finder finished, partial model done: the finder decides");

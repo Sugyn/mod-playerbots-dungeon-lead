@@ -303,6 +303,7 @@ AiPlayerbot.DungeonLead.StepWalkLimitSeconds = 600
 #                      the dungeon's end (a partly modeled dungeon) leaves the party in place, and the
 #                      bots leave once the finder reports the dungeon done. Filling
 #                      the queue with bots is mod-playerbots' job (Playerbots.RandomBotJoinLfg).
+#        Range:       0-1
 #        Default:     0
 
 AiPlayerbot.DungeonLead.QueueAutoStart = 0
@@ -312,6 +313,7 @@ AiPlayerbot.DungeonLead.QueueAutoStart = 0
 #                      queue for its dungeon as one group, its simulated player the leader, instead of
 #                      being sent in directly, so the run starts from the queue (needs
 #                      QueueAutoStart = 1; without it the parties are sent in directly).
+#        Range:       0-1
 #        Default:     0
 
 AiPlayerbot.DungeonLead.ValidationQueue = 0
