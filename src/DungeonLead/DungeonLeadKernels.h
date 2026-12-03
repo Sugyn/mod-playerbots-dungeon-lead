@@ -2400,10 +2400,11 @@ namespace DungeonLeadKernel
     // ---- Simulated player (test tool) -------------------------------------------------------
     // What the simulated player of a validation party does next. Once a minute the script draws a
     // number in [0, 1000) and picks an action with these chances (per mille); the durations keep
-    // every absence under two minutes - below the shortest bound a session sets for a missing real
-    // player (the recovery abort after act + escalate, 120 s by default; a session that waits for its
-    // player waits longer) - so a scripted absence does not end the run, except leaving the group,
-    // which ends it as it would for a player.
+    // every absence under two minutes at the default absence scale - below the shortest bound a
+    // session sets for a missing real player (the recovery abort after act + escalate, 120 s by
+    // default; a session that waits for its player waits longer) - so a scripted absence does not
+    // end the run, except leaving the group, which ends it as it would for a player. The absence
+    // scale of the test tool stretches the durations to exercise those bounds on purpose.
     enum class SimAction : uint8_t
     {
         Follow,   // plays along (its own follow and class AI)
@@ -2453,8 +2454,23 @@ namespace DungeonLeadKernel
         return SimAction::Follow;
     }
 
-    // How long an action lasts, from a second draw in [0, 1000): min + draw spread over the range.
-    inline uint32_t SimActionMs(SimAction a, uint32_t roll)
+    // The test tool's absence scale (AiPlayerbot.DungeonLead.ValidationSimAbsenceScale), in percent of
+    // the durations below: 100 = as drawn (the default, and what earlier seeds reproduce); more
+    // stretches every action's duration, so a campaign can exercise absences of several minutes.
+    // Never below 100: the script does not play shorter than its own base.
+    constexpr uint32_t kSimAbsenceScaleMin = 100;
+    constexpr uint32_t kSimAbsenceScaleMax = 2000;
+
+    inline uint32_t ClampSimAbsenceScale(uint32_t scalePct)
+    {
+        return scalePct < kSimAbsenceScaleMin ? kSimAbsenceScaleMin
+               : scalePct > kSimAbsenceScaleMax ? kSimAbsenceScaleMax : scalePct;
+    }
+
+    // How long an action lasts, from a second draw in [0, 1000): min + draw spread over the range,
+    // then scaled. At the default scale (100) the durations are 10 s to 90 s - below the shortest
+    // bound a session sets for a missing player; a larger scale deliberately exceeds it.
+    inline uint32_t SimActionMs(SimAction a, uint32_t roll, uint32_t scalePct = kSimAbsenceScaleMin)
     {
         uint32_t lo = 0, hi = 0;
         switch (a)
@@ -2466,7 +2482,9 @@ namespace DungeonLeadKernel
             case SimAction::Logout: lo = 30000; hi = 90000; break;
             default: return 0;
         }
-        return lo + (hi - lo) * (roll % 1000) / 1000;
+        uint32_t const base = lo + (hi - lo) * (roll % 1000) / 1000;
+        uint32_t const scale = ClampSimAbsenceScale(scalePct);
+        return scale == kSimAbsenceScaleMin ? base : uint32_t(uint64_t(base) * scale / 100);
     }
 
     // ---- Start from the dungeon queue (AiPlayerbot.DungeonLead.QueueAutoStart) ---------------
@@ -2537,6 +2555,18 @@ namespace DungeonLeadKernel
         ModelDone,      // the modeled route is done, parts of the dungeon are not modeled
         RouteEnded,     // the route ended short: a mandatory stop failed or nothing could be checked
     };
+
+    inline char const* ToString(QueueRunEnd e)
+    {
+        switch (e)
+        {
+            case QueueRunEnd::Finished:  return "finished";
+            case QueueRunEnd::RouteDone: return "route_done";
+            case QueueRunEnd::ModelDone: return "model_done";
+            case QueueRunEnd::RouteEnded: return "route_ended";
+        }
+        return "?";
+    }
 
     inline QueueRunEnd DecideQueueRunEnd(bool finderFinished, bool routeComplete, bool fullScope)
     {

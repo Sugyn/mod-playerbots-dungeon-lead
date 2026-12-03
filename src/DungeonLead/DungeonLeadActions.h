@@ -140,6 +140,11 @@ namespace DungeonLead
                      std::string const& payload = "");
     // A schema v2 event with no CSV row (position_sample: too frequent for the v1 file).
     void RecordEventV2(PlayerbotAI* botAI, std::string const& event, std::string const& payload);
+    // A v2 event of a run whose session has ended or is ending (world update only): written through
+    // the session's state while it still exists, otherwise from `tag` - the run's last known lineage,
+    // whose event_seq it advances - so the numbering of the run's events never repeats.
+    void RecordRunEventAfterSession(ObjectGuid tank, DungeonRunTag& tag, std::string const& event,
+                                    std::string const& payload);
     // From GuardActiveSessions(), after the brain: reports a route walk the leader's combat flag
     // keeps idle while the brain says Travelling ("walk_blocked"), and ends a session that produced
     // no event and no leader movement for DungeonLeadKernel::kSessionStallMs ("session_stalled",

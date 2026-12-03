@@ -14,6 +14,7 @@
 #include "Common.h"
 #include "ObjectGuid.h"
 
+#include <functional>
 #include <mutex>
 #include <string>
 #include <map>
@@ -512,6 +513,55 @@ struct DungeonLeadState
     void Reset() { *this = DungeonLeadState(); }
 };
 
+// The telemetry lineage of a run, kept past its session state: what a v2 event of the run needs
+// (envelope, event_seq continuing the session's last one) when the event is written after the state
+// is gone - the end of a queue run, which the world update tells once the dungeon finder can be read.
+struct DungeonRunTag
+{
+    uint64 runId = 0;
+    uint32 eventSeq = 0;
+    std::string campaignId;
+    std::string scenarioId;
+    std::string tankName;
+    uint32 lfgId = 0;
+    uint32 mapId = 0;
+    uint32 instanceId = 0;
+    uint32 sessionStartTs = 0;
+    uint32 stepIndex = 0;
+    uint32 packId = 0;
+    bool positionKnown = false;
+    float x = 0.f, y = 0.f, z = 0.f;
+    DungeonLeadKernel::LeadState state = DungeonLeadKernel::LeadState::WaitingReady;
+    DungeonRunOutcome outcome = DungeonRunOutcome::Running;
+    DungeonFailureDomain failureDomain = DungeonFailureDomain::None;
+    DungeonFailureReason failureReason = DungeonFailureReason::None;
+};
+
+inline DungeonRunTag MakeRunTag(DungeonLeadState const& st)
+{
+    DungeonRunTag t;
+    t.runId = st.runId;
+    t.eventSeq = st.eventSeq;
+    t.campaignId = st.campaignId;
+    t.scenarioId = st.scenarioId;
+    t.tankName = st.tankName;
+    t.lfgId = st.lfgId;
+    t.mapId = st.mapId;
+    t.instanceId = st.instanceId;
+    t.sessionStartTs = st.sessionStartTs;
+    t.stepIndex = st.stepIndex;
+    t.packId = st.packId;
+    t.positionKnown = st.sampleHave;
+    t.x = st.sampleX;
+    t.y = st.sampleY;
+    t.z = st.sampleZ;
+    t.state = st.state;
+    t.outcome = st.outcome;
+    t.failureDomain = st.failureDomain;
+    t.failureReason = st.failureReason;
+    return t;
+}
+
 class DungeonRouteMgr
 {
 public:
@@ -541,6 +591,10 @@ public:
     // callers avoid that by capturing any fields they still need before resetting (see Stop()).
     DungeonLeadState& State(ObjectGuid guid);
     void ResetState(ObjectGuid guid);          // full wipe: real "startdungeon"/"stopdungeon" only
+    // Called (outside the lock) with the run's tag when ResetState() erases the state of a session of
+    // origin queue: its last event_seq, for the events written after the session.
+    using RunEndObserver = std::function<void(ObjectGuid, DungeonRunTag const&)>;
+    void SetQueueRunObserver(RunEndObserver observer);
     void ResetRouteProgress(ObjectGuid guid);  // route fields only - "startdungeon reset" / re-resolution
 
     // Every guid with an entry here is, by definition, an active dungeon-lead session (ResetState()
@@ -596,6 +650,7 @@ private:
     std::string routeDigest = "unknown";
     uint32 routeRows = 0;
     std::unordered_map<ObjectGuid, DungeonLeadState> states;
+    RunEndObserver queueRunObserver;  // under mtx
     std::unordered_map<uint32, std::unordered_set<uint32>> killedByInstance;
     struct RememberedKill
     {

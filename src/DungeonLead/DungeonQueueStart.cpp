@@ -23,6 +23,7 @@
 #include "RandomPlayerbotMgr.h"
 #include "Timer.h"
 
+#include <algorithm>
 #include <map>
 #include <mutex>
 #include <string>
@@ -36,18 +37,18 @@ namespace
     {
         ObjectGuid group;
         ObjectGuid player;
-        uint32 sinceTs = 0;
+        ObjectGuid tank;
+        DungeonRunTag tag;
+        uint32 sinceTs = 0;       // when it was scheduled
+        uint32 routeEndTs = 0;    // when the route of the run ended
     };
     std::vector<Breakup> g_breakups;  // under g_breakupMtx: scheduled from bot AI (map threads)
     // A queue run whose route has ended and whose bots wait for the dungeon finder to report the
     // dungeon finished before they leave. The finder is read in the world update only.
     struct RunWatch
     {
-        ObjectGuid group;
-        ObjectGuid player;
-        bool routeComplete = false;
-        bool fullScope = false;
-        uint32 unmodeled = 0;
+        DungeonLead::QueueRunReport report;
+        uint32 routeEndTs = 0;
         bool told = false;  // the party has been told how the run ended
     };
     std::vector<RunWatch> g_watches;  // under g_breakupMtx
@@ -110,30 +111,73 @@ namespace
         return p && !DungeonLead::IsBotActor(p);
     }
 
-    bool FinderFinished(Group* group)
+    char const* FinderStateName(lfg::LfgState state)
     {
-        return sLFGMgr->GetState(group->GetGUID()) == lfg::LFG_STATE_FINISHED_DUNGEON;
+        switch (state)
+        {
+            case lfg::LFG_STATE_NONE:             return "none";
+            case lfg::LFG_STATE_ROLECHECK:        return "rolecheck";
+            case lfg::LFG_STATE_QUEUED:           return "queued";
+            case lfg::LFG_STATE_PROPOSAL:         return "proposal";
+            case lfg::LFG_STATE_BOOT:             return "boot";
+            case lfg::LFG_STATE_DUNGEON:          return "dungeon";
+            case lfg::LFG_STATE_FINISHED_DUNGEON: return "finished_dungeon";
+            case lfg::LFG_STATE_RAIDBROWSER:      return "raidbrowser";
+        }
+        return "?";
     }
 
-    // Tells the party how a queue run's route ended, once the dungeon finder can be asked, and
-    // schedules the bots' leaving when it reports the dungeon finished.
+    // The run's event after its session: the lineage of the run (event_seq included) comes from the
+    // tag, which this advances.
+    void RecordQueueEvent(ObjectGuid tank, DungeonRunTag& tag, char const* event, DungeonLeadKernel::JsonLine& payload)
+    {
+        DungeonLead::RecordRunEventAfterSession(tank, tag, event, payload.Done());
+    }
+
+    void RecordBreakupDropped(ObjectGuid tank, DungeonRunTag& tag, char const* reason, bool classified, uint32 sinceRouteEnd)
+    {
+        DungeonLeadKernel::JsonLine j;
+        j.Str("phase", "dropped").Str("reason", reason).Bool("classified", classified).Num("since_route_end_ms", sinceRouteEnd);
+        RecordQueueEvent(tank, tag, "queue_breakup", j);
+    }
+
+    // Tells the party how a queue run's route ended, once the dungeon finder can be asked, records
+    // that, and schedules the bots' leaving when the finder reports the dungeon finished.
     void RunWatches(uint32 now)
     {
         std::lock_guard<std::mutex> lock(g_breakupMtx);
         for (auto it = g_watches.begin(); it != g_watches.end();)
         {
-            Group* group = sGroupMgr->GetGroupByGUID(it->group.GetCounter());
+            DungeonLead::QueueRunReport& r = it->report;
+            uint32 const sinceEnd = getMSTimeDiff(it->routeEndTs, now);
+            Group* group = sGroupMgr->GetGroupByGUID(r.group.GetCounter());
             // a party the player has left has no run to wait for
-            if (!group || (!it->player.IsEmpty() && !group->IsMember(it->player)))
+            if (!group || (!r.player.IsEmpty() && !group->IsMember(r.player)))
             {
+                RecordBreakupDropped(r.tank, r.tag, group ? "player_left" : "group_gone", it->told, sinceEnd);
                 it = g_watches.erase(it);
                 continue;
             }
-            bool const finished = FinderFinished(group);
+            lfg::LfgState const state = sLFGMgr->GetState(group->GetGUID());
+            bool const finished = state == lfg::LFG_STATE_FINISHED_DUNGEON;
+            bool const finishedAtEnd = finished && !it->told;  // the finder had it finished when the end was told
             if (!it->told)
             {
                 it->told = true;
-                switch (DungeonLeadKernel::DecideQueueRunEnd(finished, it->routeComplete, it->fullScope))
+                DungeonLeadKernel::QueueRunEnd const kind =
+                    DungeonLeadKernel::DecideQueueRunEnd(finished, r.routeComplete, r.fullScope);
+                DungeonLeadKernel::JsonLine j;
+                j.Str("branch", DungeonLeadKernel::ToString(kind))
+                    .Str("finder_state", FinderStateName(state))
+                    .Bool("finder_finished", finished)
+                    .Bool("route_complete", r.routeComplete)
+                    .Str("route_outcome", ToString(r.tag.outcome))
+                    .Str("route_scope", r.scope)
+                    .Num("unmodeled_parts", r.unmodeledParts)
+                    .Bool("player_in_group", !r.player.IsEmpty())
+                    .Num("since_route_end_ms", sinceEnd);
+                RecordQueueEvent(r.tank, r.tag, "queue_run_end", j);
+                switch (kind)
                 {
                     case DungeonLeadKernel::QueueRunEnd::Finished:
                         SayToParty(group, nullptr, "Dungeon lead: the dungeon is done - the lead is yours and the bots leave the group in a moment. Thanks for the run!");
@@ -143,7 +187,7 @@ namespace
                                                    "dungeon as finished - the lead is yours, the party stays with you");
                         break;
                     case DungeonLeadKernel::QueueRunEnd::ModelDone:
-                        SayToParty(group, nullptr, "Dungeon lead: the modeled route is done, " + std::to_string(it->unmodeled) +
+                        SayToParty(group, nullptr, "Dungeon lead: the modeled route is done, " + std::to_string(r.unmodeledParts) +
                                                    " part(s) of this dungeon are not modeled - the lead is yours, the party stays with you");
                         break;
                     case DungeonLeadKernel::QueueRunEnd::RouteEnded:
@@ -159,12 +203,39 @@ namespace
                 continue;
             }
             Breakup b;
-            b.group = it->group;
-            b.player = it->player;
+            b.group = r.group;
+            b.player = r.player;
+            b.tank = r.tank;
+            b.tag = r.tag;
             b.sinceTs = now;
+            b.routeEndTs = it->routeEndTs;
+            DungeonLeadKernel::JsonLine j;
+            j.Str("phase", "scheduled")
+                .Num("delay_ms", DungeonLeadKernel::kQueueBreakupDelayMs)
+                .Str("trigger", finishedAtEnd ? "route_end" : "finder_finished_later")
+                .Num("since_route_end_ms", sinceEnd);
+            RecordQueueEvent(b.tank, b.tag, "queue_breakup", j);
             g_breakups.push_back(b);
             it = g_watches.erase(it);
         }
+    }
+
+    // The lineage of a run whose session state has just been erased: its last event_seq.
+    void OnQueueRunStateGone(ObjectGuid tank, DungeonRunTag const& gone)
+    {
+        auto refresh = [&](ObjectGuid t, DungeonRunTag& tag)
+        {
+            if (t != tank || tag.runId != gone.runId)
+                return;
+            uint32 const seq = std::max(tag.eventSeq, gone.eventSeq);
+            tag = gone;
+            tag.eventSeq = seq;
+        };
+        std::lock_guard<std::mutex> lock(g_breakupMtx);
+        for (RunWatch& w : g_watches)
+            refresh(w.report.tank, w.report.tag);
+        for (Breakup& b : g_breakups)
+            refresh(b.tank, b.tag);
     }
 
     void RunBreakups(uint32 now)
@@ -201,21 +272,30 @@ namespace
                 for (ObjectGuid const& g : bots)
                     if (Group* still = sGroupMgr->GetGroupByGUID(it->group.GetCounter()))
                         still->RemoveMember(g, GROUP_REMOVEMETHOD_LEAVE);
+                // the player stays: the group is read again, as it may be gone with its last bot
+                Group* after = sGroupMgr->GetGroupByGUID(it->group.GetCounter());
+                bool const inPlace = after && !it->player.IsEmpty() && after->IsMember(it->player);
+                DungeonLeadKernel::JsonLine j;
+                j.Str("phase", "carried_out")
+                    .Num("bots", uint32(bots.size()))
+                    .Num("waited_ms", getMSTimeDiff(it->sinceTs, now))
+                    .Num("since_route_end_ms", getMSTimeDiff(it->routeEndTs, now))
+                    .Bool("player_in_place", inPlace)
+                    .Num("members_left", after ? uint32(after->GetMembersCount()) : 0u);
+                RecordQueueEvent(it->tank, it->tag, "queue_breakup", j);
             }
+            else
+                RecordBreakupDropped(it->tank, it->tag, "group_gone", true, getMSTimeDiff(it->routeEndTs, now));
             it = g_breakups.erase(it);
         }
     }
 }
 
-void DungeonLead::WatchQueueRun(ObjectGuid group, ObjectGuid player, bool routeComplete, bool fullScope,
-                                uint32 unmodeledParts)
+void DungeonLead::WatchQueueRun(QueueRunReport const& report)
 {
     RunWatch w;
-    w.group = group;
-    w.player = player;
-    w.routeComplete = routeComplete;
-    w.fullScope = fullScope;
-    w.unmodeled = unmodeledParts;
+    w.report = report;
+    w.routeEndTs = getMSTime();
     std::lock_guard<std::mutex> lock(g_breakupMtx);
     g_watches.push_back(w);
 }
@@ -234,6 +314,12 @@ void DungeonLead::QueueStartTick()
     if (lastTs && getMSTimeDiff(lastTs, now) < kTickMs)
         return;
     lastTs = now;
+    static bool observing = false;
+    if (!observing)
+    {
+        observing = true;
+        sDungeonRouteMgr.SetQueueRunObserver(OnQueueRunStateGone);
+    }
     RunWatches(now);
     RunBreakups(now);
     PruneHandled();

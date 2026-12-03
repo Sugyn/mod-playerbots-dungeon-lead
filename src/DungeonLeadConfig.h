@@ -17,6 +17,7 @@
 #define MOD_DUNGEONLEAD_CONFIG_H
 
 #include "Config.h"
+#include "DungeonLeadKernels.h"
 #include "Log.h"
 #include <algorithm>
 #include <cmath>
@@ -90,6 +91,7 @@ public:
     bool dungeonLeadQueueAutoStart;
     bool dungeonLeadValidationQueue;
     uint32 dungeonLeadValidationSimPlayerSeed;
+    uint32 dungeonLeadValidationSimAbsenceScale;
 
 private:
     static uint32 Bounded(char const* key, uint32 def, uint32 lo, uint32 hi)
@@ -173,6 +175,9 @@ private:
         dungeonLeadQueueAutoStart = Bounded("AiPlayerbot.DungeonLead.QueueAutoStart", 0, 0, 1) != 0;
         dungeonLeadValidationQueue = Bounded("AiPlayerbot.DungeonLead.ValidationQueue", 0, 0, 1) != 0;
         dungeonLeadValidationSimPlayerSeed = Bounded("AiPlayerbot.DungeonLead.ValidationSimPlayerSeed", 0, 0, 0x7fffffff);
+        dungeonLeadValidationSimAbsenceScale =
+            Bounded("AiPlayerbot.DungeonLead.ValidationSimAbsenceScale", DungeonLeadKernel::kSimAbsenceScaleMin,
+                    DungeonLeadKernel::kSimAbsenceScaleMin, DungeonLeadKernel::kSimAbsenceScaleMax);
         dungeonLeadValidationAutostart =
             sConfigMgr->GetOption<std::string>("AiPlayerbot.DungeonLead.ValidationAutostart", "");
         dungeonLeadStepWalkLimitSeconds = Bounded("AiPlayerbot.DungeonLead.StepWalkLimitSeconds", 600, 60, 3600);

@@ -1835,8 +1835,31 @@ namespace
         Check(ChooseSimAction(0, true) == SimAction::Follow, "no lagging off in a fight");
         Check(ChooseSimAction(160, true) == SimAction::Follow, "no logout in a fight");
         Check(ChooseSimAction(140, true) == SimAction::Die, "dying in a fight is fine");
+        // at the default scale every absence stays under two minutes, below any session bound for a missing player
         for (SimAction a : {SimAction::Lag, SimAction::Still, SimAction::Away, SimAction::Die, SimAction::Logout})
-            Check(SimActionMs(a, 999) < 120000, "an absence stays under two minutes, below any session bound for a missing player");
+            Check(SimActionMs(a, 999) < 120000 && SimActionMs(a, 999, 100) < 120000,
+                  "at the default scale an absence stays under two minutes");
+        // the default scale reproduces the unscaled durations exactly (earlier seeds replay as before)
+        {
+            struct Range { SimAction a; uint32_t lo, hi; };
+            bool same = true;
+            for (Range r : {Range{SimAction::Lag, 20000, 60000}, Range{SimAction::Still, 10000, 30000},
+                            Range{SimAction::Away, 30000, 90000}, Range{SimAction::Die, 15000, 50000},
+                            Range{SimAction::Logout, 30000, 90000}})
+                for (uint32_t roll = 0; roll < 1000; ++roll)
+                    same = same && SimActionMs(r.a, roll) == r.lo + (r.hi - r.lo) * roll / 1000 &&
+                           SimActionMs(r.a, roll, 100) == SimActionMs(r.a, roll);
+            Check(same, "scale 100 gives the original durations for every draw");
+        }
+        Check(SimActionMs(SimAction::Logout, 0, 600) == 180000 && SimActionMs(SimAction::Away, 999, 600) < 540000,
+              "scale 600: logouts of 3 to 9 minutes");
+        Check(SimActionMs(SimAction::Logout, 999, 1200) > 15 * 60 * 1000, "scale 1200: an absence can pass 15 minutes");
+        Check(SimActionMs(SimAction::Die, 0, 1200) == 180000, "the death wait scales too");
+        Check(SimActionMs(SimAction::Lag, 0, 50) == 20000, "a scale below 100 plays as 100");
+        Check(SimActionMs(SimAction::Lag, 0, 100000) == 20000 * 20, "a scale above the maximum plays as the maximum");
+        Check(SimActionMs(SimAction::Follow, 500, 600) == 0, "playing along has no duration at any scale");
+        Check(ClampSimAbsenceScale(0) == 100 && ClampSimAbsenceScale(600) == 600 && ClampSimAbsenceScale(5000) == 2000,
+              "absence scale bounds");
         Check(SimActionMs(SimAction::Lag, 0) == 20000 && SimActionMs(SimAction::Follow, 500) == 0, "durations");
     }
 
@@ -1882,6 +1905,11 @@ namespace
         Check(!SessionHoldsCanarySlot(false, true, false), "a real player's own test run holds no slot");
         Check(!SessionHoldsCanarySlot(false, false, true), "a simulated player's plain session holds no slot");
         Check(!SessionHoldsCanarySlot(false, false, false), "a real player's session holds no slot");
+        Check(std::string(ToString(QueueRunEnd::Finished)) == "finished" &&
+                  std::string(ToString(QueueRunEnd::RouteDone)) == "route_done" &&
+                  std::string(ToString(QueueRunEnd::ModelDone)) == "model_done" &&
+                  std::string(ToString(QueueRunEnd::RouteEnded)) == "route_ended",
+              "queue run end names (telemetry)");
         Check(!QueuedPartyStale(true, 1000, 300000), "a queued party with a leased tank holds its slot");
         Check(QueuedPartyStale(false, 1000, 300000), "a queued party whose tank was released holds no slot");
         Check(QueuedPartyStale(true, 300000, 300000), "a queued party past its bound holds no slot");

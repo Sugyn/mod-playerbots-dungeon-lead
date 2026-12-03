@@ -865,6 +865,11 @@ std::string DungeonLead::RunTestParty(uint32 lfgId, std::vector<std::string> con
                       : "");
 }
 
+bool DungeonLead::IsTestBotLeased(ObjectGuid guid)
+{
+    return std::any_of(g_leases.begin(), g_leases.end(), [&](TestBotLease const& l) { return l.guid == guid; });
+}
+
 std::string DungeonLead::TestBotPoolStatus()
 {
     if (g_leases.empty())

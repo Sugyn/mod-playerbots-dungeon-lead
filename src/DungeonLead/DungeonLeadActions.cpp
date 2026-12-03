@@ -689,6 +689,71 @@ void DungeonLead::RecordEventV2(PlayerbotAI* botAI, std::string const& event, st
     g_telemetry.Push(DungeonLeadKernel::TelemetryFile::EventsV2, BuildV2Line(bot, st, event, nullptr, payload));
 }
 
+void DungeonLead::RecordRunEventAfterSession(ObjectGuid tank, DungeonRunTag& tag, std::string const& event,
+                                             std::string const& payload)
+{
+    Player* bot = ObjectAccessor::FindPlayer(tank);
+    // the session's state is still there (a handback in flight): its numbering continues
+    if (sDungeonRouteMgr.HasState(tank))
+    {
+        DungeonLeadState& live = sDungeonRouteMgr.State(tank);
+        if (live.runId == tag.runId)
+        {
+            std::string line;
+            if (bot && bot->IsInWorld())
+                line = BuildV2Line(bot, live, event, nullptr, payload);
+            else
+            {
+                LeaderEnvelope e;
+                e.mapId = live.mapId;
+                e.instanceId = live.instanceId;
+                e.guid = std::to_string(tank.GetCounter());
+                e.name = live.tankName;
+                line = BuildV2Line(e, live, event, nullptr, payload);
+            }
+            tag.eventSeq = live.eventSeq;
+            g_telemetry.Push(DungeonLeadKernel::TelemetryFile::EventsV2, line);
+            return;
+        }
+    }
+    DungeonLeadState scratch;
+    scratch.runId = tag.runId;
+    scratch.eventSeq = tag.eventSeq;
+    scratch.campaignId = tag.campaignId;
+    scratch.scenarioId = tag.scenarioId;
+    scratch.tankName = tag.tankName;
+    scratch.lfgId = tag.lfgId;
+    scratch.mapId = tag.mapId;
+    scratch.instanceId = tag.instanceId;
+    scratch.sessionStartTs = tag.sessionStartTs;
+    scratch.stepIndex = tag.stepIndex;
+    scratch.packId = tag.packId;
+    scratch.state = tag.state;
+    scratch.outcome = tag.outcome;
+    scratch.failureDomain = tag.failureDomain;
+    scratch.failureReason = tag.failureReason;
+    std::string line;
+    if (bot && bot->IsInWorld())
+        line = BuildV2Line(bot, scratch, event, nullptr, payload);
+    else
+    {
+        LeaderEnvelope e;
+        e.mapId = tag.mapId;
+        e.instanceId = tag.instanceId;
+        e.guid = std::to_string(tank.GetCounter());
+        e.name = tag.tankName;
+        if (tag.positionKnown)
+        {
+            e.x = tag.x;
+            e.y = tag.y;
+            e.z = tag.z;
+        }
+        line = BuildV2Line(e, scratch, event, nullptr, payload);
+    }
+    tag.eventSeq = scratch.eventSeq;
+    g_telemetry.Push(DungeonLeadKernel::TelemetryFile::EventsV2, line);
+}
+
 void DungeonLead::SamplePosition(PlayerbotAI* botAI, DungeonLeadState& st)
 {
     Player* bot = botAI->GetBot();
@@ -3064,9 +3129,18 @@ bool DungeonLeadNextAction::Execute(Event /*event*/)
                 // from the queue start's own update once the finder reports the dungeon finished.
                 Player* player = botAI->GetMaster();
                 if (Group* group = bot->GetGroup())
-                    DungeonLead::WatchQueueRun(group->GetGUID(), player ? player->GetGUID() : ObjectGuid::Empty, routeDone,
-                                               route->Scope() == DungeonRouteScope::Full,
-                                               uint32(route->UnmodeledSteps().size()));
+                {
+                    DungeonLead::QueueRunReport report;
+                    report.group = group->GetGUID();
+                    report.player = player ? player->GetGUID() : ObjectGuid::Empty;
+                    report.tank = bot->GetGUID();
+                    report.tag = MakeRunTag(st);
+                    report.routeComplete = routeDone;
+                    report.fullScope = route->Scope() == DungeonRouteScope::Full;
+                    report.scope = ToString(route->Scope());
+                    report.unmodeledParts = uint32(route->UnmodeledSteps().size());
+                    DungeonLead::WatchQueueRun(report);
+                }
                 DungeonLead::Stop(botAI, /*giveLeaderBack*/ true);
             }
             else if (wasTestMode || origin != DungeonLeadSessionOrigin::Manual)
