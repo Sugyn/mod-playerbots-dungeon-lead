@@ -1697,6 +1697,9 @@ namespace
         Check(!LivenessCountsEvent("position_sample") && !LivenessCountsEvent("walk_blocked") &&
                   !LivenessCountsEvent("path_decision"),
               "samples, diagnostics and re-pathing in place do not");
+        Check(!LivenessCountsEvent("sim_player") && !LivenessCountsEvent("queue_run_end") &&
+                  !LivenessCountsEvent("queue_breakup"),
+              "what the simulated player and the queue start write on their own clocks is not the leader's progress");
         Check(!LivenessApplies(LeadState::Travelling, false, true), "not a wait at a door or for an event");
         Check(!LivenessApplies(LeadState::Combat, false, false) && !LivenessApplies(LeadState::BossCombat, false, false),
               "not a fight");

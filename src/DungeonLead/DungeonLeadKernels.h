@@ -580,10 +580,12 @@ namespace DungeonLeadKernel
     // 5 s); a longer gap was a fight or a recovery.
     constexpr uint32_t kEventWaitGapMs = 15000;
     // Events that say nothing has moved on do not count as progress: diagnostics, position samples
-    // and path decisions of a leader that stands (or re-paths) in place. Movement counts on its own.
+    // and path decisions of a leader that stands (or re-paths) in place, and what the test tool's
+    // simulated player and the queue start write on their own clocks. Movement counts on its own.
     inline bool LivenessCountsEvent(std::string_view event)
     {
-        return event != "walk_blocked" && event != "position_sample" && event != "path_decision";
+        return event != "walk_blocked" && event != "position_sample" && event != "path_decision" &&
+               event != "sim_player" && event != "queue_run_end" && event != "queue_breakup";
     }
     // A wait that is bounded on its own: an interaction in progress or issued, or a step's event
     // wait that ticked within kEventWaitGapMs.
