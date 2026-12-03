@@ -334,8 +334,8 @@ namespace DungeonLeadKernel
     inline bool LivenessWaitsForPlayer(bool sessionRequestedByPlayer, PartyFacts const& f, ReadinessPolicy const& p,
                                        uint32_t absentMs = 0, uint32_t afkMs = 0)
     {
-        if (!sessionRequestedByPlayer || !f.master.assigned)
-            return false;
+        if (!sessionRequestedByPlayer || !f.master.assigned || !f.master.inGroup)
+            return false;  // a player who left the group is not waited for
         // A master too far from a leader that is not the party's position is not waited for: the
         // leader's own run back is, and it is watched (it moves, or it stalls).
         if (MasterUnavailable(f) || (MasterTooFar(f, p) && LeaderIsReference(f)))
@@ -1365,13 +1365,15 @@ namespace DungeonLeadKernel
         uint32_t EpisodeCapMs() const { return 2u * (actMs + escalateMs); }
     };
 
-    // A player who is online and has left the group is not coming back: the recovery windows apply.
+    // A player who has left the group (online or not: a character that disconnected stays a member
+    // of the group, one that left or was removed does not) has said they are done: the recovery
+    // windows apply. One who only lost the connection is waited for.
     // A player too far from a leader that is not the party's position (LeaderIsReference) is no
     // wait for the player either.
     inline bool RecoveryWaitsForPlayer(RecoveryReason observed, bool sessionRequestedByPlayer, MasterFacts const& m,
                                        bool leaderReference = true)
     {
-        if (m.assigned && m.online && !m.inGroup)
+        if (m.assigned && !m.inGroup)
             return false;
         return sessionRequestedByPlayer &&
                (observed == RecoveryReason::MasterUnavailable || (observed == RecoveryReason::MasterTooFar && leaderReference));
@@ -1412,20 +1414,22 @@ namespace DungeonLeadKernel
         return "unknown";
     }
 
+    // The first that applies, in this order: leaving the group is the player's own decision and
+    // comes before a disconnect or a death.
     inline AbsenceCause AbsenceCauseOf(PartyFacts const& f, ReadinessPolicy const& p)
     {
         MasterFacts const& m = f.master;
         if (!m.assigned)
             return AbsenceCause::None;
+        if (!m.inGroup)
+            return AbsenceCause::LeftGroup;
         if (!m.online)
             return AbsenceCause::Offline;
         if (!m.alive)
             return AbsenceCause::Dead;
-        if (!m.inGroup)
-            return AbsenceCause::LeftGroup;
-        if (!m.sameMap)
-            return AbsenceCause::OtherMap;
-        return m.distance > p.leash ? AbsenceCause::BeyondLeash : AbsenceCause::None;
+        if (MasterTooFar(f, p))
+            return m.sameMap ? AbsenceCause::BeyondLeash : AbsenceCause::OtherMap;
+        return AbsenceCause::None;
     }
 
     // One absence of the player (dead, offline, too far, out of the group), as the guard passes see it.
@@ -1483,7 +1487,9 @@ namespace DungeonLeadKernel
     {
         if (observed == RecoveryReason::None)
         {
-            if (t.reason != RecoveryReason::None)
+            if (t.reason != RecoveryReason::None && t.playerWaitEpisode)
+                t.clearedReason = RecoveryReason::None;  // a wait for the player is bounded by the absence, not resumed
+            else if (t.reason != RecoveryReason::None)
             {
                 t.clearedReason = t.reason;
                 t.clearedStep = t.step;
@@ -1693,7 +1699,6 @@ namespace DungeonLeadKernel
         if (!t.absence.since)  // not reached while ObservePlayerPresence runs first
             t.absence.since = stamp;
         t.playerWaitEpisode = true;
-        t.episodeSince = stamp;
         return stamp - t.absence.since;
     }
 

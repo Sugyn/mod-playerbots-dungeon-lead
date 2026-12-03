@@ -900,6 +900,12 @@ namespace
         left.online = true;
         left.inGroup = false;
         Check(!RecoveryWaitsForPlayer(RecoveryReason::MasterUnavailable, true, left), "a player who left the group: the windows apply");
+        MasterFacts leftOffline = gone;  // left the group, then logged out: no longer a member
+        leftOffline.inGroup = false;
+        Check(!RecoveryWaitsForPlayer(RecoveryReason::MasterUnavailable, true, leftOffline),
+              "a player who left the group and logged out: the windows apply, online or not");
+        Check(RecoveryWaitsForPlayer(RecoveryReason::MasterUnavailable, true, gone),
+              "a player who only lost the connection is still a member: waited for");
 
         ReadinessPolicy rp;
         auto const facts = [](bool online, bool alive, bool inGroup, float distance) {
@@ -1237,6 +1243,58 @@ namespace
             Check(LivenessWaitsForPlayer(true, leader(dead, false, false), rp, kPlayerWaitMaxMs - 1, 0) &&
                       !LivenessWaitsForPlayer(true, leader(dead, false, false), rp, kPlayerWaitMaxMs, 0),
                   "a dead player: exempt for 15 minutes whatever the leader does");
+        }
+        // left the group and logged out: the windows from the first pass, not 15 minutes
+        {
+            PartyFacts const leftAndGone = facts(false, false, false, 0.0f);
+            RecoveryTimers w;
+            uint32_t const t0 = 1000;
+            Check(pass(w, leftAndGone, R::MasterUnavailable, true, false, t0) == RecoveryStep::Act, "windows start");
+            Check(pass(w, leftAndGone, R::MasterUnavailable, true, false, t0 + p.actMs + p.escalateMs) == RecoveryStep::Abort,
+                  "a player who left and logged out ends the session at the windows, not at 15 minutes");
+            RecoveryTimers v;  // a dropped connection: still a member, waited for
+            pass(v, offline, R::MasterUnavailable, true, false, t0);
+            Check(pass(v, offline, R::MasterUnavailable, true, false, t0 + 10 * kMin) == RecoveryStep::Act,
+                  "a player who crashed: waited for");
+            Check(AbsenceCauseOf(leftAndGone, rp) == AbsenceCause::LeftGroup, "leaving the group is named before the disconnect");
+        }
+        // a wait that closes for a moment is not resumed with its old clocks
+        {
+            PartyFacts const leftAndBack = outside;
+            RecoveryTimers w;
+            uint32_t const t0 = 1000;
+            for (uint32_t t = t0; t < t0 + 10 * kMin; t += 10 * kSec)
+                pass(w, offline, R::MasterUnavailable, true, false, t);
+            pass(w, here, R::None, true, false, t0 + 10 * kMin);  // online and with the party for a pass
+            Check(pass(w, leftAndBack, R::MasterUnavailable, true, false, t0 + 10 * kMin + 20 * kSec) == RecoveryStep::Act,
+                  "left the group right after a long wait: the windows start then, not an old episode");
+        }
+        // the leash itself is within it
+        {
+            PartyFacts atLeash = here;
+            atLeash.master.distance = rp.leash;
+            Check(PlayerPresent(atLeash, rp) && AbsenceCauseOf(atLeash, rp) == AbsenceCause::None, "exactly at the leash: present");
+            atLeash.master.distance = std::nextafter(rp.leash, 1e9f);
+            Check(!PlayerPresent(atLeash, rp) && AbsenceCauseOf(atLeash, rp) == AbsenceCause::BeyondLeash,
+                  "just beyond the leash: absent, and the cause agrees");
+        }
+        // a clock reading of 0 is a time like any other
+        {
+            RecoveryTimers w;
+            PresenceChange const c = ObservePlayerPresence(w, far, rp, 0);
+            Check(c.kind == PresenceChange::Kind::Started && w.absence.since != 0, "an absence that starts at clock 0 is open");
+            Check(ObservePlayerPresence(w, far, rp, 2000).kind == PresenceChange::Kind::None, "... and starts once");
+            RecoveryTimers v;
+            Check(PlayerWaitClock(v, true, 0) == 0 && v.absence.since != 0, "a wait at clock 0 starts its clock");
+            Check(PlayerAbsentMs(v, 0) == 0 && PlayerAfkMs(v, 0) == 0, "no time away at the same reading");
+            // the freeze never leaves an open absence at 0 (which would mean "none")
+            RecoveryTimers f;
+            f.absence.since = 0xFFFFFF00u;
+            f.absence.cause = AbsenceCause::BeyondLeash;
+            f.presenceSeen = 1000;
+            PartyFacts const gap = [&] { PartyFacts g = far; g.leaderAlive = false; return g; }();
+            ObservePlayerPresence(f, gap, rp, 1000 + 0x100);
+            Check(f.absence.since == 1, "a frozen absence whose clock wraps to 0 stays open");
         }
         // presence counts through fights, where the controller does not judge: a closed drink wait
         // neither ends the absence at once nor needs more than the minute
@@ -2151,7 +2209,10 @@ namespace
 
         PartyFacts left = here;
         left.master.inGroup = false;
-        Check(LivenessWaitsForPlayer(true, left, p), "player-started: a player who left the group holds the party");
+        Check(!LivenessWaitsForPlayer(true, left, p), "player-started: a player who left the group is not waited for, stays watched");
+        PartyFacts leftOffline = left;
+        leftOffline.master.online = false;
+        Check(!LivenessWaitsForPlayer(true, leftOffline, p), "... online or not");
 
         PartyFacts none;
         none.hasGroup = true;

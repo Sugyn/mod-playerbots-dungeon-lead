@@ -126,8 +126,8 @@ back, or a corpse beside the player) such a pass says nothing about the player: 
 is not counted as the player being back, and an open absence is frozen, so the leader's own run
 back is never charged to the player's 15 minutes; the leader's absence has its own bounds (the wipe
 recovery's limits, the stall watch). Dead, offline and out of the group count whatever the leader
-does. A player who is online but has left
-the group is not waited for: the normal windows apply, from that moment. Nothing in the
+does. A player who has left
+the group (online or not; a dropped connection keeps the membership) is not waited for: the normal windows apply, from that moment. Nothing in the
 wait acts on the player's character. The stall watch (`session_stalled`: no progress and no leader
 movement for 5 minutes) is paused for a player's session while its player is away, or present but
 marked away, and only for the same 15 minutes of that absence or mark; a leader that is stuck in a
