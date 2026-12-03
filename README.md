@@ -26,8 +26,8 @@ Tested with:
 
 | Component | Revision |
 |---|---|
-| AzerothCore ([mod-playerbots fork](https://github.com/mod-playerbots/azerothcore-wotlk), branch `Playerbot`) | `e7e2e288e` |
-| mod-playerbots | `405f8119` |
+| AzerothCore ([mod-playerbots fork](https://github.com/mod-playerbots/azerothcore-wotlk), branch `Playerbot`) | `45aabaa60` |
+| mod-playerbots | `86d1a19c7` |
 
 mod-playerbots revisions before its config member rename (`MaxWaitForMove`,
 `NonCombatStrategies`, ...) do not build with this version.
