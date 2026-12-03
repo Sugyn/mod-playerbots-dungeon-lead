@@ -213,6 +213,7 @@ private:
     bool WalkDoorStep(DungeonLeadState& st, WorldPosition const& dest, DungeonRouteStep const& step);
     bool WalkUseStep(DungeonLeadState& st, WorldPosition const& dest, DungeonRouteStep const& step);
     bool WalkTalkStep(DungeonLeadState& st, WorldPosition const& dest, DungeonRouteStep const& step);
+    bool WalkTalkTargetGone(DungeonLeadState& st, WorldPosition const& dest, DungeonRouteStep const& step);
     bool EventWaitExpired(DungeonLeadState& st);
     Unit* EventAttacker(Creature* npc);
 };

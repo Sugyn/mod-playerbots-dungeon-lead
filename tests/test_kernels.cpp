@@ -2298,6 +2298,79 @@ namespace
         }
     }
 
+    void TestTalkTargetGone()
+    {
+        using G = TalkTargetGone;
+        TalkTargetFacts f;
+        f.waitLeftMs = 600000;
+        Check(DecideTalkTargetGone(f) == G::Missing, "an NPC never seen: wait for it, bounded");
+        f.hostileToUs = true;
+        f.effectDone = true;
+        f.respawnInMs = 1000;
+        Check(DecideTalkTargetGone(f) == G::Missing, "nothing else counts while it is not known dead");
+
+        // known dead: the guard passes in order
+        TalkTargetFacts d;
+        d.knownDead = true;
+        d.waitLeftMs = 600000;
+        d.hostileToUs = true;
+        Check(DecideTalkTargetGone(d) == G::NotOurs, "dead and hostile to the party (killed in passing): the talk was never ours, skip");
+        d.respawnInMs = 60000;
+        Check(DecideTalkTargetGone(d) == G::NotOurs, "a respawn of an NPC that is not ours changes nothing");
+        d.effectDone = true;
+        Check(DecideTalkTargetGone(d) == G::EffectDone, "what the talk is for is done: the step is done");
+        d.hostileToUs = false;
+        Check(DecideTalkTargetGone(d) == G::EffectDone, "also for the party's own NPC");
+
+        TalkTargetFacts ours;
+        ours.knownDead = true;
+        ours.waitLeftMs = 600000;
+        Check(DecideTalkTargetGone(ours) == G::Dead, "the party's NPC dead with no respawn: the objective fails at once");
+        ours.respawnInMs = 700000;
+        Check(DecideTalkTargetGone(ours) == G::Dead, "a respawn after the wait is over is not waited for");
+        ours.respawnInMs = 600000;
+        Check(DecideTalkTargetGone(ours) == G::WaitRespawn, "a respawn right at the end of the wait is");
+        ours.respawnInMs = 0;
+        Check(DecideTalkTargetGone(ours) == G::WaitRespawn, "and one that is due now");
+        ours.respawnInMs = 300000;
+        ours.waitLeftMs = 100000;
+        Check(DecideTalkTargetGone(ours) == G::Dead, "what is left of the wait counts, not the whole wait");
+
+        // The Alliance party that kills the Horde prisoner in passing: the first pass settles the step
+        // where the wait used to run the whole event wait twice.
+        {
+            TalkTargetFacts adamant;
+            adamant.knownDead = true;
+            adamant.hostileToUs = true;
+            adamant.waitLeftMs = 600000;
+            adamant.respawnInMs = -1;
+            Check(DecideTalkTargetGone(adamant) == G::NotOurs, "dead hostile prisoner: skipped on the first pass");
+        }
+        // The party's own NPC that is due back: waits, and once the NPC is alive the branch is not entered
+        {
+            uint32_t const wait = 600000, tick = 5000;
+            uint32_t waited = 0;
+            G last = G::Missing;
+            int64_t respawn = 240000;
+            while (waited < wait)
+            {
+                TalkTargetFacts r;
+                r.knownDead = true;
+                r.waitLeftMs = wait - waited;
+                r.respawnInMs = respawn;
+                last = DecideTalkTargetGone(r);
+                if (last != G::WaitRespawn || respawn <= 0)
+                    break;
+                waited += tick;
+                respawn -= tick;
+            }
+            Check(last == G::WaitRespawn && waited == 240000, "an NPC due back in four minutes is waited for until it is back");
+        }
+        Check(std::string(ToString(G::Missing)) == "missing" && std::string(ToString(G::Dead)) == "dead" &&
+                  std::string(ToString(G::NotOurs)) == "not_ours",
+              "the outcomes have names for the event");
+    }
+
     void TestFightWatch()
     {
         // which events are the fight's progress
@@ -2881,6 +2954,7 @@ int main()
     TestRunBack();
     TestLivenessWaitsForPlayer();
     TestFightWatch();
+    TestTalkTargetGone();
     TestValidationRefill();
     TestSpawnSpots();
     TestRouteWaypointFallback();

@@ -2147,6 +2147,61 @@ namespace DungeonLeadKernel
         return failedRounds < maxRounds ? ObjectiveFailureAction::Retry : ObjectiveFailureAction::Abort;
     }
 
+    // A talk step whose NPC is not alive. What the step does depends on whether the NPC is known
+    // dead and why the step existed:
+    //  - not known dead (never seen, not spawned yet, despawned): wait for it, bounded by the
+    //    event wait - an event may still spawn it;
+    //  - the step's effect already happened (the door it opens is open): done;
+    //  - hostile to the party: the talk was never the party's (the route lists both factions'
+    //    NPCs; the party can only talk to its own) - skipped, as with a live hostile NPC;
+    //  - friendly and due to respawn within the wait that is left: wait for it;
+    //  - friendly and dead for good: the talk was the party's, cannot happen any more, and what
+    //    it was for (the door behind it) cannot be done - a required objective that fails at once
+    //    instead of after the event wait, through the usual retry rounds.
+    enum class TalkTargetGone : uint8_t
+    {
+        Missing,      // not known dead: keep looking, bounded
+        EffectDone,   // dead, and the step's effect is in the world
+        NotOurs,      // dead, and hostile to the party: skip
+        WaitRespawn,  // dead, will respawn within the wait left: wait
+        Dead,         // dead for good: the objective fails
+    };
+
+    inline char const* ToString(TalkTargetGone d)
+    {
+        switch (d)
+        {
+            case TalkTargetGone::Missing:     return "missing";
+            case TalkTargetGone::EffectDone:  return "effect_done";
+            case TalkTargetGone::NotOurs:     return "not_ours";
+            case TalkTargetGone::WaitRespawn: return "wait_respawn";
+            case TalkTargetGone::Dead:        return "dead";
+        }
+        return "unknown";
+    }
+
+    struct TalkTargetFacts
+    {
+        bool knownDead = false;     // a corpse is there, or the party killed it
+        bool effectDone = false;    // the step's effect is observable and has happened
+        bool hostileToUs = false;   // the NPC's faction is hostile to the leader
+        int64_t respawnInMs = -1;   // time to its respawn, -1 = none or unknown
+        uint32_t waitLeftMs = 0;    // what is left of the step's event wait
+    };
+
+    inline TalkTargetGone DecideTalkTargetGone(TalkTargetFacts const& f)
+    {
+        if (!f.knownDead)
+            return TalkTargetGone::Missing;
+        if (f.effectDone)
+            return TalkTargetGone::EffectDone;
+        if (f.hostileToUs)
+            return TalkTargetGone::NotOurs;
+        if (f.respawnInMs >= 0 && f.respawnInMs <= int64_t(f.waitLeftMs))
+            return TalkTargetGone::WaitRespawn;
+        return TalkTargetGone::Dead;
+    }
+
     // ---------------------------------------------------------------------------------------
     // Interaction / gating (DungeonInteractionController)
     // ---------------------------------------------------------------------------------------

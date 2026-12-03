@@ -265,6 +265,7 @@ struct DungeonLeadState
     // where the talk step's NPC was last seen and since when it hasn't moved
     float talkNpcX = 0.f, talkNpcY = 0.f;
     uint32 talkNpcStillSince = 0;
+    bool talkGoneTold = false;  // the talk step's wait for an NPC that is not alive was reported
     // The use/talk action (cast/Use/gossip select) was issued for the current step and we
     // are now waiting for its real effect to be observed, not re-issuing it every tick. Cleared by
     // ResetStepState()/AdvanceStep() like every other per-step field.

@@ -148,7 +148,12 @@ enemies that hold it in the event.
 A closed door on the way is opened the way a player can - by hand, with a key a bot carries, or
 with a lever on the near side - or waited for (`DoorWaitSeconds`). `use` and `talk` steps run the
 events a route needs; their effect is confirmed in the world before the step counts as done, where
-the effect is observable.
+the effect is observable. A `talk` step whose NPC is dead is settled at once instead of waited out:
+skipped when the NPC is hostile to the party (the route lists the NPCs of both factions, and only
+the party's own can be talked to), done when what the talk is for is already in the world, failed
+through the objective retry rounds when the party's own NPC is dead for good; only an NPC that is not
+known dead, or one due back within the wait that is left, is waited for, and the wait is reported
+when it starts.
 
 ## Threads
 

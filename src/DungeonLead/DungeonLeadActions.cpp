@@ -32,6 +32,7 @@
 #include "CreatureData.h"
 #include "Event.h"
 #include "Formations.h"
+#include "GameTime.h"
 #include "Group.h"
 #include "InstanceScript.h"
 #include "LFGMgr.h"
@@ -2850,6 +2851,7 @@ void DungeonLead::AdvanceStep(DungeonLeadState& st, bool confirmed)
     st.dropLastRefused = 0;
     st.eventWaitMs = st.eventWaitLastTs = st.talkTriedTs = 0;
     st.talkNpcStillSince = 0;
+    st.talkGoneTold = false;
     st.interactionIssued = false;
     st.interactionAskedPlayer = false;
     // the next step's pack and pull (if any) start from scratch
@@ -2912,6 +2914,7 @@ void DungeonLead::ResetStepState(DungeonLeadState& st)
     st.dropLastRefused = 0;
     st.eventWaitMs = st.eventWaitLastTs = st.talkTriedTs = 0;
     st.talkNpcStillSince = 0;
+    st.talkGoneTold = false;
     st.interactionIssued = false;
     st.interactionAskedPlayer = false;
     st.ccFailed.clear();
@@ -3578,6 +3581,25 @@ namespace
                 return true;
         }
     }
+
+    // Whether TalkEffectConfirmed knows what the step's effect is for this entry: only then does an
+    // NPC's death say nothing about it (the default confirms on dispatch, which is no evidence).
+    bool TalkEffectVerified(uint32 entry)
+    {
+        return entry == 3849 || entry == 3850 || entry == 7604;
+    }
+
+    // A creature entry's faction against the leader - for an NPC that is not in the world (the
+    // party killed it and its body is gone), where there is no creature to ask.
+    bool TalkEntryHostileToUs(Player* bot, uint32 entry)
+    {
+        CreatureTemplate const* info = sObjectMgr->GetCreatureTemplate(entry);
+        FactionTemplateEntry const* faction = info ? sFactionTemplateStore.LookupEntry(info->faction) : nullptr;
+        return faction && WorldObject::GetFactionReactionTo(faction, bot) <= REP_HOSTILE;
+    }
+
+    // Where the party's kills of the step's NPC count as this step's NPC (its spawn spot).
+    constexpr float kTalkKilledRadius = 30.0f;
 }
 
 // "use" step: the leader goes to the object; if its lock takes a key, a party member holding it
@@ -3839,6 +3861,87 @@ Unit* DungeonLead::FindEventAttacker(PlayerbotAI* botAI, Creature* npc)
     return best;
 }
 
+// A talk step whose NPC is not alive (DungeonLeadKernel::DecideTalkTargetGone): a corpse there, or
+// a kill the party remembers, settles the step at once - skipped when the talk was never the
+// party's, done when its effect is in the world, failed when it cannot happen any more - and only
+// an NPC that is merely not there (or due to respawn within the wait left) is waited for, bounded
+// by the event wait, with an event when the wait starts.
+bool DungeonLeadNextAction::WalkTalkTargetGone(DungeonLeadState& st, WorldPosition const& dest, DungeonRouteStep const& step)
+{
+    bool const expired = EventWaitExpired(st);
+    Creature* corpse = bot->FindNearestCreature(step.entry, 250.0f, /*alive*/ false);
+    DungeonLeadKernel::TalkTargetFacts facts;
+    facts.knownDead = corpse || sDungeonRouteMgr.KilledNear(st.instanceId, step.entry, step.x, step.y, step.z, kTalkKilledRadius);
+    if (facts.knownDead)
+    {
+        facts.effectDone = TalkEffectVerified(step.entry) && TalkEffectConfirmed(bot, step.entry, nullptr);
+        facts.hostileToUs = corpse ? corpse->IsHostileTo(bot) : TalkEntryHostileToUs(bot, step.entry);
+        if (corpse && corpse->GetRespawnTime() > GameTime::GetGameTime().count())
+            facts.respawnInMs = int64_t(corpse->GetRespawnTime() - GameTime::GetGameTime().count()) * 1000;
+        uint32 const waitMs = sDungeonLeadConfig.dungeonLeadEventWaitSeconds * IN_MILLISECONDS;
+        facts.waitLeftMs = st.eventWaitMs < waitMs ? waitMs - st.eventWaitMs : 0;
+    }
+    DungeonLeadKernel::TalkTargetGone const gone = DungeonLeadKernel::DecideTalkTargetGone(facts);
+    auto const report = [&](char const* event, char const* outcome)
+    {
+        DungeonLead::RecordEvent(botAI, event, step.boss,
+                                 DungeonLeadKernel::JsonLine()
+                                     .Str("name", step.boss)
+                                     .Num("step", uint32_t(st.stepIndex))
+                                     .Num("entry", uint32_t(step.entry))
+                                     .Str("why", DungeonLeadKernel::ToString(gone))
+                                     .Str("outcome", outcome)
+                                     .Bool("corpse", corpse != nullptr)
+                                     .Bool("hostile", facts.hostileToUs)
+                                     .Num("respawn_in_s", facts.respawnInMs < 0 ? int64_t(-1) : facts.respawnInMs / 1000)
+                                     .Num("wait_left_s", uint32_t(facts.waitLeftMs / IN_MILLISECONDS))
+                                     .Done());
+    };
+
+    switch (gone)
+    {
+        case DungeonLeadKernel::TalkTargetGone::NotOurs:
+            LOG_INFO("playerbots.dungeonlead", "[DungeonLead] {} step {} '{}': dead and hostile to us, not ours to talk to",
+                     bot->GetName(), step.step, step.boss);
+            report("talk_not_ours", "skipped");
+            DungeonLead::AdvanceStep(st, /*confirmed*/ false);
+            return true;
+        case DungeonLeadKernel::TalkTargetGone::EffectDone:
+            LOG_INFO("playerbots.dungeonlead", "[DungeonLead] {} step {} '{}': dead, and what the talk is for is done",
+                     bot->GetName(), step.step, step.boss);
+            report("talk_target_dead", "done");
+            DungeonLead::AdvanceStep(st, /*confirmed*/ true);
+            return true;
+        case DungeonLeadKernel::TalkTargetGone::Dead:
+            LOG_INFO("playerbots.dungeonlead", "[DungeonLead] {} step {} '{}': dead and not coming back",
+                     bot->GetName(), step.step, step.boss);
+            report("talk_target_dead", "failed");
+            DungeonLead::FailObjective(botAI, st, step, DungeonFailureDomain::Encounter,
+                                       DungeonFailureReason::ObjectiveTimeout, "talk_target_dead");
+            return true;
+        case DungeonLeadKernel::TalkTargetGone::WaitRespawn:
+        case DungeonLeadKernel::TalkTargetGone::Missing:
+            break;
+    }
+
+    // Waiting: for a respawn that is due, or for an NPC that is not known dead (an event may still
+    // bring it). Said once when the wait starts.
+    if (!st.talkGoneTold)
+    {
+        st.talkGoneTold = true;
+        LOG_INFO("playerbots.dungeonlead", "[DungeonLead] {} step {} '{}': not here, waiting for it ({})", bot->GetName(),
+                 step.step, step.boss, DungeonLeadKernel::ToString(gone));
+        report(gone == DungeonLeadKernel::TalkTargetGone::WaitRespawn ? "talk_target_dead" : "talk_target_missing",
+               "waiting");
+    }
+    if (expired)
+        DungeonLead::FailObjective(botAI, st, step, DungeonFailureDomain::Encounter,
+                                   DungeonFailureReason::ObjectiveTimeout, "talk_target_missing");
+    else if (bot->GetExactDist(dest.GetPositionX(), dest.GetPositionY(), dest.GetPositionZ()) > INTERACTION_DISTANCE)
+        return MoveRouteTo(st, dest, step);
+    return true;
+}
+
 // "talk" step: the leader goes to the NPC (wherever it walked to) and talks to it the way a client
 // does (gossip hello, then the first option). An NPC whose event isn't ready offers no option yet:
 // keep asking until it does - fights in between are the event running - bounded by
@@ -3871,14 +3974,7 @@ bool DungeonLeadNextAction::WalkTalkStep(DungeonLeadState& st, WorldPosition con
     }
 
     if (!npc)
-    {
-        if (EventWaitExpired(st))
-            DungeonLead::FailObjective(botAI, st, step, DungeonFailureDomain::Encounter,
-                                       DungeonFailureReason::ObjectiveTimeout, "talk_target_missing");
-        else if (bot->GetExactDist(dest.GetPositionX(), dest.GetPositionY(), dest.GetPositionZ()) > INTERACTION_DISTANCE)
-            return MoveRouteTo(st, dest, step);
-        return true;
-    }
+        return WalkTalkTargetGone(st, dest, step);
     // Faction-specific NPCs (SFK's prisoners: Adamant for the Horde, Ashcrombe for the Alliance) -
     // the route lists both; the one hostile to the leader isn't ours to talk to.
     if (npc->IsHostileTo(bot))
