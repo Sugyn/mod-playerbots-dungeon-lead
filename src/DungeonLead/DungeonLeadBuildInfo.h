@@ -27,6 +27,6 @@
 #define DUNGEONLEAD_PLAYERBOTS_SHA "unknown"
 #endif
 
-#define DUNGEONLEAD_MODULE_VERSION "0.16.1-alpha"
+#define DUNGEONLEAD_MODULE_VERSION "0.17.0-alpha"
 
 #endif
