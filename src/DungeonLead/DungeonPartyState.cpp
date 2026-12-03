@@ -78,6 +78,11 @@ DungeonPartySnapshot DungeonPartyState::Evaluate(PlayerbotAI* leaderAI)
     // evaluated outside an active session, e.g. canary probing) - same guard CombatWithEnemy() uses.
     bool const haveSession = sDungeonRouteMgr.HasState(bot->GetGUID());
     DungeonLeadState* st = haveSession ? &sDungeonRouteMgr.State(bot->GetGUID()) : nullptr;
+    // Where the leader stands: the reference for how far the master is (DungeonLeadKernel::LeaderIsReference).
+    // The dungeon's map is the one this session latched; before that (no map yet) any map will do.
+    f.leaderAlive = bot->IsAlive();
+    f.leaderInWorld = bot->IsInWorld();
+    f.leaderOnDungeonMap = !st || !st->mapId || bot->GetMapId() == st->mapId;
 
     Player* master = leaderAI->GetMaster();
     bool const requestedByPlayer =

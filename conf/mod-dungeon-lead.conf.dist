@@ -226,6 +226,8 @@ AiPlayerbot.DungeonLead.RecoveryTimeoutSeconds = 60
 #    AiPlayerbot.DungeonLead.RecoveryEscalationSeconds
 #        Description: How long the escalation (a bot member brought to the leader - never a real
 #                      player) gets before the run is stopped and reported as failed. Range 10-600.
+#                      A session a player started waits for its player (dead, offline or too far)
+#                      up to 15 minutes instead of these two windows.
 #        Default:     60
 
 AiPlayerbot.DungeonLead.RecoveryEscalationSeconds = 60
@@ -257,7 +259,11 @@ AiPlayerbot.DungeonLead.DoorWaitSeconds = 120
 #    AiPlayerbot.DungeonLead.EventWaitSeconds
 #        Description: How long a "use" or "talk" route step may wait for its event (a key in the
 #                      party, the NPC offering its gossip option) before it counts as failed. Only
-#                      time spent waiting at the step counts, not fights. Range 60-1800.
+#                      time spent waiting at the step counts, not fights. An NPC that is known dead
+#                      is not waited for: a talk step whose NPC is dead and hostile to the party is
+#                      skipped, one whose NPC is dead for good fails at once (the objective retry
+#                      rounds apply), and only a respawn due within the wait that is left is
+#                      waited for. Range 60-1800.
 #        Default:     600
 
 AiPlayerbot.DungeonLead.EventWaitSeconds = 600

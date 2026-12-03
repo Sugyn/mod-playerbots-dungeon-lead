@@ -34,6 +34,7 @@
 #include "CreatureData.h"
 #include "Event.h"
 #include "Formations.h"
+#include "GameTime.h"
 #include "Group.h"
 #include "InstanceScript.h"
 #include "LFGMgr.h"
@@ -384,9 +385,11 @@ namespace
         }
         p += "}";
 
-        // Liveness counts progress events only.
+        // Liveness counts progress events only; a fight's own watch counts fewer still.
         if (DungeonLeadKernel::LivenessCountsEvent(event))
             st.lastEventTs = getMSTime();
+        if (DungeonLeadKernel::FightCountsEvent(event))
+            st.fightEventTs = getMSTime();
         JsonLine j;
         j.Num("schema_version", int32_t(DungeonLeadKernel::kTelemetrySchemaVersion))
             .Num("event_seq", uint32_t(++st.eventSeq))
@@ -816,6 +819,103 @@ namespace
         }
         return out + "]";
     }
+
+    // The enemies that hold a fight: what the living party members in combat fight - their victim,
+    // their attackers and their combat references - on the leader's map and within the reach that
+    // makes a combat flag count (DungeonLeadKernel::EnemyCounts). Reads only, a real player's
+    // character included.
+    struct FightScan
+    {
+        std::vector<Unit*> enemies;
+        std::string members;  // JSON array: each member in combat and how many enemies it has
+    };
+
+    FightScan ScanFight(Player* leader)
+    {
+        FightScan scan;
+        auto const visit = [&](Player* member)
+        {
+            if (!member || !member->IsInWorld() || !member->IsAlive() || member->GetMap() != leader->GetMap() ||
+                !member->IsInCombat())
+                return;
+            std::vector<Unit*> mine;
+            auto const add = [&](Unit* unit)
+            {
+                if (!unit || !unit->IsInWorld() || !unit->IsAlive() || unit->GetTypeId() == TYPEID_PLAYER ||
+                    unit->GetMap() != member->GetMap() || !DungeonLeadKernel::EnemyCounts(true, member->GetDistance(unit)))
+                    return;
+                if (std::find(mine.begin(), mine.end(), unit) == mine.end())
+                    mine.push_back(unit);
+            };
+            add(member->GetVictim());
+            for (Unit* attacker : member->getAttackers())
+                add(attacker);
+            for (auto const& [guid, ref] : member->GetCombatManager().GetPvECombatRefs())
+                add(ref->GetOther(member));
+            for (Unit* unit : mine)
+                if (std::find(scan.enemies.begin(), scan.enemies.end(), unit) == scan.enemies.end())
+                    scan.enemies.push_back(unit);
+            if (!scan.members.empty())
+                scan.members += ",";
+            scan.members += DungeonLeadKernel::JsonLine()
+                                .Str("name", member->GetName())
+                                .Str("role", PlayerbotAI::IsTank(member)   ? "tank"
+                                             : PlayerbotAI::IsHeal(member) ? "healer"
+                                                                           : "dps")
+                                .Bool("bot", DungeonLead::IsBotActor(member))
+                                .Bool("leader", member == leader)
+                                .Num("distance", leader->GetDistance(member))
+                                .Num("enemies", uint32_t(mine.size()))
+                                .Num("attackers", uint32_t(member->getAttackers().size()))
+                                .Num("combat_refs", uint32_t(member->GetCombatManager().GetPvECombatRefs().size()))
+                                .Done();
+        };
+        if (Group* group = leader->GetGroup())
+        {
+            for (GroupReference* ref = group->GetFirstMember(); ref; ref = ref->next())
+                visit(ref->GetSource());
+        }
+        else
+            visit(leader);
+        return scan;
+    }
+
+    // What holds a fight, nearest to the leader first (up to five): who the enemy is, whether the
+    // party can hurt it at all (attackable, evading or unable to reach its target, crowd controlled,
+    // immune), how much health it has left and whom it attacks.
+    std::string FightEnemiesJson(Player* leader, std::vector<Unit*> enemies)
+    {
+        std::sort(enemies.begin(), enemies.end(),
+                  [&](Unit* a, Unit* b) { return leader->GetDistance(a) < leader->GetDistance(b); });
+        std::string out = "[";
+        for (std::size_t i = 0; i < enemies.size() && i < 5; ++i)
+        {
+            Unit* u = enemies[i];
+            Creature* c = u->ToCreature();
+            Unit* victim = u->GetVictim();
+            Player* victimPlayer = victim ? victim->ToPlayer() : nullptr;
+            if (i)
+                out += ",";
+            out += DungeonLeadKernel::JsonLine()
+                       .Raw("unit", UnitJson(u))
+                       .Num("distance", leader->GetDistance(u))
+                       .Bool("alive", u->IsAlive())
+                       .Num("health_pct", uint32_t(u->GetHealthPct()))
+                       .Bool("attackable", leader->IsValidAttackTarget(u))
+                       .Bool("evading", c && c->IsInEvadeMode())
+                       .Bool("unreachable", c && c->CanNotReachTarget())
+                       .Bool("crowd_controlled",
+                             u->HasBreakableByDamageCrowdControlAura() ||
+                                 u->HasUnitState(UNIT_STATE_STUNNED | UNIT_STATE_ROOT | UNIT_STATE_CONFUSED |
+                                                 UNIT_STATE_FLEEING))
+                       .Bool("immune", u->HasUnitFlag(UNIT_FLAG_IMMUNE_TO_PC) || u->HasUnitFlag(UNIT_FLAG_NON_ATTACKABLE))
+                       .Bool("in_combat", u->IsInCombat())
+                       .Str("target", victim ? victim->GetName() : "")
+                       .Bool("target_in_party", victimPlayer && leader->IsInSameGroupWith(victimPlayer))
+                       .Done();
+        }
+        return out + "]";
+    }
 }
 
 bool DungeonLead::WatchSessionLiveness(PlayerbotAI* botAI, DungeonLeadState& st, DungeonPartySnapshot const& party)
@@ -825,19 +925,29 @@ bool DungeonLead::WatchSessionLiveness(PlayerbotAI* botAI, DungeonLeadState& st,
 
     // Liveness first: no progress event and no movement for kSessionStallMs ends the run with a
     // snapshot. Waits that are bounded on their own (a door, a step's event) are exempt, and time
-    // spent exempt does not count: both clocks restart while liveness does not apply.
+    // spent exempt does not count: both clocks restart while liveness does not apply. A fight has
+    // its own clocks, below.
     // A party bot on its way back is bounded too: its walk has a limit and a fallback.
     bool const boundedWait = DungeonLeadKernel::LivenessBoundedWait(
         DungeonLeadKernel::InteractionActive(st.interactionState), st.interactionIssued, st.eventWaitLastTs != 0,
         st.eventWaitLastTs ? getMSTimeDiff(st.eventWaitLastTs, now) : 0) || DungeonLead::RunBackAny(st);
-    // A session waiting for its real player is never ended here (AutoBot Canary sessions have none).
+    // A session waiting for its real player is not ended here while that wait is bounded: for 15
+    // minutes of one absence, or of the mark "away" (AutoBot Canary sessions have no player).
+    bool const requestedByPlayer =
+        DungeonLeadKernel::SessionRequestedByPlayer(true, st.origin == DungeonLeadSessionOrigin::AutoCanary);
     bool const waitsForPlayer = DungeonLeadKernel::LivenessWaitsForPlayer(
-        DungeonLeadKernel::SessionRequestedByPlayer(true, st.origin == DungeonLeadSessionOrigin::AutoCanary), party.facts,
-        DungeonPartyState::Policy());
+        requestedByPlayer, party.facts,
+        DungeonPartyState::Policy(), DungeonLeadKernel::PlayerAbsentMs(st.recovery, now),
+        DungeonLeadKernel::PlayerAfkMs(st.recovery, now));
     bool const watched = DungeonLeadKernel::LivenessApplies(st.state, st.paused, boundedWait, waitsForPlayer);
+    // A fight is watched by its own clocks (DungeonLeadKernel::kFightStallMs): no wait bounds it
+    // (a door, a step's event wait and a bot's run back run beside it), and the leader's movement is
+    // no progress in it. The exemption for the session's real player is the same.
+    bool const fightWatched = DungeonLeadKernel::FightWatchApplies(st.state, st.paused, waitsForPlayer);
     float const dx = bot->GetPositionX() - st.livenessX, dy = bot->GetPositionY() - st.livenessY,
                 dz = bot->GetPositionZ() - st.livenessZ;
-    if (!watched || !st.livenessMoveTs || dx * dx + dy * dy + dz * dz >= DungeonLeadKernel::kLivenessMoveYd * DungeonLeadKernel::kLivenessMoveYd)
+    if (!(watched || fightWatched) || !st.livenessMoveTs ||
+        dx * dx + dy * dy + dz * dz >= DungeonLeadKernel::kLivenessMoveYd * DungeonLeadKernel::kLivenessMoveYd)
     {
         st.livenessMoveTs = now;
         st.livenessX = bot->GetPositionX();
@@ -848,32 +958,85 @@ bool DungeonLead::WatchSessionLiveness(PlayerbotAI* botAI, DungeonLeadState& st,
         st.lastEventTs = now;
     uint32 const sinceEvent = getMSTimeDiff(st.lastEventTs, now);
     uint32 const sinceMove = getMSTimeDiff(st.livenessMoveTs, now);
-    if (watched && DungeonLeadKernel::SessionStalled(sinceEvent, sinceMove))
+
+    // The fight's clocks: the last event that says the fight moved on, and the last time the
+    // enemies holding it lost health for good. Restarted while no fight is watched.
+    FightScan fight;
+    if (!fightWatched)
+    {
+        st.fightEventTs = st.fightDamageTs = now;
+        st.fightHealth = DungeonLeadKernel::FightHealthMark();
+    }
+    else
+    {
+        if (!st.fightEventTs)
+            st.fightEventTs = now;
+        if (!st.fightDamageTs)
+            st.fightDamageTs = now;
+        fight = ScanFight(bot);
+        uint64 signature = 0, health = 0, maxHealth = 0;
+        for (Unit* enemy : fight.enemies)
+        {
+            signature += DungeonLeadKernel::FightEnemyMix(enemy->GetGUID().GetRawValue());
+            health += enemy->GetHealth();
+            maxHealth += enemy->GetMaxHealth();
+        }
+        if (DungeonLeadKernel::FightDamageProgress(st.fightHealth, signature, health, maxHealth))
+            st.fightDamageTs = now;
+    }
+    uint32 const sinceFightEvent = getMSTimeDiff(st.fightEventTs, now);
+    uint32 const sinceDamage = getMSTimeDiff(st.fightDamageTs, now);
+
+    bool const fightStalled = fightWatched && DungeonLeadKernel::FightStalled(sinceFightEvent, sinceDamage);
+    if ((watched && DungeonLeadKernel::SessionStalled(sinceEvent, sinceMove)) || fightStalled)
     {
         DungeonLeadKernel::Readiness const walkReady = DungeonLeadKernel::EvaluateReadiness(
             party.facts, DungeonPartyState::Policy(), DungeonLeadKernel::ReadyPurpose::Walk);
         LOG_ERROR("playerbots.dungeonlead", "[DungeonLead] {} run={} stalled: no progress event for {} ms, no movement "
-                  "for {} ms (state {}, step {}) - ending the session", bot->GetName(), st.runId, sinceEvent, sinceMove,
-                  DungeonLeadKernel::ToString(st.state), st.stepIndex);
+                  "for {} ms (state {}, step {}) - ending the session", bot->GetName(), st.runId,
+                  fightStalled ? sinceFightEvent : sinceEvent, sinceMove, DungeonLeadKernel::ToString(st.state),
+                  st.stepIndex);
         st.outcome = DungeonRunOutcome::Failed;
         st.failureDomain = DungeonFailureDomain::Infrastructure;
         st.failureReason = DungeonFailureReason::SessionStalled;
-        RecordEvent(botAI, "session_stalled", "no progress event and no movement",
-                    DungeonLeadKernel::JsonLine()
-                        .Num("ms_since_event", sinceEvent)
-                        .Num("ms_since_move", sinceMove)
-                        .Str("objective", DungeonLeadBrain::CurrentObjective(st).Describe())
-                        .Str("readiness", DungeonLeadKernel::ToString(walkReady.status))
-                        .Bool("moving", bot->isMoving())
-                        .Bool("in_combat", bot->IsInCombat())
-                        .Bool("combat_with_enemy", party.facts.selfInCombat)
-                        .Num("combat_refs", uint32_t(bot->GetCombatManager().GetPvECombatRefs().size()))
-                        .Raw("refs", CombatRefsJson(bot))
-                        .Str("pull_state", DungeonLeadKernel::ToString(st.pullState))
-                        .Num("walk_step_ms", st.walkStepMs)
-                        .Str("interaction", DungeonLeadKernel::ToString(st.interactionState))
-                        .Done());
+        DungeonLeadKernel::JsonLine snapshot;
+        snapshot.Num("ms_since_event", fightStalled ? sinceFightEvent : sinceEvent)
+            .Num("ms_since_move", sinceMove)
+            .Num("player_away_ms", DungeonLeadKernel::PlayerAbsentMs(st.recovery, now))
+            .Num("player_afk_ms", DungeonLeadKernel::PlayerAfkMs(st.recovery, now))
+            .Str("objective", DungeonLeadBrain::CurrentObjective(st).Describe())
+            .Str("readiness", DungeonLeadKernel::ToString(walkReady.status))
+            .Bool("moving", bot->isMoving())
+            .Bool("in_combat", bot->IsInCombat())
+            .Bool("combat_with_enemy", party.facts.selfInCombat)
+            .Num("combat_refs", uint32_t(bot->GetCombatManager().GetPvECombatRefs().size()))
+            .Raw("refs", CombatRefsJson(bot))
+            .Str("pull_state", DungeonLeadKernel::ToString(st.pullState))
+            .Num("walk_step_ms", st.walkStepMs)
+            .Str("interaction", DungeonLeadKernel::ToString(st.interactionState));
+        if (fightStalled)
+        {
+            // what holds the fight: who is in combat, with what, and whether the party can touch it
+            snapshot.Bool("fight", true)
+                .Num("fight_limit_ms", DungeonLeadKernel::kFightStallMs)
+                .Num("ms_since_damage", sinceDamage)
+                .Num("fight_id", uint32_t(st.fightId))
+                .Num("fight_ms", uint32_t(st.fightStartTs ? GetMSTimeDiffToNow(st.fightStartTs) : 0))
+                .Num("fight_units", uint32_t(st.fightUnits.size()))
+                .Num("fight_killed", uint32_t(st.fightDead.size()))
+                .Raw("fight_members", "[" + fight.members + "]")
+                .Num("fight_enemy_count", uint32_t(fight.enemies.size()))
+                .Raw("fight_enemies", FightEnemiesJson(bot, fight.enemies));
+        }
+        RecordEvent(botAI, "session_stalled",
+                    fightStalled ? "no progress event and no damage in the fight" : "no progress event and no movement",
+                    snapshot.Done());
         RecordRunSummary(botAI, "session_stalled");
+        // said only to a real player who owns the session: a masterless bot (AutoBot Canary) must not
+        // speak aloud
+        if (requestedByPlayer)
+            botAI->TellMasterNoFacing(fightStalled ? "Dungeon lead: this fight is not getting anywhere, stopping - the lead is yours"
+                                                   : "Dungeon lead: no progress for a while, stopping - the lead is yours");
         Stop(botAI, /*giveLeaderBack*/ true);
         return false;
     }
@@ -2773,6 +2936,7 @@ void DungeonLead::AdvanceStep(DungeonLeadState& st, bool confirmed)
     st.dropLastRefused = 0;
     st.eventWaitMs = st.eventWaitLastTs = st.talkTriedTs = 0;
     st.talkNpcStillSince = 0;
+    st.talkGoneTold = false;
     st.interactionIssued = false;
     st.interactionAskedPlayer = false;
     // the next step's pack and pull (if any) start from scratch
@@ -2835,6 +2999,7 @@ void DungeonLead::ResetStepState(DungeonLeadState& st)
     st.dropLastRefused = 0;
     st.eventWaitMs = st.eventWaitLastTs = st.talkTriedTs = 0;
     st.talkNpcStillSince = 0;
+    st.talkGoneTold = false;
     st.interactionIssued = false;
     st.interactionAskedPlayer = false;
     st.ccFailed.clear();
@@ -3524,6 +3689,25 @@ namespace
                 return true;
         }
     }
+
+    // Whether TalkEffectConfirmed knows what the step's effect is for this entry: only then does an
+    // NPC's death say nothing about it (the default confirms on dispatch, which is no evidence).
+    bool TalkEffectVerified(uint32 entry)
+    {
+        return entry == 3849 || entry == 3850 || entry == 7604;
+    }
+
+    // A creature entry's faction against the leader - for an NPC that is not in the world (the
+    // party killed it and its body is gone), where there is no creature to ask.
+    bool TalkEntryHostileToUs(Player* bot, uint32 entry)
+    {
+        CreatureTemplate const* info = sObjectMgr->GetCreatureTemplate(entry);
+        FactionTemplateEntry const* faction = info ? sFactionTemplateStore.LookupEntry(info->faction) : nullptr;
+        return faction && WorldObject::GetFactionReactionTo(faction, bot) <= REP_HOSTILE;
+    }
+
+    // Where the party's kills of the step's NPC count as this step's NPC (its spawn spot).
+    constexpr float kTalkKilledRadius = 30.0f;
 }
 
 // "use" step: the leader goes to the object; if its lock takes a key, a party member holding it
@@ -3785,6 +3969,87 @@ Unit* DungeonLead::FindEventAttacker(PlayerbotAI* botAI, Creature* npc)
     return best;
 }
 
+// A talk step whose NPC is not alive (DungeonLeadKernel::DecideTalkTargetGone): a corpse there, or
+// a kill the party remembers, settles the step at once - skipped when the talk was never the
+// party's, done when its effect is in the world, failed when it cannot happen any more - and only
+// an NPC that is merely not there (or due to respawn within the wait left) is waited for, bounded
+// by the event wait, with an event when the wait starts.
+bool DungeonLeadNextAction::WalkTalkTargetGone(DungeonLeadState& st, WorldPosition const& dest, DungeonRouteStep const& step)
+{
+    bool const expired = EventWaitExpired(st);
+    Creature* corpse = bot->FindNearestCreature(step.entry, 250.0f, /*alive*/ false);
+    DungeonLeadKernel::TalkTargetFacts facts;
+    facts.knownDead = corpse || sDungeonRouteMgr.KilledNear(st.instanceId, step.entry, step.x, step.y, step.z, kTalkKilledRadius);
+    if (facts.knownDead)
+    {
+        facts.effectDone = TalkEffectVerified(step.entry) && TalkEffectConfirmed(bot, step.entry, nullptr);
+        facts.hostileToUs = corpse ? corpse->IsHostileTo(bot) : TalkEntryHostileToUs(bot, step.entry);
+        if (corpse && corpse->GetRespawnTime() > GameTime::GetGameTime().count())
+            facts.respawnInMs = int64_t(corpse->GetRespawnTime() - GameTime::GetGameTime().count()) * 1000;
+        uint32 const waitMs = sDungeonLeadConfig.dungeonLeadEventWaitSeconds * IN_MILLISECONDS;
+        facts.waitLeftMs = st.eventWaitMs < waitMs ? waitMs - st.eventWaitMs : 0;
+    }
+    DungeonLeadKernel::TalkTargetGone const gone = DungeonLeadKernel::DecideTalkTargetGone(facts);
+    auto const report = [&](char const* event, char const* outcome)
+    {
+        DungeonLead::RecordEvent(botAI, event, step.boss,
+                                 DungeonLeadKernel::JsonLine()
+                                     .Str("name", step.boss)
+                                     .Num("step", uint32_t(st.stepIndex))
+                                     .Num("entry", uint32_t(step.entry))
+                                     .Str("why", DungeonLeadKernel::ToString(gone))
+                                     .Str("outcome", outcome)
+                                     .Bool("corpse", corpse != nullptr)
+                                     .Bool("hostile", facts.hostileToUs)
+                                     .Num("respawn_in_s", facts.respawnInMs < 0 ? int64_t(-1) : facts.respawnInMs / 1000)
+                                     .Num("wait_left_s", uint32_t(facts.waitLeftMs / IN_MILLISECONDS))
+                                     .Done());
+    };
+
+    switch (gone)
+    {
+        case DungeonLeadKernel::TalkTargetGone::NotOurs:
+            LOG_INFO("playerbots.dungeonlead", "[DungeonLead] {} step {} '{}': dead and hostile to us, not ours to talk to",
+                     bot->GetName(), step.step, step.boss);
+            report("talk_not_ours", "skipped");
+            DungeonLead::AdvanceStep(st, /*confirmed*/ false);
+            return true;
+        case DungeonLeadKernel::TalkTargetGone::EffectDone:
+            LOG_INFO("playerbots.dungeonlead", "[DungeonLead] {} step {} '{}': dead, and what the talk is for is done",
+                     bot->GetName(), step.step, step.boss);
+            report("talk_target_dead", "done");
+            DungeonLead::AdvanceStep(st, /*confirmed*/ true);
+            return true;
+        case DungeonLeadKernel::TalkTargetGone::Dead:
+            LOG_INFO("playerbots.dungeonlead", "[DungeonLead] {} step {} '{}': dead and not coming back",
+                     bot->GetName(), step.step, step.boss);
+            report("talk_target_dead", "failed");
+            DungeonLead::FailObjective(botAI, st, step, DungeonFailureDomain::Encounter,
+                                       DungeonFailureReason::ObjectiveTimeout, "talk_target_dead");
+            return true;
+        case DungeonLeadKernel::TalkTargetGone::WaitRespawn:
+        case DungeonLeadKernel::TalkTargetGone::Missing:
+            break;
+    }
+
+    // Waiting: for a respawn that is due, or for an NPC that is not known dead (an event may still
+    // bring it). Said once when the wait starts.
+    if (!st.talkGoneTold)
+    {
+        st.talkGoneTold = true;
+        LOG_INFO("playerbots.dungeonlead", "[DungeonLead] {} step {} '{}': not here, waiting for it ({})", bot->GetName(),
+                 step.step, step.boss, DungeonLeadKernel::ToString(gone));
+        report(gone == DungeonLeadKernel::TalkTargetGone::WaitRespawn ? "talk_target_dead" : "talk_target_missing",
+               "waiting");
+    }
+    if (expired)
+        DungeonLead::FailObjective(botAI, st, step, DungeonFailureDomain::Encounter,
+                                   DungeonFailureReason::ObjectiveTimeout, "talk_target_missing");
+    else if (bot->GetExactDist(dest.GetPositionX(), dest.GetPositionY(), dest.GetPositionZ()) > INTERACTION_DISTANCE)
+        return MoveRouteTo(st, dest, step);
+    return true;
+}
+
 // "talk" step: the leader goes to the NPC (wherever it walked to) and talks to it the way a client
 // does (gossip hello, then the first option). An NPC whose event isn't ready offers no option yet:
 // keep asking until it does - fights in between are the event running - bounded by
@@ -3817,14 +4082,7 @@ bool DungeonLeadNextAction::WalkTalkStep(DungeonLeadState& st, WorldPosition con
     }
 
     if (!npc)
-    {
-        if (EventWaitExpired(st))
-            DungeonLead::FailObjective(botAI, st, step, DungeonFailureDomain::Encounter,
-                                       DungeonFailureReason::ObjectiveTimeout, "talk_target_missing");
-        else if (bot->GetExactDist(dest.GetPositionX(), dest.GetPositionY(), dest.GetPositionZ()) > INTERACTION_DISTANCE)
-            return MoveRouteTo(st, dest, step);
-        return true;
-    }
+        return WalkTalkTargetGone(st, dest, step);
     // Faction-specific NPCs (SFK's prisoners: Adamant for the Horde, Ashcrombe for the Alliance) -
     // the route lists both; the one hostile to the leader isn't ours to talk to.
     if (npc->IsHostileTo(bot))

@@ -200,8 +200,22 @@ namespace DungeonLeadKernel
         bool hasGroup = false;
         bool selfInCombat = false;  // used when there is no group
         MasterFacts master;
+        // Where the leader stands, for what the master's position is measured against: alive, in the
+        // world and on the dungeon's map (the leader's own run back after a wipe is none of these
+        // until it is in the dungeon again).
+        bool leaderAlive = true;
+        bool leaderInWorld = true;
+        bool leaderOnDungeonMap = true;
         std::vector<PartyMemberFacts> members;  // whole group, leader included
     };
+
+    // The leader is the reference for "the player is too far" only when it can be the party's
+    // position: alive (a corpse is no party, even one beside the player), in the world and on the
+    // dungeon's map.
+    inline bool LeaderIsReference(PartyFacts const& f)
+    {
+        return f.leaderAlive && f.leaderInWorld && f.leaderOnDungeonMap;
+    }
 
     struct ReadinessPolicy
     {
@@ -303,16 +317,30 @@ namespace DungeonLeadKernel
         return !m.sameMap || m.distance > p.leash;
     }
 
-    // Liveness never ends a session that waits for its real player, however long the player is
-    // gone: a session a player started (not an AutoBot Canary one) whose master is dead, offline,
-    // out of the group, too far (beyond the leash or on another map) or marked away. While the
-    // exemption lasts the liveness clocks restart, so a stall shows only once the player is back.
-    // A session without a real master stays watched.
-    inline bool LivenessWaitsForPlayer(bool sessionRequestedByPlayer, PartyFacts const& f, ReadinessPolicy const& p)
+    // A session a player started waits for its player - dead (after a wipe the run back from the
+    // graveyard takes minutes), offline (a reconnect) or too far - instead of ending after the
+    // recovery windows. Bounded by kPlayerWaitMaxMs of one absence of the player, not by the
+    // recovery windows or the episode cap, and not shortened by the module's own wipe recovery
+    // running meanwhile.
+    constexpr uint32_t kPlayerWaitMaxMs = 15u * 60u * 1000u;
+
+    // Liveness does not watch a session that waits for its real player, for as long as the wait is
+    // bounded: a session a player started (not an AutoBot Canary one) whose master is dead,
+    // offline, out of the group or too far (beyond the leash or on another map) is exempt while
+    // that absence (`absentMs`, the player's absence clock) is under kPlayerWaitMaxMs; one whose
+    // master is present but marked away is exempt while the mark has been up (`afkMs`) for less
+    // than that. While the exemption lasts the liveness clocks restart, so a stall shows
+    // kSessionStallMs after it ends. A session without a real master stays watched.
+    inline bool LivenessWaitsForPlayer(bool sessionRequestedByPlayer, PartyFacts const& f, ReadinessPolicy const& p,
+                                       uint32_t absentMs = 0, uint32_t afkMs = 0)
     {
-        if (!sessionRequestedByPlayer || !f.master.assigned)
-            return false;
-        return MasterUnavailable(f) || MasterTooFar(f, p) || f.master.away;
+        if (!sessionRequestedByPlayer || !f.master.assigned || !f.master.inGroup)
+            return false;  // a player who left the group is not waited for
+        // A master too far from a leader that is not the party's position is not waited for: the
+        // leader's own run back is, and it is watched (it moves, or it stalls).
+        if (MasterUnavailable(f) || (MasterTooFar(f, p) && LeaderIsReference(f)))
+            return absentMs < kPlayerWaitMaxMs;
+        return f.master.away && afkMs < kPlayerWaitMaxMs;
     }
 
     // ---------------------------------------------------------------------------------------
@@ -571,20 +599,23 @@ namespace DungeonLeadKernel
 
     // Liveness: a session whose leader neither moved nor produced a progress event for this long is
     // stuck where no other rule sees it; it ends as session_stalled instead of running into an
-    // outside timeout. Exempt: what is bounded on its own - fights, wipe recovery, a recovery, a
-    // wait at a door or for a step's event (`boundedWait`) - a pause, a finished route held for its
-    // player, and a session waiting for its real player (`waitsForPlayer`, LivenessWaitsForPlayer).
+    // outside timeout. Exempt: what is bounded on its own - wipe recovery, a recovery, a wait at a
+    // door or for a step's event (`boundedWait`) - a pause, a finished route held for its player,
+    // and a session waiting for its real player (`waitsForPlayer`, LivenessWaitsForPlayer). A
+    // fight is watched by its own, longer limit (kFightStallMs, FightWatchApplies below).
     constexpr uint32_t kSessionStallMs = 5 * 60 * 1000;
     constexpr float kLivenessMoveYd = 2.0f;
     // Walk ticks of a step's event wait closer than this belong to one wait (a talk step asks every
     // 5 s); a longer gap was a fight or a recovery.
     constexpr uint32_t kEventWaitGapMs = 15000;
     // Events that say nothing has moved on do not count as progress: diagnostics, position samples
-    // and path decisions of a leader that stands (or re-paths) in place, and what the test tool's
-    // simulated player and the queue start write on their own clocks. Movement counts on its own.
+    // and path decisions of a leader that stands (or re-paths) in place, the player's comings and
+    // goings, and what the test tool's simulated player and the queue start write on their own
+    // clocks. Movement counts on its own.
     inline bool LivenessCountsEvent(std::string_view event)
     {
         return event != "walk_blocked" && event != "position_sample" && event != "path_decision" &&
+               event != "player_absence_start" && event != "player_absence_end" &&
                event != "sim_player" && event != "queue_run_end" && event != "queue_breakup";
     }
     // A wait that is bounded on its own: an interaction in progress or issued, or a step's event
@@ -614,6 +645,77 @@ namespace DungeonLeadKernel
     inline bool SessionStalled(uint32_t msSinceEvent, uint32_t msSinceMove, uint32_t limitMs = kSessionStallMs)
     {
         return msSinceEvent >= limitMs && msSinceMove >= limitMs;
+    }
+
+    // ---- fights ----
+    //
+    // Nothing else ends a fight that never ends: the brain keeps the combat state while any living
+    // member of the party has the combat flag with an enemy within reach, and one enemy that cannot
+    // be reached, hurt or shaken off (evading, unattackable, out of the tank's sight) holds it
+    // for ever. A fight is therefore watched like any other state, with its own limit and its own
+    // idea of progress:
+    //  - a kill: `mob_died` / `boss_killed` - an enemy of the fight is gone for good. Nothing else
+    //    that is written during a fight counts: a target plan, a crowd control mark, a join, a
+    //    pack or pull change, a death or revival of a member all repeat when an enemy keeps evading,
+    //    fleeing or reappearing, and would hold a fight open for ever;
+    //  - damage: the health of the enemies holding the fight going down for good (FightDamageProgress)
+    //    - a long fight whose only change is health bars is progress, and not a stall;
+    //  - the leader's movement does not count: a tank chasing an enemy that keeps running home moves
+    //    without the fight moving.
+    // Limit: 10 minutes without either - twice the stall limit of the other states and well past
+    // an ordinary fight, which ends within a few minutes of its start; a fight that is really being
+    // fought deals damage or kills something all the while.
+    constexpr uint32_t kFightStallMs = 10 * 60 * 1000;
+    inline bool FightCountsEvent(std::string_view event)
+    {
+        return event == "mob_died" || event == "boss_killed";
+    }
+    // The fight states are watched, outside a pause and outside the wait for the session's real
+    // player (the same exemption, for the same bounded time, as any watched state).
+    inline bool FightWatchApplies(LeadState s, bool paused, bool waitsForPlayer)
+    {
+        return !paused && !waitsForPlayer && (s == LeadState::Combat || s == LeadState::BossCombat);
+    }
+    // The enemies holding a fight as one number, independent of their order: the sum of a mix of
+    // each unit's id. It changes when an enemy joins or leaves - and must tell sets apart whose ids
+    // merely add up the same.
+    inline uint64_t FightEnemyMix(uint64_t id)
+    {
+        uint64_t z = id + 0x9E3779B97F4A7C15ull;
+        z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9ull;
+        z = (z ^ (z >> 27)) * 0x94D049BB133111EBull;
+        return z ^ (z >> 31);
+    }
+    // The lowest total health the enemies holding the fight have had since the set last changed.
+    // Damage counts when the total falls by at least a hundredth of its maximum below that mark -
+    // only a new low counts, so an enemy that heals up and is hurt again by the same amount (or one
+    // that flickers in and out of reach) is no progress; a changed set (one joined, one died or left
+    // reach: deaths are events of their own) starts the mark over without counting.
+    constexpr uint64_t kFightDamageDivisor = 100;
+    struct FightHealthMark
+    {
+        bool set = false;
+        uint64_t signature = 0;
+        uint64_t low = 0;
+    };
+    inline bool FightDamageProgress(FightHealthMark& mark, uint64_t signature, uint64_t health, uint64_t maxHealth)
+    {
+        if (!mark.set || mark.signature != signature)
+        {
+            mark.set = true;
+            mark.signature = signature;
+            mark.low = health;
+            return false;
+        }
+        uint64_t const step = std::max<uint64_t>(1, maxHealth / kFightDamageDivisor);
+        if (health + step > mark.low)
+            return false;
+        mark.low = health;
+        return true;
+    }
+    inline bool FightStalled(uint32_t msSinceEvent, uint32_t msSinceDamage, uint32_t limitMs = kFightStallMs)
+    {
+        return msSinceEvent >= limitMs && msSinceDamage >= limitMs;
     }
 
     // Whether the brain's current state allows a fight to be opened (grind's opportunistic pulls
@@ -1337,10 +1439,81 @@ namespace DungeonLeadKernel
         uint32_t EpisodeCapMs() const { return 2u * (actMs + escalateMs); }
     };
 
+    // A player who has left the group (online or not: a character that disconnected stays a member
+    // of the group, one that left or was removed does not) has said they are done: the recovery
+    // windows apply. One who only lost the connection is waited for.
+    // A player too far from a leader that is not the party's position (LeaderIsReference) is no
+    // wait for the player either.
+    inline bool RecoveryWaitsForPlayer(RecoveryReason observed, bool sessionRequestedByPlayer, MasterFacts const& m,
+                                       bool leaderReference = true)
+    {
+        if (m.assigned && !m.inGroup)
+            return false;
+        return sessionRequestedByPlayer &&
+               (observed == RecoveryReason::MasterUnavailable || (observed == RecoveryReason::MasterTooFar && leaderReference));
+    }
+
+    // "The player is too far" measured from a leader that is not the party's position says nothing
+    // about the player: no recovery for it (the leader's own run back has its bounds, and the
+    // stall watch sees a leader that does not get back).
+    inline RecoveryReason RecoveryObservedFor(RecoveryReason observed, PartyFacts const& f)
+    {
+        return observed == RecoveryReason::MasterTooFar && !LeaderIsReference(f) ? RecoveryReason::None : observed;
+    }
+
+    inline RecoveryStep DecidePlayerWait(uint32_t msAway)
+    {
+        return msAway < kPlayerWaitMaxMs ? RecoveryStep::Act : RecoveryStep::Abort;
+    }
+
     // The same problem coming back this soon after it cleared is the same episode (a straggler
     // stuck on terrain is "caught up" each time the leader walks back, and behind again as soon as
     // the leader walks on).
     constexpr uint32_t kRecoveryRelapseMs = 90000;
+
+    // Why the player counts as missing, for the telemetry (None while present).
+    enum class AbsenceCause : uint8_t { None, Offline, Dead, LeftGroup, OtherMap, BeyondLeash };
+
+    inline char const* ToString(AbsenceCause c)
+    {
+        switch (c)
+        {
+            case AbsenceCause::None:        return "none";
+            case AbsenceCause::Offline:     return "offline";
+            case AbsenceCause::Dead:        return "dead";
+            case AbsenceCause::LeftGroup:   return "left_group";
+            case AbsenceCause::OtherMap:    return "other_map";
+            case AbsenceCause::BeyondLeash: return "beyond_leash";
+        }
+        return "unknown";
+    }
+
+    // The first that applies, in this order: leaving the group is the player's own decision and
+    // comes before a disconnect or a death.
+    inline AbsenceCause AbsenceCauseOf(PartyFacts const& f, ReadinessPolicy const& p)
+    {
+        MasterFacts const& m = f.master;
+        if (!m.assigned)
+            return AbsenceCause::None;
+        if (!m.inGroup)
+            return AbsenceCause::LeftGroup;
+        if (!m.online)
+            return AbsenceCause::Offline;
+        if (!m.alive)
+            return AbsenceCause::Dead;
+        if (MasterTooFar(f, p))
+            return m.sameMap ? AbsenceCause::BeyondLeash : AbsenceCause::OtherMap;
+        return AbsenceCause::None;
+    }
+
+    // One absence of the player (dead, offline, too far, out of the group), as the guard passes see it.
+    struct PlayerAbsence
+    {
+        uint32_t since = 0;      // away since (0 = not away)
+        uint32_t backSince = 0;  // present, over consecutive passes, since (0 = not present)
+        uint32_t backSeen = 0;   // the last pass that saw the player present
+        AbsenceCause cause = AbsenceCause::None;  // why the player counted as missing at the last such pass
+    };
 
     // Recovery clocks. `reasonSince` restarts whenever the reason changes; `episodeSince` only
     // when a new episode begins (no problem before). Timestamps are getMSTime()-style, compared by
@@ -1353,6 +1526,12 @@ namespace DungeonLeadKernel
         uint32_t episodeSince = 0;
         uint64_t subject = 0;
         bool relapse = false;     // the current reason resumed a recently cleared one
+        bool playerWaitEpisode = false;  // the last pass waited for the player (PlayerWaitClock)
+        // The player's absence: kept across every recovery that opens, changes or closes, and ended
+        // only by ObservePlayerPresence.
+        PlayerAbsence absence;
+        uint32_t awaySince = 0;  // the present player has been marked away since (0 = not marked)
+        uint32_t presenceSeen = 0;  // the last pass of ObservePlayerPresence
         // Last cleared recovery, to recognise a relapse.
         RecoveryReason clearedReason = RecoveryReason::None;
         RecoveryStep clearedStep = RecoveryStep::None;
@@ -1382,7 +1561,9 @@ namespace DungeonLeadKernel
     {
         if (observed == RecoveryReason::None)
         {
-            if (t.reason != RecoveryReason::None)
+            if (t.reason != RecoveryReason::None && t.playerWaitEpisode)
+                t.clearedReason = RecoveryReason::None;  // a wait for the player is bounded by the absence, not resumed
+            else if (t.reason != RecoveryReason::None)
             {
                 t.clearedReason = t.reason;
                 t.clearedStep = t.step;
@@ -1396,6 +1577,7 @@ namespace DungeonLeadKernel
             t.reasonSince = t.episodeSince = 0;
             t.subject = 0;
             t.relapse = false;
+            t.playerWaitEpisode = false;  // the absence itself is not a recovery's to end
             return false;
         }
         // Same reason: the recovery goes on, even if the farthest member changes while it is still
@@ -1454,6 +1636,144 @@ namespace DungeonLeadKernel
         if (step == RecoveryStep::Act && reason == RecoveryReason::PartyFragmented && msStill >= kStuckStragglerMs)
             return RecoveryStep::Escalate;
         return step;
+    }
+
+    // A player back with the party this long (online, alive, in the group, within the leash) is
+    // back, whatever recovery is open meanwhile (a bot that keeps falling behind, a fight): the next
+    // absence is a new wait. The minute counts only passes that saw the player: a gap of more than
+    // kPlayerBackGapMs between them (a pause) starts it again.
+    constexpr uint32_t kPlayerBackMs = 60000;
+    constexpr uint32_t kPlayerBackGapMs = 10000;
+
+    inline bool PlayerPresent(PartyFacts const& f, ReadinessPolicy const& p)
+    {
+        return f.master.assigned && !MasterUnavailable(f) && !MasterTooFar(f, p);
+    }
+
+    // What one presence pass changed: an absence started, or ended because the player was back for
+    // kPlayerBackMs. `cause`: why the player counted as missing (Started: now; Ended: at the last
+    // pass before it came back). `awayMs` (Ended): how long the player was away, until it came back.
+    struct PresenceChange
+    {
+        enum class Kind : uint8_t { None, Started, Ended } kind = Kind::None;
+        AbsenceCause cause = AbsenceCause::None;
+        uint32_t awayMs = 0;
+    };
+
+    // Causes that do not depend on where the leader is.
+    inline bool AbsenceByPlayer(AbsenceCause c)
+    {
+        return c == AbsenceCause::Offline || c == AbsenceCause::Dead || c == AbsenceCause::LeftGroup;
+    }
+
+    // The player's absence clock. Called on every guard pass, before the recovery controller
+    // decides anything or returns early (a fight, a pause, the leader's death, a bot's run back):
+    // an absence starts at the first pass that misses the player and ends only when the player has
+    // been present for kPlayerBackMs. Opening, changing or closing a recovery never touches it, so
+    // a wait for the player is bounded as a whole - across fights, bot reasons and reason changes.
+    //
+    // Offline, dead and out of the group count whatever the leader does. "On another map" and
+    // "beyond the leash" are measured from the leader, so they count only while the leader is the
+    // party's position (LeaderIsReference). Meanwhile - the leader dead, in the graveyard's map or
+    // on its way back - the pass says nothing about the player: no absence starts, none is
+    // counted as presence (the minute starts over), and an open absence is frozen: the time of
+    // those passes is left out of it, so what the leader's own absence costs is never charged to the
+    // player (the absence ends no earlier than 15 minutes of observed absence), and the leader's
+    // own absence is bounded elsewhere (the wipe recovery's limits, the stall watch).
+    // Also times the mark "away" of a present player (the stall watch's own bound).
+    inline PresenceChange ObservePlayerPresence(RecoveryTimers& t, PartyFacts const& f, ReadinessPolicy const& p,
+                                                uint32_t now)
+    {
+        PlayerAbsence& a = t.absence;
+        PresenceChange change;
+        uint32_t const stamp = now ? now : 1;
+        uint32_t const passMs = t.presenceSeen ? stamp - t.presenceSeen : 0;
+        t.presenceSeen = stamp;
+        if (!f.master.assigned)  // no player owns this session
+        {
+            a = PlayerAbsence{};
+            t.awaySince = 0;
+            return change;
+        }
+        if (f.master.away)
+        {
+            if (!t.awaySince)
+                t.awaySince = stamp;
+        }
+        else
+            t.awaySince = 0;
+        AbsenceCause const cause = AbsenceCauseOf(f, p);
+        if (!AbsenceByPlayer(cause) && !LeaderIsReference(f))
+        {
+            a.backSince = a.backSeen = 0;
+            if (a.since)
+            {
+                a.since += passMs;
+                if (!a.since)
+                    a.since = 1;
+            }
+            return change;
+        }
+        if (cause != AbsenceCause::None)
+        {
+            a.cause = cause;
+            a.backSince = a.backSeen = 0;
+            if (!a.since)
+            {
+                a.since = stamp;
+                change.kind = PresenceChange::Kind::Started;
+                change.cause = cause;
+            }
+            return change;
+        }
+        if (!a.since)
+            return change;
+        if (!a.backSince || stamp - a.backSeen > kPlayerBackGapMs)
+            a.backSince = stamp;
+        a.backSeen = stamp;
+        if (stamp - a.backSince >= kPlayerBackMs)
+        {
+            change.kind = PresenceChange::Kind::Ended;
+            change.cause = a.cause;
+            change.awayMs = a.backSince - a.since;
+            a = PlayerAbsence{};
+        }
+        return change;
+    }
+
+    // How long the player has been away (0 = not away), and how long a present player has been
+    // marked away.
+    inline uint32_t PlayerAbsentMs(RecoveryTimers const& t, uint32_t now)
+    {
+        return t.absence.since ? (now ? now : 1) - t.absence.since : 0;
+    }
+    inline uint32_t PlayerAfkMs(RecoveryTimers const& t, uint32_t now)
+    {
+        return t.awaySince ? (now ? now : 1) - t.awaySince : 0;
+    }
+
+    // The player wait's clock: one wait per absence of the player - across MasterUnavailable <->
+    // MasterTooFar (dead, then alive at the graveyard, then on the way back) and across other
+    // reasons and closed recoveries in between (a bot drinking meanwhile). When the wait gives way
+    // to anything else, that reason's windows and the episode start afresh: the wait must not use
+    // up the windows of what comes after it (a player online again but not yet back in the group,
+    // or one who left it, gets the full windows from that moment).
+    // Returns the ms the player has been away (0 while the current reason is not a wait for the
+    // player).
+    inline uint32_t PlayerWaitClock(RecoveryTimers& t, bool waitsForPlayer, uint32_t now)
+    {
+        uint32_t const stamp = now ? now : 1;
+        if (!waitsForPlayer)
+        {
+            if (t.playerWaitEpisode)  // the wait just gave way: fresh windows for what follows
+                t.reasonSince = t.episodeSince = stamp;
+            t.playerWaitEpisode = false;
+            return 0;
+        }
+        if (!t.absence.since)  // not reached while ObservePlayerPresence runs first
+            t.absence.since = stamp;
+        t.playerWaitEpisode = true;
+        return stamp - t.absence.since;
     }
 
     inline RecoveryStep DecideRecovery(RecoveryReason observed, uint32_t msInReason, uint32_t msInEpisode,
@@ -1828,6 +2148,61 @@ namespace DungeonLeadKernel
         if (requirement == DungeonObjectiveRequirement::Optional)
             return ObjectiveFailureAction::Skip;
         return failedRounds < maxRounds ? ObjectiveFailureAction::Retry : ObjectiveFailureAction::Abort;
+    }
+
+    // A talk step whose NPC is not alive. What the step does depends on whether the NPC is known
+    // dead and why the step existed:
+    //  - not known dead (never seen, not spawned yet, despawned): wait for it, bounded by the
+    //    event wait - an event may still spawn it;
+    //  - the step's effect already happened (the door it opens is open): done;
+    //  - hostile to the party: the talk was never the party's (the route lists both factions'
+    //    NPCs; the party can only talk to its own) - skipped, as with a live hostile NPC;
+    //  - friendly and due to respawn within the wait that is left: wait for it;
+    //  - friendly and dead for good: the talk was the party's, cannot happen any more, and what
+    //    it was for (the door behind it) cannot be done - a required objective that fails at once
+    //    instead of after the event wait, through the usual retry rounds.
+    enum class TalkTargetGone : uint8_t
+    {
+        Missing,      // not known dead: keep looking, bounded
+        EffectDone,   // dead, and the step's effect is in the world
+        NotOurs,      // dead, and hostile to the party: skip
+        WaitRespawn,  // dead, will respawn within the wait left: wait
+        Dead,         // dead for good: the objective fails
+    };
+
+    inline char const* ToString(TalkTargetGone d)
+    {
+        switch (d)
+        {
+            case TalkTargetGone::Missing:     return "missing";
+            case TalkTargetGone::EffectDone:  return "effect_done";
+            case TalkTargetGone::NotOurs:     return "not_ours";
+            case TalkTargetGone::WaitRespawn: return "wait_respawn";
+            case TalkTargetGone::Dead:        return "dead";
+        }
+        return "unknown";
+    }
+
+    struct TalkTargetFacts
+    {
+        bool knownDead = false;     // a corpse is there, or the party killed it
+        bool effectDone = false;    // the step's effect is observable and has happened
+        bool hostileToUs = false;   // the NPC's faction is hostile to the leader
+        int64_t respawnInMs = -1;   // time to its respawn, -1 = none or unknown
+        uint32_t waitLeftMs = 0;    // what is left of the step's event wait
+    };
+
+    inline TalkTargetGone DecideTalkTargetGone(TalkTargetFacts const& f)
+    {
+        if (!f.knownDead)
+            return TalkTargetGone::Missing;
+        if (f.effectDone)
+            return TalkTargetGone::EffectDone;
+        if (f.hostileToUs)
+            return TalkTargetGone::NotOurs;
+        if (f.respawnInMs >= 0 && f.respawnInMs <= int64_t(f.waitLeftMs))
+            return TalkTargetGone::WaitRespawn;
+        return TalkTargetGone::Dead;
     }
 
     // ---------------------------------------------------------------------------------------
@@ -2397,6 +2772,27 @@ namespace DungeonLeadKernel
     inline bool RunBackOwnsGhost(RunBackPhase p, bool onInstanceMap)
     {
         return p == RunBackPhase::Released && !onInstanceMap;
+    }
+
+    // How many whole parties a faction's free characters still make: `free[i]` characters of a class
+    // the party needs `need[i]` of. The scarcest class decides (a party needs two warriors: tank, dps).
+    inline uint32_t PartiesLeft(uint32_t const* free, uint32_t const* need, size_t n)
+    {
+        uint32_t parties = UINT32_MAX;
+        for (size_t i = 0; i < n; ++i)
+            if (need[i])
+                parties = std::min(parties, free[i] / need[i]);
+        return parties == UINT32_MAX ? 0 : parties;
+    }
+
+    // A validation party is of one faction: the one whose free characters make more whole parties
+    // (PartiesLeft), so both factions' pools are used and no party comes up short of its scarcest
+    // class. Numbered as TeamId: 0 Alliance (also a tie), 1 Horde, 2 neither makes a whole party.
+    inline int ChoosePartyTeam(uint32_t partiesAlliance, uint32_t partiesHorde)
+    {
+        if (!partiesAlliance && !partiesHorde)
+            return 2;
+        return partiesAlliance >= partiesHorde ? 0 : 1;
     }
 
     // ---- Simulated player (test tool) -------------------------------------------------------

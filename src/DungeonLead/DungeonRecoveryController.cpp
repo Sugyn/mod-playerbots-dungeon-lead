@@ -92,6 +92,30 @@ bool DungeonRecoveryController::Update(PlayerbotAI* botAI, DungeonPartySnapshot 
 {
     Player* bot = botAI->GetBot();
     DungeonLeadState& st = sDungeonRouteMgr.State(bot->GetGUID());
+    uint32 const now = getMSTime();
+
+    // The player's absence is timed on every pass, before any early return below: a fight, a
+    // pause, the leader's death or a bot's run back must not stop the minute the player needs to be
+    // back, nor let a new absence continue the clock of a finished one.
+    DungeonLeadKernel::PresenceChange const presence = DungeonLeadKernel::ObservePlayerPresence(
+        st.recovery, party.facts, DungeonPartyState::Policy(), now);
+    if (presence.kind == DungeonLeadKernel::PresenceChange::Kind::Started)
+        DungeonLead::RecordEventV2(
+            botAI, "player_absence_start",
+            DungeonLeadKernel::JsonLine()
+                .Str("why", DungeonLeadKernel::ToString(presence.cause))
+                .Num("distance", party.facts.master.sameMap ? double(party.facts.master.distance) : -1.0)
+                .Str("state", DungeonLeadKernel::ToString(st.state))
+                .Done());
+    else if (presence.kind == DungeonLeadKernel::PresenceChange::Kind::Ended)
+        DungeonLead::RecordEventV2(botAI, "player_absence_end",
+                                   DungeonLeadKernel::JsonLine()
+                                       .Num("ms", presence.awayMs)
+                                       .Num("back_ms", DungeonLeadKernel::kPlayerBackMs)
+                                       .Str("why", DungeonLeadKernel::ToString(presence.cause))
+                                       .Str("how", "back_for_minute")
+                                       .Str("state", DungeonLeadKernel::ToString(st.state))
+                                       .Done());
 
     // Only between fights, with the leader alive: in combat the fight comes first, and the
     // leader's own death is WipeRecovery.
@@ -103,7 +127,10 @@ bool DungeonRecoveryController::Update(PlayerbotAI* botAI, DungeonPartySnapshot 
                            (pullHoldExpired && (st.state == LeadState::PrePull || st.state == LeadState::BossPrep))) &&
                           bot->IsAlive() && !st.paused;
     Player* who = nullptr;
-    RecoveryReason const observed = eligible ? Observe(botAI, party, pullHoldExpired, who) : RecoveryReason::None;
+    // "The player is too far" from a leader that is not the party's position (dead, in the
+    // graveyard's map, on its way back) is no recovery: see RecoveryObservedFor.
+    RecoveryReason const observed = DungeonLeadKernel::RecoveryObservedFor(
+        eligible ? Observe(botAI, party, pullHoldExpired, who) : RecoveryReason::None, party.facts);
 
     // An ordinary wait (eating, drinking, healing up) does not run through a fight: its clock would
     // be long past the abort mark when the fight ends. It starts afresh after the fight if still
@@ -121,7 +148,6 @@ bool DungeonRecoveryController::Update(PlayerbotAI* botAI, DungeonPartySnapshot 
         return true;
 
     RecoveryReason const previous = st.recovery.reason;
-    uint32 const now = getMSTime();
     if (observed == RecoveryReason::None)
     {
         if (previous != RecoveryReason::None)
@@ -206,12 +232,22 @@ bool DungeonRecoveryController::Update(PlayerbotAI* botAI, DungeonPartySnapshot 
         return true;
     }
 
+    // A session a player started waits for its player (bounded by kPlayerWaitMaxMs of one absence,
+    // not by the recovery windows; see PlayerWaitClock for the episode). Closing a resource wait
+    // above does not end the absence: only the player's presence does (ObservePlayerPresence).
+    bool const waitsForPlayer = DungeonLeadKernel::RecoveryWaitsForPlayer(
+        observed, DungeonLeadKernel::SessionRequestedByPlayer(true, st.origin == DungeonLeadSessionOrigin::AutoCanary),
+        party.facts.master, DungeonLeadKernel::LeaderIsReference(party.facts));
+    uint32 const playerWaitMs = DungeonLeadKernel::PlayerWaitClock(st.recovery, waitsForPlayer, now);
+
     DungeonLeadKernel::RecoveryPolicy policy;
     policy.actMs = sDungeonLeadConfig.dungeonLeadRecoveryTimeoutSeconds * IN_MILLISECONDS;
     policy.escalateMs = sDungeonLeadConfig.dungeonLeadRecoveryEscalationSeconds * IN_MILLISECONDS;
     uint32 const msInReason = getMSTimeDiff(st.recovery.reasonSince, now);
     RecoveryStep step = DungeonLeadKernel::DecideRecovery(observed, msInReason,
                                                          getMSTimeDiff(st.recovery.episodeSince, now), policy);
+    if (waitsForPlayer)
+        step = DungeonLeadKernel::DecidePlayerWait(playerWaitMs);
     if (step == RecoveryStep::Abort && st.recovery.step != RecoveryStep::Escalate)
         step = RecoveryStep::Escalate;  // the clock ran on through a fight: still try the escalation once
     // A bot straggler that stands still is stuck: skip the walk back and bring it. The clock runs
@@ -370,7 +406,15 @@ bool DungeonRecoveryController::Update(PlayerbotAI* botAI, DungeonPartySnapshot 
             st.failureDomain = DungeonFailureDomain::Recovery;
             st.failureReason = observed == RecoveryReason::LeadershipLost ? DungeonFailureReason::InternalInvariant
                                                                            : DungeonFailureReason::PlayerMissing;
-            DungeonLead::RecordEvent(botAI, "recovery_failed", detail);
+            DungeonLead::RecordEvent(botAI, "recovery_failed", detail,
+                                     DungeonLeadKernel::JsonLine()
+                                         .Str("reason", DungeonLeadKernel::ToString(observed))
+                                         .Str("member", who ? who->GetName() : "")
+                                         .Bool("player_wait", waitsForPlayer)
+                                         .Str("why", DungeonLeadKernel::ToString(st.recovery.absence.cause))
+                                         .Num("away_ms", DungeonLeadKernel::PlayerAbsentMs(st.recovery, now))
+                                         .Num("bound_ms", waitsForPlayer ? DungeonLeadKernel::kPlayerWaitMaxMs : uint32_t(0))
+                                         .Done());
             DungeonLead::RecordRunSummary(botAI, "recovery_failed");
             botAI->TellMasterNoFacing("Dungeon lead: can't recover (" + detail + "), stopping");
             DungeonLead::Stop(botAI, /*giveLeaderBack*/ observed != RecoveryReason::LeadershipLost);
