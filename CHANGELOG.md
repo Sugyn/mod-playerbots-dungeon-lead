@@ -6,6 +6,10 @@ while the module is in alpha.
 
 ## [Unreleased]
 
+### Added
+
+- Telemetry for the wait for a player: `player_absence_start` (why the player counts as missing: offline, dead, out of the group, on another map or beyond the leash) and `player_absence_end` (how long the player was away, ended by being back for a minute) in the run's v2 events, one pair per absence; `recovery_failed` and `session_stalled` carry the reason and the milliseconds away as fields (docs/telemetry-schema-v2.md).
+
 ### Changed
 
 - Built and tested against AzerothCore `45aabaa60` (mod-playerbots fork, branch `Playerbot`) and mod-playerbots `86d1a19c7`; no source change was needed.
@@ -18,6 +22,7 @@ while the module is in alpha.
 - A session a player started waits up to 15 minutes for its player who is dead, offline or too far (not for one who left the group), instead of ending after the two recovery windows (two minutes by default, which ran on through the party's own wipe recovery while the player walked back from the graveyard). A player present again for a minute is back, and the next absence is a new wait; a player online again but outside the group gets the full recovery windows from that moment.
 - A session a player started waits up to 15 minutes for its player who is dead, offline or too far (not for one who left the group), instead of ending after the two recovery windows (two minutes by default, which ran on through the party's own wipe recovery while the player walked back from the graveyard). A player back with the party for a minute (alive, in the group, within the leash) is back, and the next absence is a new wait; a player online again but outside the group gets the full recovery windows from that moment.
 - A session a player started waits up to 15 minutes for its player who is dead, offline or too far (not for one who left the group), instead of ending after the two recovery windows (two minutes by default, which ran on through the party's own wipe recovery while the player walked back from the graveyard). The 15 minutes count one absence, from the first check that misses the player, through fights, the party's own wipe recovery and bot recoveries in between; only the player being back for a minute (alive, in the group, within the leash, fights included) ends the absence, and the next one is a new wait. A player online again but outside the group gets the full recovery windows from that moment.
+- A session a player started waits up to 15 minutes for its player who is dead, offline or too far (not for one who left the group), instead of ending after the two recovery windows (two minutes by default, which ran on through the party's own wipe recovery while the player walked back from the graveyard). The 15 minutes count one absence, from the first check that misses the player, through fights, the party's own wipe recovery and bot recoveries in between; only the player being back for a minute (alive, in the group, within the leash, fights included) ends the absence, and the next one is a new wait. A player online again but outside the group gets the full recovery windows from that moment. The stall watch waits for a player who is away or marked away for the same 15 minutes, not for ever: a session whose leader makes no progress ends as `session_stalled` 5 minutes after that bound.
 
 ## [0.16.1-alpha] - 2026-11-16
 

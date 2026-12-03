@@ -1067,6 +1067,46 @@ namespace
             Check(pass(w, offline, R::MasterUnavailable, true, false, t0 + 16 * kMin) == RecoveryStep::Act,
                   "the next absence 16 minutes later: a new wait, not an abort");
         }
+        // the telemetry of an absence: one start, one end, nothing in between
+        {
+            RecoveryTimers w;
+            uint32_t const t0 = 1000;
+            int starts = 0, ends = 0;
+            uint32_t endMs = 0;
+            auto const tick = [&](PartyFacts const& f, uint32_t now) {
+                PresenceChange const c = ObservePlayerPresence(w, f, rp, now);
+                starts += c.kind == PresenceChange::Kind::Started;
+                if (c.kind == PresenceChange::Kind::Ended)
+                {
+                    ++ends;
+                    endMs = c.awayMs;
+                }
+            };
+            tick(here, t0);
+            Check(starts == 0 && ends == 0, "a present player: no absence, no event");
+            for (uint32_t t = t0 + 2 * kSec; t < t0 + 3 * kMin; t += 2 * kSec)
+                tick(t < t0 + 20 * kSec ? dead : far, t);  // dead, then alive far away: one absence
+            Check(starts == 1 && ends == 0, "dead, then far away: one start, no end");
+            for (uint32_t t = t0 + 3 * kMin; t < t0 + 3 * kMin + 50 * kSec; t += 2 * kSec)
+                tick(here, t);
+            tick(far, t0 + 3 * kMin + 50 * kSec);  // back for under a minute, away again
+            Check(starts == 1 && ends == 0, "a short return does not end the absence nor start another");
+            for (uint32_t t = t0 + 4 * kMin; t <= t0 + 4 * kMin + kMin; t += 2 * kSec)
+                tick(here, t);
+            Check(starts == 1 && ends == 1, "back for a minute: one end");
+            Check(endMs == t0 + 4 * kMin - (t0 + 2 * kSec), "the end reports the time away until the player came back");
+            tick(here, t0 + 6 * kMin);
+            Check(starts == 1 && ends == 1, "present again: nothing more");
+            tick(offline, t0 + 7 * kMin);
+            Check(starts == 2, "the next absence starts again");
+            Check(AbsenceCauseOf(offline, rp) == AbsenceCause::Offline && AbsenceCauseOf(dead, rp) == AbsenceCause::Dead &&
+                      AbsenceCauseOf(outside, rp) == AbsenceCause::LeftGroup && AbsenceCauseOf(far, rp) == AbsenceCause::BeyondLeash &&
+                      AbsenceCauseOf(here, rp) == AbsenceCause::None,
+                  "why the player is missing");
+            PartyFacts otherMap = here;
+            otherMap.master.sameMap = false;
+            Check(AbsenceCauseOf(otherMap, rp) == AbsenceCause::OtherMap, "... on another map");
+        }
         // presence counts through fights, where the controller does not judge: a closed drink wait
         // neither ends the absence at once nor needs more than the minute
         {
@@ -1929,6 +1969,8 @@ namespace
         Check(!LivenessCountsEvent("position_sample") && !LivenessCountsEvent("walk_blocked") &&
                   !LivenessCountsEvent("path_decision"),
               "samples, diagnostics and re-pathing in place do not");
+        Check(!LivenessCountsEvent("player_absence_start") && !LivenessCountsEvent("player_absence_end"),
+              "the player's comings and goings are not the leader's progress");
         Check(!LivenessApplies(LeadState::Travelling, false, true), "not a wait at a door or for an event");
         Check(!LivenessApplies(LeadState::Combat, false, false) && !LivenessApplies(LeadState::BossCombat, false, false),
               "not a fight");
@@ -1983,6 +2025,85 @@ namespace
         PartyFacts none;
         none.hasGroup = true;
         Check(!LivenessWaitsForPlayer(true, none, p), "no real master assigned: stays watched");
+
+        // The exemption holds for one absence, not for ever. A pass of the guard: the presence clock,
+        // then the stall watch with its clocks (restarted while exempt, as WatchSessionLiveness does).
+        struct Watch
+        {
+            RecoveryTimers t;
+            uint32_t sinceEvent = 0;
+            bool stalled = false;
+            void Pass(PartyFacts const& f, ReadinessPolicy const& pol, uint32_t now, bool sessionByPlayer = true,
+                      bool progress = false)
+            {
+                ObservePlayerPresence(t, f, pol, now);
+                if (progress)  // the leader works: an event this pass
+                    sinceEvent = now;
+                bool const exempt = LivenessWaitsForPlayer(sessionByPlayer, f, pol, PlayerAbsentMs(t, now), PlayerAfkMs(t, now));
+                if (exempt || !sinceEvent)
+                    sinceEvent = now;
+                stalled = stalled || (!exempt && SessionStalled(now - sinceEvent, now - sinceEvent));
+            }
+        };
+        uint32_t const sec = 1000, minute = 60000;
+        {
+            // a leader stuck in a state the recovery does not judge, the player gone for good
+            Watch w;
+            w.Pass(here, p, 1000);
+            for (uint32_t t = 1000 + 2 * sec; t < 1000 + kPlayerWaitMaxMs + kSessionStallMs - 2 * sec; t += 2 * sec)
+                w.Pass(dead, p, t);
+            Check(!w.stalled, "a player away for under 15 minutes: the session is not stalled, 5 minutes after the bound neither");
+            for (uint32_t t = 1000 + kPlayerWaitMaxMs + kSessionStallMs - 2 * sec; t < 1000 + kPlayerWaitMaxMs + kSessionStallMs + 10 * sec;
+                 t += 2 * sec)
+                w.Pass(dead, p, t);
+            Check(w.stalled, "a player who never comes back: the stall ends it 15 + 5 minutes after the absence began");
+            // within the bound a stuck session is exempt however far the player goes
+            Watch v;
+            for (uint32_t t = 1000; t < 1000 + kPlayerWaitMaxMs - sec; t += 2 * sec)
+                v.Pass(t < 1000 + 8 * minute ? dead : far, p, t);
+            Check(!v.stalled, "dead, then far away: exempt through the whole absence");
+            Check(LivenessWaitsForPlayer(true, far, p, kPlayerWaitMaxMs - 1), "just inside the bound: exempt");
+            Check(!LivenessWaitsForPlayer(true, far, p, kPlayerWaitMaxMs), "at the bound: watched again");
+            // back for a minute, then gone again: a new absence with its own bound
+            Watch u;
+            u.Pass(dead, p, 1000);
+            for (uint32_t t = 1000 + 2 * sec; t < 1000 + 10 * minute; t += 2 * sec)
+                u.Pass(here, p, t, true, true);
+            Check(u.t.absence.since == 0, "back for a minute");
+            for (uint32_t t = 1000 + 10 * minute; t < 1000 + 10 * minute + kPlayerWaitMaxMs - 2 * sec; t += 2 * sec)
+                u.Pass(far, p, t);
+            Check(!u.stalled, "the new absence is exempt for its own 15 minutes");
+            // a canary session has no player: never exempt
+            Watch c;
+            for (uint32_t t = 1000; t < 1000 + kSessionStallMs + 10 * sec; t += 2 * sec)
+                c.Pass(offline, p, t, false);
+            Check(c.stalled, "no player owns the session: watched as before");
+        }
+        {
+            // a player marked away but present is not absent: no absence, no wait; only the mark is bounded
+            PartyFacts afk = here;
+            afk.master.away = true;
+            Watch w;
+            for (uint32_t t = 1000; t < 1000 + kPlayerWaitMaxMs - 2 * sec; t += 2 * sec)
+                w.Pass(afk, p, t);
+            Check(w.t.absence.since == 0, "marked away but with the party: not an absence");
+            Check(!w.stalled, "marked away for under 15 minutes: exempt from the stall watch");
+            for (uint32_t t = 1000 + kPlayerWaitMaxMs - 2 * sec; t < 1000 + kPlayerWaitMaxMs + kSessionStallMs + 10 * sec; t += 2 * sec)
+                w.Pass(afk, p, t);
+            Check(w.stalled, "marked away for 15 minutes with the leader stuck: the stall ends the session");
+            Watch v;
+            for (uint32_t t = 1000; t < 1000 + 14 * minute; t += 2 * sec)
+                v.Pass(afk, p, t);
+            v.Pass(here, p, 1000 + 14 * minute);  // the mark taken off
+            Check(v.t.awaySince == 0, "the mark off: its clock ends");
+            for (uint32_t t = 1000 + 14 * minute + 2 * sec; t < 1000 + 28 * minute; t += 2 * sec)
+                v.Pass(t < 1000 + 15 * minute ? here : afk, p, t, true, t < 1000 + 15 * minute);
+            Check(!v.stalled, "marked again later: a new mark with its own 15 minutes");
+            // dead and marked away: the absence bound rules
+            PartyFacts deadAfk = dead;
+            deadAfk.master.away = true;
+            Check(!LivenessWaitsForPlayer(true, deadAfk, p, kPlayerWaitMaxMs, 0), "absent past the bound and marked away: watched");
+        }
     }
 
     void TestRunBack()

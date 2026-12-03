@@ -763,10 +763,12 @@ bool DungeonLead::WatchSessionLiveness(PlayerbotAI* botAI, DungeonLeadState& st,
     bool const boundedWait = DungeonLeadKernel::LivenessBoundedWait(
         DungeonLeadKernel::InteractionActive(st.interactionState), st.interactionIssued, st.eventWaitLastTs != 0,
         st.eventWaitLastTs ? getMSTimeDiff(st.eventWaitLastTs, now) : 0) || DungeonLead::RunBackAny(st);
-    // A session waiting for its real player is never ended here (AutoBot Canary sessions have none).
+    // A session waiting for its real player is not ended here while that wait is bounded: for 15
+    // minutes of one absence, or of the mark "away" (AutoBot Canary sessions have no player).
     bool const waitsForPlayer = DungeonLeadKernel::LivenessWaitsForPlayer(
         DungeonLeadKernel::SessionRequestedByPlayer(true, st.origin == DungeonLeadSessionOrigin::AutoCanary), party.facts,
-        DungeonPartyState::Policy());
+        DungeonPartyState::Policy(), DungeonLeadKernel::PlayerAbsentMs(st.recovery, now),
+        DungeonLeadKernel::PlayerAfkMs(st.recovery, now));
     bool const watched = DungeonLeadKernel::LivenessApplies(st.state, st.paused, boundedWait, waitsForPlayer);
     float const dx = bot->GetPositionX() - st.livenessX, dy = bot->GetPositionY() - st.livenessY,
                 dz = bot->GetPositionZ() - st.livenessZ;
@@ -795,6 +797,8 @@ bool DungeonLead::WatchSessionLiveness(PlayerbotAI* botAI, DungeonLeadState& st,
                     DungeonLeadKernel::JsonLine()
                         .Num("ms_since_event", sinceEvent)
                         .Num("ms_since_move", sinceMove)
+                        .Num("player_away_ms", DungeonLeadKernel::PlayerAbsentMs(st.recovery, now))
+                        .Num("player_afk_ms", DungeonLeadKernel::PlayerAfkMs(st.recovery, now))
                         .Str("objective", DungeonLeadBrain::CurrentObjective(st).Describe())
                         .Str("readiness", DungeonLeadKernel::ToString(walkReady.status))
                         .Bool("moving", bot->isMoving())

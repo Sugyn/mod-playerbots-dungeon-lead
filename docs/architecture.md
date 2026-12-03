@@ -121,7 +121,11 @@ then alive far away, then a bot drinking) neither pause nor restart it. It ends 
 player has been back (online, alive, in the group, within the leash) for a minute of consecutive
 passes; the next absence is a new wait with its own 15 minutes. A player who is online but has left
 the group is not waited for: the normal windows apply, from that moment. Nothing in the
-wait acts on the player's character.
+wait acts on the player's character. The stall watch (`session_stalled`: no progress and no leader
+movement for 5 minutes) is paused for a player's session while its player is away, or present but
+marked away, and only for the same 15 minutes of that absence or mark; a leader that is stuck in a
+state the recovery does not judge therefore still ends the session, 5 minutes after the bound. An
+absence starts and ends with `player_absence_start` / `player_absence_end` events.
 
 ### Doors and events
 
