@@ -652,21 +652,21 @@ namespace DungeonLeadKernel
     // be reached, hurt or shaken off (evading, unattackable, out of the tank's sight) holds it
     // for ever. A fight is therefore watched like any other state, with its own limit and its own
     // idea of progress:
-    //  - an event that says the fight moved on: every progress event except the diagnostics that
-    //    repeat while a fight stands still (the readiness wait, the leash hold, the report of a dead
-    //    member) - deaths, joins, target plans, crowd control marks, pack and pull changes count;
+    //  - a kill: `mob_died` / `boss_killed` - an enemy of the fight is gone for good. Nothing else
+    //    that is written during a fight counts: a target plan, a crowd control mark, a join, a
+    //    pack or pull change, a death or revival of a member all repeat when an enemy keeps evading,
+    //    fleeing or reappearing, and would hold a fight open for ever;
     //  - damage: the health of the enemies holding the fight going down for good (FightDamageProgress)
     //    - a long fight whose only change is health bars is progress, and not a stall;
     //  - the leader's movement does not count: a tank chasing an enemy that keeps running home moves
     //    without the fight moving.
     // Limit: 10 minutes without either - twice the stall limit of the other states and well past
     // an ordinary fight, which ends within a few minutes of its start; a fight that is really being
-    // fought deals damage or writes events all the while.
+    // fought deals damage or kills something all the while.
     constexpr uint32_t kFightStallMs = 10 * 60 * 1000;
     inline bool FightCountsEvent(std::string_view event)
     {
-        return LivenessCountsEvent(event) && event != "waiting" && event != "leash_hold" &&
-               event != "dead_member_state";
+        return event == "mob_died" || event == "boss_killed";
     }
     // The fight states are watched, outside a pause and outside the wait for the session's real
     // player (the same exemption, for the same bounded time, as any watched state).
@@ -675,7 +675,8 @@ namespace DungeonLeadKernel
         return !paused && !waitsForPlayer && (s == LeadState::Combat || s == LeadState::BossCombat);
     }
     // The enemies holding a fight as one number, independent of their order: the sum of a mix of
-    // each unit's id. It changes when an enemy joins or leaves.
+    // each unit's id. It changes when an enemy joins or leaves - and must tell sets apart whose ids
+    // merely add up the same.
     inline uint64_t FightEnemyMix(uint64_t id)
     {
         uint64_t z = id + 0x9E3779B97F4A7C15ull;

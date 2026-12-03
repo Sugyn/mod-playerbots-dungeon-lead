@@ -795,7 +795,7 @@ namespace
                                 .Str("role", PlayerbotAI::IsTank(member)   ? "tank"
                                              : PlayerbotAI::IsHeal(member) ? "healer"
                                                                            : "dps")
-                                .Bool("bot", GET_PLAYERBOT_AI(member) != nullptr)
+                                .Bool("bot", DungeonLead::IsBotActor(member))
                                 .Bool("leader", member == leader)
                                 .Num("distance", leader->GetDistance(member))
                                 .Num("enemies", uint32_t(mine.size()))
@@ -866,8 +866,10 @@ bool DungeonLead::WatchSessionLiveness(PlayerbotAI* botAI, DungeonLeadState& st,
         st.eventWaitLastTs ? getMSTimeDiff(st.eventWaitLastTs, now) : 0) || DungeonLead::RunBackAny(st);
     // A session waiting for its real player is not ended here while that wait is bounded: for 15
     // minutes of one absence, or of the mark "away" (AutoBot Canary sessions have no player).
+    bool const requestedByPlayer =
+        DungeonLeadKernel::SessionRequestedByPlayer(true, st.origin == DungeonLeadSessionOrigin::AutoCanary);
     bool const waitsForPlayer = DungeonLeadKernel::LivenessWaitsForPlayer(
-        DungeonLeadKernel::SessionRequestedByPlayer(true, st.origin == DungeonLeadSessionOrigin::AutoCanary), party.facts,
+        requestedByPlayer, party.facts,
         DungeonPartyState::Policy(), DungeonLeadKernel::PlayerAbsentMs(st.recovery, now),
         DungeonLeadKernel::PlayerAfkMs(st.recovery, now));
     bool const watched = DungeonLeadKernel::LivenessApplies(st.state, st.paused, boundedWait, waitsForPlayer);
@@ -963,8 +965,11 @@ bool DungeonLead::WatchSessionLiveness(PlayerbotAI* botAI, DungeonLeadState& st,
                     fightStalled ? "no progress event and no damage in the fight" : "no progress event and no movement",
                     snapshot.Done());
         RecordRunSummary(botAI, "session_stalled");
-        botAI->TellMasterNoFacing(fightStalled ? "Dungeon lead: this fight is not getting anywhere, stopping - the lead is yours"
-                                               : "Dungeon lead: no progress for a while, stopping - the lead is yours");
+        // said only to a real player who owns the session: a masterless bot (AutoBot Canary) must not
+        // speak aloud
+        if (requestedByPlayer)
+            botAI->TellMasterNoFacing(fightStalled ? "Dungeon lead: this fight is not getting anywhere, stopping - the lead is yours"
+                                                   : "Dungeon lead: no progress for a while, stopping - the lead is yours");
         Stop(botAI, /*giveLeaderBack*/ true);
         return false;
     }

@@ -2373,16 +2373,21 @@ namespace
 
     void TestFightWatch()
     {
-        // which events are the fight's progress
-        Check(FightCountsEvent("mob_died") && FightCountsEvent("member_died") && FightCountsEvent("combat_unit_joined") &&
-                  FightCountsEvent("target_plan") && FightCountsEvent("cc_landed") && FightCountsEvent("state_transition"),
-              "deaths, joins, target plans and crowd control are a fight's progress");
+        // which events are the fight's progress: kills only
+        Check(FightCountsEvent("mob_died") && FightCountsEvent("boss_killed"), "a kill is a fight's progress");
+        Check(!FightCountsEvent("target_plan") && !FightCountsEvent("cc_landed") && !FightCountsEvent("cc_released") &&
+                  !FightCountsEvent("mark_moon") && !FightCountsEvent("combat_unit_joined") &&
+                  !FightCountsEvent("mob_fleeing"),
+              "what an enemy that evades, flees or reappears keeps writing is not: plans, marks, joins");
+        Check(!FightCountsEvent("member_died") && !FightCountsEvent("member_revived") && !FightCountsEvent("state_transition") &&
+                  !FightCountsEvent("pack_state") && !FightCountsEvent("pull_state") && !FightCountsEvent("fight_started"),
+              "nor are deaths of members, state, pack and pull changes");
         Check(!FightCountsEvent("waiting") && !FightCountsEvent("leash_hold") && !FightCountsEvent("dead_member_state"),
-              "what repeats while a fight stands still is not");
+              "nor is what repeats while a fight stands still");
         Check(!FightCountsEvent("position_sample") && !FightCountsEvent("walk_blocked") && !FightCountsEvent("path_decision") &&
                   !FightCountsEvent("player_absence_start"),
-              "nor is anything that is no progress for the other states");
-        Check(LivenessCountsEvent("waiting") && LivenessCountsEvent("leash_hold"),
+              "nor is any diagnostic or sample");
+        Check(LivenessCountsEvent("waiting") && LivenessCountsEvent("leash_hold") && LivenessCountsEvent("target_plan"),
               "the other states' watch counts them as before");
 
         // which states and sessions are watched
@@ -2431,6 +2436,23 @@ namespace
         Check(FightEnemyMix(1) + FightEnemyMix(2) == FightEnemyMix(2) + FightEnemyMix(1), "the signature has no order");
         Check(FightEnemyMix(1) + FightEnemyMix(2) != FightEnemyMix(1) + FightEnemyMix(3), "another enemy, another signature");
         Check(FightEnemyMix(1) != FightEnemyMix(2), "units differ");
+        Check(FightEnemyMix(1) + FightEnemyMix(4) != FightEnemyMix(2) + FightEnemyMix(3) &&
+                  FightEnemyMix(1) + FightEnemyMix(2) + FightEnemyMix(3) != FightEnemyMix(6) &&
+                  FightEnemyMix(5) != 0,
+              "sets whose ids merely add up the same are not the same set");
+        {
+            // every pair of units among thirty consecutive ids has a signature of its own, and none is a single unit's
+            std::vector<uint64_t> seen;
+            for (uint64_t a = 1; a <= 30; ++a)
+            {
+                seen.push_back(FightEnemyMix(a));
+                for (uint64_t b = a + 1; b <= 30; ++b)
+                    seen.push_back(FightEnemyMix(a) + FightEnemyMix(b));
+            }
+            std::sort(seen.begin(), seen.end());
+            Check(std::adjacent_find(seen.begin(), seen.end()) == seen.end(),
+                  "no two of the sets of one or two units look alike: swapping one enemy for another shows");
+        }
 
         // damage: a new low of at least a hundredth of the enemies' health
         {
@@ -2542,11 +2564,24 @@ namespace
             Check(f.stalled, "a set that keeps changing does not count as damage");
         }
         {
-            // a progress event every few minutes: deaths, a new target plan
+            // a kill every few minutes keeps a fight alive (the enemies change, nobody needs to be hurt in between)
             Fight f;
             for (uint32_t t = t0; t < t0 + 60 * minute; t += 2 * sec)
-                f.Pass(t, LeadState::BossCombat, false, false, 9, 90000, 90000, (t - t0) % (8 * minute) == 0 ? "target_plan" : nullptr);
-            Check(!f.stalled, "an event every eight minutes keeps a fight alive");
+                f.Pass(t, LeadState::BossCombat, false, false, 9, 90000, 90000, (t - t0) % (8 * minute) == 0 ? "mob_died" : nullptr);
+            Check(!f.stalled, "a kill every eight minutes keeps a fight alive");
+        }
+        {
+            // an enemy that keeps evading, fleeing or reappearing: a new plan, a mark, a join every few
+            // minutes, a member down now and then - none of it hurts anything
+            char const* const churn[] = {"target_plan", "cc_landed", "combat_unit_joined", "mark_moon", "member_died",
+                                         "member_revived", "mob_fleeing", "cc_released", "state_transition"};
+            Fight f;
+            uint32_t n = 0;
+            for (uint32_t t = t0; t < t0 + 2 * kFightStallMs; t += 2 * sec)
+                f.Pass(t, LeadState::Combat, false, false, 5, 80000, 80000,
+                       (t - t0) % (90 * sec) == 0 ? churn[n++ % (sizeof(churn) / sizeof(churn[0]))] : nullptr);
+            Check(f.stalled && f.stalledAt <= t0 + kFightStallMs + 2 * sec,
+                  "events that repeat while nothing is hurt or killed do not reset the clock: it stalls at the limit");
         }
         {
             // the player's absence: exempt for the bounded time, then the fight limit

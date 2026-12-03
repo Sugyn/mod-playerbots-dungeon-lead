@@ -349,7 +349,7 @@ struct DungeonLeadState
     uint32 livenessMoveTs = 0;      // last time the leader moved kLivenessMoveYd from the mark below
     float livenessX = 0.f, livenessY = 0.f, livenessZ = 0.f;
     // Fight watch (DungeonLeadKernel::FightWatchApplies): the last event that says a fight moved on
-    // (FightCountsEvent), the last time the enemies holding it lost health (FightDamageProgress)
+    // (FightCountsEvent: a kill), the last time the enemies holding it lost health (FightDamageProgress)
     // and that function's mark. All restart while the fight is not watched.
     uint32 fightEventTs = 0;
     uint32 fightDamageTs = 0;
@@ -491,6 +491,16 @@ struct DungeonLeadState
         announcedStep = -1;
         arrivedTold = false;
         arrivedTs = 0;
+        spotIndex = 0;
+        // per-step waits and flags (ResetStepState clears the same on a retry)
+        eventWaitMs = eventWaitLastTs = talkTriedTs = 0;
+        talkNpcStillSince = 0;
+        talkGoneTold = false;
+        interactionIssued = false;
+        interactionAskedPlayer = false;
+        pullNoSightSince = pullPatrolSince = pullStopSince = 0;
+        packResolutionKey = 0;
+        ccFailed.clear();
         packId = 0;
         packState = DungeonLeadKernel::PackState::Unknown;
         packLocked.clear();
