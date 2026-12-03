@@ -1336,9 +1336,9 @@ namespace DungeonLeadKernel
     };
 
     // A session a player started waits for its player - dead (after a wipe the run back from the
-    // graveyard takes minutes), offline (a reconnect) or too far - instead of
-    // ending after the recovery windows. Bounded by kPlayerWaitMaxMs of the same problem, not by
-    // the recovery windows or the episode cap, and not shortened by the module's own wipe recovery
+    // graveyard takes minutes), offline (a reconnect) or too far - instead of ending after the
+    // recovery windows. Bounded by kPlayerWaitMaxMs of one absence of the player, not by the
+    // recovery windows or the episode cap, and not shortened by the module's own wipe recovery
     // running meanwhile.
     constexpr uint32_t kPlayerWaitMaxMs = 15u * 60u * 1000u;
 
@@ -1351,15 +1351,23 @@ namespace DungeonLeadKernel
                (observed == RecoveryReason::MasterUnavailable || observed == RecoveryReason::MasterTooFar);
     }
 
-    inline RecoveryStep DecidePlayerWait(uint32_t msInReason)
+    inline RecoveryStep DecidePlayerWait(uint32_t msAway)
     {
-        return msInReason < kPlayerWaitMaxMs ? RecoveryStep::Act : RecoveryStep::Abort;
+        return msAway < kPlayerWaitMaxMs ? RecoveryStep::Act : RecoveryStep::Abort;
     }
 
     // The same problem coming back this soon after it cleared is the same episode (a straggler
     // stuck on terrain is "caught up" each time the leader walks back, and behind again as soon as
     // the leader walks on).
     constexpr uint32_t kRecoveryRelapseMs = 90000;
+
+    // One absence of the player (dead, offline, too far, out of the group), as the guard passes see it.
+    struct PlayerAbsence
+    {
+        uint32_t since = 0;      // away since (0 = not away)
+        uint32_t backSince = 0;  // present, over consecutive passes, since (0 = not present)
+        uint32_t backSeen = 0;   // the last pass that saw the player present
+    };
 
     // Recovery clocks. `reasonSince` restarts whenever the reason changes; `episodeSince` only
     // when a new episode begins (no problem before). Timestamps are getMSTime()-style, compared by
@@ -1372,10 +1380,10 @@ namespace DungeonLeadKernel
         uint32_t episodeSince = 0;
         uint64_t subject = 0;
         bool relapse = false;     // the current reason resumed a recently cleared one
-        uint32_t playerWaitSince = 0;  // the player has been away since (0 = not away; PlayerWaitClock)
-        bool playerWaitEpisode = false;  // the last pass waited for the player
-        uint32_t playerBackSince = 0;    // the player has been present since (0 = not present)
-        uint32_t playerBackSeen = 0;     // last pass that saw the player present
+        bool playerWaitEpisode = false;  // the last pass waited for the player (PlayerWaitClock)
+        // The player's absence: kept across every recovery that opens, changes or closes, and ended
+        // only by ObservePlayerPresence.
+        PlayerAbsence absence;
         // Last cleared recovery, to recognise a relapse.
         RecoveryReason clearedReason = RecoveryReason::None;
         RecoveryStep clearedStep = RecoveryStep::None;
@@ -1419,9 +1427,7 @@ namespace DungeonLeadKernel
             t.reasonSince = t.episodeSince = 0;
             t.subject = 0;
             t.relapse = false;
-            t.playerWaitSince = 0;
-            t.playerWaitEpisode = false;
-            t.playerBackSince = t.playerBackSeen = 0;
+            t.playerWaitEpisode = false;  // the absence itself is not a recovery's to end
             return false;
         }
         // Same reason: the recovery goes on, even if the farthest member changes while it is still
@@ -1483,9 +1489,9 @@ namespace DungeonLeadKernel
     }
 
     // A player back with the party this long (online, alive, in the group, within the leash) is
-    // back, even while another recovery keeps the episode open (a bot that keeps falling behind):
-    // the next absence is a new wait. The minute counts only passes that saw the player: a gap of
-    // more than kPlayerBackGapMs between them (a fight, a pause) starts it again.
+    // back, whatever recovery is open meanwhile (a bot that keeps falling behind, a fight): the next
+    // absence is a new wait. The minute counts only passes that saw the player: a gap of more than
+    // kPlayerBackGapMs between them (a pause) starts it again.
     constexpr uint32_t kPlayerBackMs = 60000;
     constexpr uint32_t kPlayerBackGapMs = 10000;
 
@@ -1494,15 +1500,45 @@ namespace DungeonLeadKernel
         return f.master.assigned && !MasterUnavailable(f) && !MasterTooFar(f, p);
     }
 
-    // The player wait's own clock: one wait per absence of the player - across MasterUnavailable <->
+    // The player's absence clock. Called on every guard pass, before the recovery controller
+    // decides anything or returns early (a fight, a pause, the leader's death, a bot's run back):
+    // an absence starts at the first pass that misses the player and ends only when the player has
+    // been present for kPlayerBackMs. Opening, changing or closing a recovery never touches it, so
+    // a wait for the player is bounded as a whole - across fights, bot reasons and reason changes.
+    inline void ObservePlayerPresence(RecoveryTimers& t, PartyFacts const& f, ReadinessPolicy const& p, uint32_t now)
+    {
+        PlayerAbsence& a = t.absence;
+        uint32_t const stamp = now ? now : 1;
+        if (!f.master.assigned)  // no player owns this session
+        {
+            a = PlayerAbsence{};
+            return;
+        }
+        if (!PlayerPresent(f, p))
+        {
+            a.backSince = a.backSeen = 0;
+            if (!a.since)
+                a.since = stamp;
+            return;
+        }
+        if (!a.since)
+            return;
+        if (!a.backSince || stamp - a.backSeen > kPlayerBackGapMs)
+            a.backSince = stamp;
+        a.backSeen = stamp;
+        if (stamp - a.backSince >= kPlayerBackMs)
+            a = PlayerAbsence{};
+    }
+
+    // The player wait's clock: one wait per absence of the player - across MasterUnavailable <->
     // MasterTooFar (dead, then alive at the graveyard, then on the way back) and across other
-    // reasons in between (a bot drinking meanwhile) - ended when the player is back: no reason at
-    // all (ObserveRecovery clears it), or the player present for kPlayerBackMs. When the wait gives
-    // way to anything else, that reason's windows and the episode start afresh: the wait must not
-    // use up the windows of what comes after it (a player online again but not yet back in the
-    // group, or one who left it, gets the full windows from that moment).
-    // Returns the ms waited so far (0 while the current reason is not a wait for the player).
-    inline uint32_t PlayerWaitClock(RecoveryTimers& t, bool waitsForPlayer, bool playerPresent, uint32_t now)
+    // reasons and closed recoveries in between (a bot drinking meanwhile). When the wait gives way
+    // to anything else, that reason's windows and the episode start afresh: the wait must not use
+    // up the windows of what comes after it (a player online again but not yet back in the group,
+    // or one who left it, gets the full windows from that moment).
+    // Returns the ms the player has been away (0 while the current reason is not a wait for the
+    // player).
+    inline uint32_t PlayerWaitClock(RecoveryTimers& t, bool waitsForPlayer, uint32_t now)
     {
         uint32_t const stamp = now ? now : 1;
         if (!waitsForPlayer)
@@ -1510,24 +1546,13 @@ namespace DungeonLeadKernel
             if (t.playerWaitEpisode)  // the wait just gave way: fresh windows for what follows
                 t.reasonSince = t.episodeSince = stamp;
             t.playerWaitEpisode = false;
-            if (!playerPresent)
-                t.playerBackSince = t.playerBackSeen = 0;
-            else
-            {
-                if (!t.playerBackSince || stamp - t.playerBackSeen > kPlayerBackGapMs)
-                    t.playerBackSince = stamp;
-                t.playerBackSeen = stamp;
-                if (stamp - t.playerBackSince >= kPlayerBackMs)
-                    t.playerWaitSince = 0;
-            }
             return 0;
         }
-        t.playerBackSince = t.playerBackSeen = 0;
-        if (!t.playerWaitSince)
-            t.playerWaitSince = stamp;
+        if (!t.absence.since)  // not reached while ObservePlayerPresence runs first
+            t.absence.since = stamp;
         t.playerWaitEpisode = true;
         t.episodeSince = stamp;
-        return stamp - t.playerWaitSince;
+        return stamp - t.absence.since;
     }
 
     inline RecoveryStep DecideRecovery(RecoveryReason observed, uint32_t msInReason, uint32_t msInEpisode,

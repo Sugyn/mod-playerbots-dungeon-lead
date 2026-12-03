@@ -900,110 +900,221 @@ namespace
         left.online = true;
         left.inGroup = false;
         Check(!RecoveryWaitsForPlayer(RecoveryReason::MasterUnavailable, true, left), "a player who left the group: the windows apply");
-        // one clock across dead -> too far; the episode starts afresh during and after the wait
+
+        ReadinessPolicy rp;
+        auto const facts = [](bool online, bool alive, bool inGroup, float distance) {
+            PartyFacts f;
+            f.hasGroup = true;
+            f.master.assigned = true;
+            f.master.online = online;
+            f.master.alive = alive;
+            f.master.inGroup = inGroup;
+            f.master.sameMap = online;
+            f.master.distance = distance;
+            return f;
+        };
+        PartyFacts const here = facts(true, true, true, rp.leash - 1.0f);
+        PartyFacts const dead = facts(true, false, true, 0.0f);
+        PartyFacts const offline = facts(false, false, true, 0.0f);
+        PartyFacts const far = facts(true, true, true, rp.leash + 1.0f);
+        PartyFacts const outside = facts(true, true, false, 0.0f);  // online again, not (yet) in the group
+        PartyFacts const nobody;
+
+        Check(PlayerPresent(here, rp), "online, alive, in the group, within the leash: present");
+        Check(!PlayerPresent(dead, rp), "a dead player is not present");
+        Check(!PlayerPresent(far, rp), "a player on the map beyond the leash is not present");
+        Check(!PlayerPresent(outside, rp), "a player outside the group is not present");
+        Check(!PlayerPresent(nobody, rp), "no player: nobody present");
+
+        // One guard pass as the controller runs it: the presence clock first, whatever happens next;
+        // then, when the controller may judge, the recovery with its player wait. `early`: the pass
+        // leaves right after opening the recovery (a bot's run back holds it). Returns the step
+        // decided (None when nothing was decided).
+        auto const pass = [&](RecoveryTimers& t, PartyFacts const& f, RecoveryReason observed, bool eligible, bool early,
+                              uint32_t now) {
+            ObservePlayerPresence(t, f, rp, now);
+            if (!eligible)
+            {
+                if (RecoveryClosesWhenIneligible(t.reason))
+                    ObserveRecovery(t, RecoveryReason::None, now);
+                return RecoveryStep::None;
+            }
+            if (observed == RecoveryReason::None)
+            {
+                ObserveRecovery(t, observed, now);
+                return RecoveryStep::None;
+            }
+            ObserveRecovery(t, observed, now);
+            if (early)
+                return RecoveryStep::Act;
+            bool const waits = RecoveryWaitsForPlayer(observed, true, f.master);
+            uint32_t const away = PlayerWaitClock(t, waits, now);
+            RecoveryStep step = DecideRecovery(observed, now - t.reasonSince, now - t.episodeSince, p);
+            if (waits)
+                step = DecidePlayerWait(away);
+            return step;
+        };
+        using R = RecoveryReason;
+        uint32_t const kSec = 1000;
+        uint32_t const kMin = 60000;
+
+        // dead, then alive at the graveyard, then on the way back: one wait, one bound
         {
             RecoveryTimers w;
-            ObserveRecovery(w, RecoveryReason::MasterUnavailable, 1000);
-            Check(PlayerWaitClock(w, true, false, 1000) == 0, "player wait starts");
-            ObserveRecovery(w, RecoveryReason::MasterTooFar, 301000);
-            Check(PlayerWaitClock(w, true, false, 301000) == 300000, "dead, then alive far away: the same wait goes on");
-            Check(DecidePlayerWait(PlayerWaitClock(w, true, false, 1000 + kPlayerWaitMaxMs)) == RecoveryStep::Abort,
-                  "switching reasons does not restart the wait");
+            uint32_t const t0 = 1000;
+            Check(pass(w, dead, R::MasterUnavailable, true, false, t0) == RecoveryStep::Act, "player wait starts");
+            Check(pass(w, far, R::MasterTooFar, true, false, t0 + 5 * kMin) == RecoveryStep::Act,
+                  "dead, then alive far away: the same wait goes on");
+            Check(pass(w, far, R::MasterTooFar, true, false, t0 + kPlayerWaitMaxMs - kSec) == RecoveryStep::Act,
+                  "inside the bound of the absence: wait");
+            Check(pass(w, far, R::MasterTooFar, true, false, t0 + kPlayerWaitMaxMs) == RecoveryStep::Abort,
+                  "switching reasons does not restart the wait: bounded from the first pass that missed the player");
+        }
+        // an absence that starts while the leader cannot judge (the party's own wipe recovery) is
+        // timed from then, not from the first pass of the controller
+        {
+            RecoveryTimers w;
+            uint32_t const t0 = 1000;
+            for (uint32_t t = t0; t < t0 + 6 * kMin; t += 2 * kSec)
+                pass(w, dead, R::None, false, false, t);  // the leader is dead: the player died with it
+            Check(pass(w, dead, R::MasterUnavailable, true, false, t0 + 6 * kMin) == RecoveryStep::Act,
+                  "the wait starts after the wipe recovery");
+            Check(pass(w, far, R::MasterTooFar, true, false, t0 + kPlayerWaitMaxMs) == RecoveryStep::Abort,
+                  "the 15 minutes count from the player's death, not from the end of the wipe recovery");
             RecoveryTimers v;
-            ObserveRecovery(v, RecoveryReason::MasterUnavailable, 1000);
-            PlayerWaitClock(v, true, false, 1000);
-            PlayerWaitClock(v, true, false, 301000);
-            ObserveRecovery(v, RecoveryReason::PersistentWait, 302000);
-            PlayerWaitClock(v, false, false, 302000);
-            Check(DecideRecovery(v.reason, 302000 - v.reasonSince, 302000 - v.episodeSince, p) == RecoveryStep::Act,
-                  "after a 5 min player wait a drink wait gets its own windows, not an exhausted episode");
-            ObserveRecovery(v, RecoveryReason::MasterTooFar, 400000);
-            Check(PlayerWaitClock(v, true, false, 400000) == 399000,
-                  "a wait broken by another reason goes on: one bound per absence");
-            ObserveRecovery(v, RecoveryReason::None, 403000);
-            Check(v.playerWaitSince == 0, "the player back: the wait clock ends");
-            ObserveRecovery(v, RecoveryReason::MasterUnavailable, 500000);
-            Check(PlayerWaitClock(v, true, false, 500000) == 0, "a new absence: a new wait");
+            for (uint32_t t = t0; t < t0 + 6 * kMin; t += 2 * kSec)
+                pass(v, dead, R::None, false, false, t);
+            Check(pass(v, far, R::MasterTooFar, true, false, t0 + kPlayerWaitMaxMs - kSec) == RecoveryStep::Act,
+                  "an absence under 15 minutes is waited for, wipe recovery or not");
         }
         // the wait gives way: the following reason's windows start then, not at the start of the absence
         {
             RecoveryTimers w;
-            ObserveRecovery(w, RecoveryReason::MasterUnavailable, 1000);
-            PlayerWaitClock(w, true, false, 1000);
-            PlayerWaitClock(w, true, false, 151000);
+            uint32_t const t0 = 1000;
+            pass(w, offline, R::MasterUnavailable, true, false, t0);
+            pass(w, offline, R::MasterUnavailable, true, false, t0 + 150 * kSec);
             // online again, not yet back in the group: the same reason, now under the windows
-            PlayerWaitClock(w, false, false, 152000);
-            Check(DecideRecovery(w.reason, 152000 - w.reasonSince, 152000 - w.episodeSince, p) == RecoveryStep::Act,
+            Check(pass(w, outside, R::MasterUnavailable, true, false, t0 + 152 * kSec) == RecoveryStep::Act,
                   "after a 150 s logout the player outside the group gets the full windows, not an abort");
-            Check(DecideRecovery(w.reason, 152000 + p.actMs + p.escalateMs - w.reasonSince,
-                                 152000 + p.actMs + p.escalateMs - w.episodeSince, p) == RecoveryStep::Abort,
+            Check(pass(w, outside, R::MasterUnavailable, true, false, t0 + 152 * kSec + p.actMs + p.escalateMs) == RecoveryStep::Abort,
                   "a player who stays out of the group: the windows still end the session");
-        }
-        // the player back with the party for a minute while a bot recovery keeps the episode open: the next absence is a new wait
-        {
-            ReadinessPolicy rp;
-            PartyFacts here;
-            here.hasGroup = true;
-            here.master.assigned = here.master.online = here.master.alive = here.master.inGroup = here.master.sameMap = true;
-            here.master.distance = rp.leash - 1.0f;
-            Check(PlayerPresent(here, rp), "online, alive, in the group, within the leash: present");
-            PartyFacts dead = here;
-            dead.master.alive = false;
-            Check(!PlayerPresent(dead, rp), "a dead player is not present");
-            PartyFacts far = here;
-            far.master.distance = rp.leash + 1.0f;
-            Check(!PlayerPresent(far, rp), "a player on the map beyond the leash is not present");
-            PartyFacts noMaster;
-            Check(!PlayerPresent(noMaster, rp), "no player: nobody present");
-
-            RecoveryTimers w;
-            ObserveRecovery(w, RecoveryReason::MasterTooFar, 1000);
-            PlayerWaitClock(w, true, false, 1000);
-            ObserveRecovery(w, RecoveryReason::PartyFragmented, 61000);
-            uint32_t t = 61000;
-            for (; t < 100000; t += 1000)
-                PlayerWaitClock(w, false, true, t);
-            Check(w.playerWaitSince == 1000, "present for less than a minute: still the same absence");
-            PlayerWaitClock(w, false, false, t);
-            for (t += 1000; t < 160000; t += 1000)
-                PlayerWaitClock(w, false, true, t);
-            Check(w.playerWaitSince == 1000, "presence broken: the minute starts again");
-            for (; t <= 162000; t += 1000)
-                PlayerWaitClock(w, false, true, t);
-            Check(w.playerWaitSince == 0, "present for a minute: the wait ends");
-            ObserveRecovery(w, RecoveryReason::MasterUnavailable, 1000000);
-            Check(PlayerWaitClock(w, true, false, 1000000) == 0, "the next absence 16 min later: a new wait, not an abort");
-
-            // far beyond the leash while a bot drinks: not present, the wait goes on
-            RecoveryTimers f2;
-            ObserveRecovery(f2, RecoveryReason::MasterTooFar, 1000);
-            PlayerWaitClock(f2, true, false, 1000);
-            ObserveRecovery(f2, RecoveryReason::PersistentWait, 840000);
-            for (uint32_t u = 840000; u < 910000; u += 1000)
-                PlayerWaitClock(f2, false, PlayerPresent(far, rp), u);
-            ObserveRecovery(f2, RecoveryReason::MasterTooFar, 910000);
-            Check(DecidePlayerWait(PlayerWaitClock(f2, true, false, 910000)) == RecoveryStep::Abort,
-                  "a player far away the whole time: a bot reason in between does not restart the 15 min");
-
-            // samples with a gap (a fight): the minute counts only passes that saw the player
-            RecoveryTimers g;
-            ObserveRecovery(g, RecoveryReason::MasterUnavailable, 1000);
-            PlayerWaitClock(g, true, false, 1000);
-            ObserveRecovery(g, RecoveryReason::MemberDead, 2000);
-            PlayerWaitClock(g, false, true, 2000);
-            PlayerWaitClock(g, false, true, 182000);
-            Check(g.playerWaitSince == 1000, "one sample before and one after a 3 min fight: not a minute present");
-            PlayerWaitClock(g, true, false, 183000);
-            Check(g.playerBackSince == 0, "waiting for the player again: the presence minute ends");
-
+            // the group again within seconds: waited for as before, with the same absence
             RecoveryTimers v;
-            ObserveRecovery(v, RecoveryReason::MasterUnavailable, 1000);
-            PlayerWaitClock(v, true, false, 1000);
-            ObserveRecovery(v, RecoveryReason::PersistentWait, 100000);
-            PlayerWaitClock(v, false, false, 100000);
-            PlayerWaitClock(v, false, false, 300000);
-            ObserveRecovery(v, RecoveryReason::MasterUnavailable, 400000);
-            Check(PlayerWaitClock(v, true, false, 400000) == 399000, "another reason while the player is still away: the same wait");
+            pass(v, offline, R::MasterUnavailable, true, false, t0);
+            pass(v, outside, R::MasterUnavailable, true, false, t0 + 150 * kSec);
+            Check(pass(v, far, R::MasterTooFar, true, false, t0 + 154 * kSec) == RecoveryStep::Act,
+                  "online and back in the group a few seconds later: the wait goes on");
+            Check(pass(v, far, R::MasterTooFar, true, false, t0 + kPlayerWaitMaxMs) == RecoveryStep::Abort,
+                  "... and stays bounded from the start of the absence");
+        }
+        // a bot's resource wait that a fight closes does not end the player's absence nor restart its bound
+        {
+            RecoveryTimers w;
+            uint32_t const t0 = 1000;
+            uint32_t t = t0;
+            uint32_t firstAbort = 0;
+            bool earlyAbort = false;
+            while (t < t0 + kPlayerWaitMaxMs + 6 * kMin && !firstAbort)
+            {
+                for (uint32_t u = 0; u < 2 * kMin && !firstAbort; u += 10 * kSec, t += 10 * kSec)
+                {
+                    RecoveryStep const s = pass(w, far, R::MasterTooFar, true, false, t);
+                    if (s != RecoveryStep::Abort)
+                        continue;
+                    if (t - t0 < kPlayerWaitMaxMs)
+                        earlyAbort = true;
+                    firstAbort = t;
+                }
+                if (firstAbort)
+                    break;
+                for (uint32_t u = 0; u < 30 * kSec; u += 10 * kSec, t += 10 * kSec)
+                    pass(w, far, R::PersistentWait, true, false, t);   // a bot drinks
+                for (uint32_t u = 0; u < 60 * kSec; u += 10 * kSec, t += 10 * kSec)
+                    pass(w, far, R::None, false, false, t);            // a fight: the drink wait is closed
+            }
+            Check(!earlyAbort, "a player far away: no abort before 15 minutes of the absence");
+            Check(firstAbort != 0 && firstAbort - t0 < kPlayerWaitMaxMs + 4 * kMin,
+                  "fights closing a drink wait in between do not restart the 15 minutes: a player who never returns ends the session");
+            Check(w.absence.since == t0, "the absence began with the first pass that missed the player");
+        }
+        // reasons of both kinds alternating while the player stays away: one bound
+        {
+            RecoveryTimers w;
+            uint32_t const t0 = 1000;
+            pass(w, dead, R::MasterUnavailable, true, false, t0);
+            pass(w, dead, R::MemberDead, true, false, t0 + 4 * kMin);
+            pass(w, dead, R::PersistentWait, true, false, t0 + 5 * kMin);
+            pass(w, far, R::None, true, false, t0 + 6 * kMin);  // a pass that sees no reason at all
+            Check(w.absence.since == t0, "no recovery open or closed ends the absence");
+            Check(pass(w, far, R::MasterTooFar, true, false, t0 + kPlayerWaitMaxMs) == RecoveryStep::Abort,
+                  "bot and player reasons in between: still one absence");
+        }
+        // the player back: only a minute of presence ends the absence
+        {
+            RecoveryTimers w;
+            uint32_t const t0 = 1000;
+            pass(w, far, R::MasterTooFar, true, false, t0);
+            uint32_t t = t0 + 30 * kSec;
+            for (; t < t0 + 30 * kSec + 50 * kSec; t += 2 * kSec)
+                pass(w, here, R::None, true, false, t);
+            Check(w.absence.since == t0, "present for less than a minute: still the same absence");
+            pass(w, far, R::MasterTooFar, true, false, t);
+            Check(w.absence.backSince == 0, "away again: the presence minute starts over");
+            Check(w.absence.since == t0, "... within the same absence");
+            for (t += 2 * kSec; t < t0 + 200 * kSec; t += 2 * kSec)
+                pass(w, here, R::None, true, false, t);
+            Check(w.absence.since == 0, "present for a minute: the absence ends");
+            Check(pass(w, offline, R::MasterUnavailable, true, false, t0 + 16 * kMin) == RecoveryStep::Act,
+                  "the next absence 16 minutes later: a new wait, not an abort");
+        }
+        // presence counts through fights, where the controller does not judge: a closed drink wait
+        // neither ends the absence at once nor needs more than the minute
+        {
+            RecoveryTimers w;
+            uint32_t const t0 = 1000;
+            pass(w, far, R::MasterTooFar, true, false, t0);
+            pass(w, here, R::PersistentWait, true, false, t0 + 20 * kSec);
+            pass(w, here, R::None, false, false, t0 + 22 * kSec);  // the fight closes the drink wait
+            Check(w.reason == R::None && w.absence.since == t0,
+                  "closing the wait of a fight leaves the absence alone: the player was not back for a minute");
+            for (uint32_t t = t0 + 24 * kSec; t < t0 + 3 * kMin; t += 2 * kSec)
+                pass(w, here, R::None, false, false, t);
+            Check(w.absence.since == 0, "a fight with the player in the party for a minute ends the absence");
+        }
+        // a bot's run back returns early: the presence clock still runs, and a new absence is new
+        {
+            RecoveryTimers w;
+            uint32_t const t0 = 1000;
+            pass(w, far, R::MasterTooFar, true, false, t0);
+            uint32_t t = t0 + 10 * kSec;
+            for (; t < t0 + 3 * kMin; t += 2 * kSec)
+                pass(w, here, R::MemberDead, true, true, t);  // a dead bot walks back; the controller leaves early
+            Check(w.absence.since == 0, "the player back during a run back: the absence ends");
+            uint32_t const t1 = t0 + 10 * kMin;
+            pass(w, dead, R::MemberDead, true, true, t1);  // the player dies while the run back goes on
+            Check(w.absence.since == t1, "a new absence starts at its own first pass");
+            Check(pass(w, dead, R::MasterUnavailable, true, false, t1 + 2 * kMin) == RecoveryStep::Act, "a new wait");
+            Check(pass(w, far, R::MasterTooFar, true, false, t1 + kPlayerWaitMaxMs - kSec) == RecoveryStep::Act,
+                  "the new absence gets its own full 15 minutes");
+            Check(pass(w, far, R::MasterTooFar, true, false, t1 + kPlayerWaitMaxMs) == RecoveryStep::Abort,
+                  "... and no more");
+        }
+        // passes with a gap (a pause) do not add up to a minute
+        {
+            RecoveryTimers w;
+            uint32_t const t0 = 1000;
+            pass(w, far, R::MasterUnavailable, true, false, t0);
+            pass(w, here, R::None, true, false, t0 + 2 * kSec);
+            pass(w, here, R::None, true, false, t0 + 182 * kSec);
+            Check(w.absence.since == t0, "one sample before and one after a 3 min pause: not a minute present");
+        }
+        // a session without a player has no absence
+        {
+            RecoveryTimers w;
+            pass(w, offline, R::MasterUnavailable, true, false, 1000);
+            Check(w.absence.since == 1000, "a player's session counts the absence");
+            pass(w, nobody, R::None, true, false, 3000);
+            Check(w.absence.since == 0, "no player owns the session: nothing to time");
         }
         Check(DecidePlayerWait(240000) == RecoveryStep::Act, "a player back from the graveyard after 4 min: still waited for");
         Check(DecidePlayerWait(kPlayerWaitMaxMs - 1) == RecoveryStep::Act, "inside the player wait: wait");

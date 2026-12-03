@@ -112,6 +112,17 @@ the fallback of a walk that failed within its bound, with a `member_teleport` ev
 own death is `WipeRecovery`. The route resumes after the last checkpoint confirmed
 safe, so nothing that was only passed over stays skipped because of a wipe.
 
+A session a player started waits for that player instead of running the recovery windows
+(`RecoveryTimeoutSeconds`, `RecoveryEscalationSeconds`) out: while the player is dead, offline or
+beyond the leash, the recovery waits, up to 15 minutes of one absence. The absence is timed by its
+own clock, from the first guard pass that misses the player, and is not a recovery's to open or
+close: fights, the party's own wipe recovery, a bot's run back and a change of the reason (dead,
+then alive far away, then a bot drinking) neither pause nor restart it. It ends only when the
+player has been back (online, alive, in the group, within the leash) for a minute of consecutive
+passes; the next absence is a new wait with its own 15 minutes. A player who is online but has left
+the group is not waited for: the normal windows apply, from that moment. Nothing in the
+wait acts on the player's character.
+
 ### Doors and events
 
 A closed door on the way is opened the way a player can - by hand, with a key a bot carries, or

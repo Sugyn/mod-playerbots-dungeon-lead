@@ -92,6 +92,12 @@ bool DungeonRecoveryController::Update(PlayerbotAI* botAI, DungeonPartySnapshot 
 {
     Player* bot = botAI->GetBot();
     DungeonLeadState& st = sDungeonRouteMgr.State(bot->GetGUID());
+    uint32 const now = getMSTime();
+
+    // The player's absence is timed on every pass, before any early return below: a fight, a
+    // pause, the leader's death or a bot's run back must not stop the minute the player needs to be
+    // back, nor let a new absence continue the clock of a finished one.
+    DungeonLeadKernel::ObservePlayerPresence(st.recovery, party.facts, DungeonPartyState::Policy(), now);
 
     // Only between fights, with the leader alive: in combat the fight comes first, and the
     // leader's own death is WipeRecovery.
@@ -121,7 +127,6 @@ bool DungeonRecoveryController::Update(PlayerbotAI* botAI, DungeonPartySnapshot 
         return true;
 
     RecoveryReason const previous = st.recovery.reason;
-    uint32 const now = getMSTime();
     if (observed == RecoveryReason::None)
     {
         if (previous != RecoveryReason::None)
@@ -207,12 +212,12 @@ bool DungeonRecoveryController::Update(PlayerbotAI* botAI, DungeonPartySnapshot 
     }
 
     // A session a player started waits for its player (bounded by kPlayerWaitMaxMs of one absence,
-    // not by the recovery windows; see PlayerWaitClock for the episode).
+    // not by the recovery windows; see PlayerWaitClock for the episode). Closing a resource wait
+    // above does not end the absence: only the player's presence does (ObservePlayerPresence).
     bool const waitsForPlayer = DungeonLeadKernel::RecoveryWaitsForPlayer(
         observed, DungeonLeadKernel::SessionRequestedByPlayer(true, st.origin == DungeonLeadSessionOrigin::AutoCanary),
         party.facts.master);
-    uint32 const playerWaitMs = DungeonLeadKernel::PlayerWaitClock(st.recovery, waitsForPlayer,
-                                                                    DungeonLeadKernel::PlayerPresent(party.facts, DungeonPartyState::Policy()), now);
+    uint32 const playerWaitMs = DungeonLeadKernel::PlayerWaitClock(st.recovery, waitsForPlayer, now);
 
     DungeonLeadKernel::RecoveryPolicy policy;
     policy.actMs = sDungeonLeadConfig.dungeonLeadRecoveryTimeoutSeconds * IN_MILLISECONDS;
