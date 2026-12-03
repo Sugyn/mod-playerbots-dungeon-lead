@@ -155,10 +155,11 @@ namespace
         if (leader && group && group->IsMember(leader->GetGUID()))
         {
             simAI->SetMaster(leader);
-            if (PlayerbotAI* leaderAI = GET_PLAYERBOT_AI(leader))
-                if (DungeonLead::IsOn(leaderAI) &&
+            // the leader's own AI: the parameter is the AI of the session leader, which may be gone
+            if (PlayerbotAI* tankAI = GET_PLAYERBOT_AI(leader))
+                if (DungeonLead::IsOn(tankAI) &&
                     sDungeonRouteMgr.State(leader->GetGUID()).masterGuid == sim->GetGUID())
-                    leaderAI->SetMaster(sim);
+                    tankAI->SetMaster(sim);
         }
         s.remark = false;
         s.backSeenTs = 0;
@@ -281,6 +282,14 @@ bool DungeonLead::IsSimulatedPlayer(Player* player)
         return false;
     std::lock_guard<std::mutex> lock(g_mtx);
     return g_marked.count(player->GetGUID().GetRawValue()) != 0;
+}
+
+bool DungeonLead::IsSimulatedPlayerGuid(uint64_t guidRaw)
+{
+    if (!guidRaw || !g_markedCount.load(std::memory_order_relaxed))
+        return false;
+    std::lock_guard<std::mutex> lock(g_mtx);
+    return g_marked.count(guidRaw) != 0;
 }
 
 bool DungeonLead::SimPlayerHoldsRelease(Player* player)

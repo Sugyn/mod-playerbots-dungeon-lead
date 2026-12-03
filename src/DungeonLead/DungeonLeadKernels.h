@@ -2400,9 +2400,10 @@ namespace DungeonLeadKernel
     // ---- Simulated player (test tool) -------------------------------------------------------
     // What the simulated player of a validation party does next. Once a minute the script draws a
     // number in [0, 1000) and picks an action with these chances (per mille); the durations keep
-    // every wait shorter than the session's own bounds for a missing real player (recovery abort
-    // after act + escalate, 120 s by default), so a scripted absence does not end the run - except
-    // leaving the group, which ends it as it would for a player.
+    // every absence under two minutes - below the shortest bound a session sets for a missing real
+    // player (the recovery abort after act + escalate, 120 s by default; a session that waits for its
+    // player waits longer) - so a scripted absence does not end the run, except leaving the group,
+    // which ends it as it would for a player.
     enum class SimAction : uint8_t
     {
         Follow,   // plays along (its own follow and class AI)
@@ -2483,7 +2484,8 @@ namespace DungeonLeadKernel
 
     enum class QueueStart : uint8_t
     {
-        Nothing,        // not a dungeon-finder group with a player, or already handled
+        Nothing,        // not a dungeon-finder group with a player in its dungeon
+        SessionSeen,    // a session of any origin leads the group: the queue start never starts one there
         Wait,           // not yet: the tank is not in, or a fight is on
         Start,          // the bot tank leads the run (origin queue)
         PlayerTanks,    // the player is the tank: they lead, the module does nothing
@@ -2492,8 +2494,10 @@ namespace DungeonLeadKernel
 
     inline QueueStart DecideQueueStart(QueueStartFacts const& f)
     {
-        if (!f.lfgGroup || !f.playerPresent || !f.inDungeon || f.sessionRunning)
+        if (!f.lfgGroup || !f.playerPresent || !f.inDungeon)
             return QueueStart::Nothing;
+        if (f.sessionRunning)
+            return QueueStart::SessionSeen;
         if (f.tankIsPlayer)
             return QueueStart::PlayerTanks;
         if (!f.routeKnown)
@@ -2503,9 +2507,45 @@ namespace DungeonLeadKernel
         return QueueStart::Start;
     }
 
-    // After the route of a queue session is done, the bots leave the group after this long (the
-    // player has the loot window and the dungeon finder's teleport out).
+    // Whether a running session takes one of the CanaryMaxConcurrent slots: an auto-canary session
+    // always does; a test session does when its master is a simulated player (a validation party,
+    // however it was started). A real player's own `startdungeon test` never does.
+    inline bool SessionHoldsCanarySlot(bool autoCanaryOrigin, bool testMode, bool masterIsSimulated)
+    {
+        return autoCanaryOrigin || (testMode && masterIsSimulated);
+    }
+
+    // A validation party waiting in the dungeon finder holds a concurrency slot only while its tank is
+    // still leased and it has not waited past the bound; a released or timed-out party holds none.
+    inline bool QueuedPartyStale(bool tankLeased, uint32_t waitedMs, uint32_t timeoutMs)
+    {
+        return !tankLeased || waitedMs >= timeoutMs;
+    }
+
+    // After the dungeon finder reports a queue session's dungeon finished, the bots leave the group
+    // after this long (the player has the loot window and the dungeon finder's teleport out).
     constexpr uint32_t kQueueBreakupDelayMs = 30000;
+
+    // How the end of a queue session's route is told and handled. The bots leave the group only when
+    // the dungeon finder itself reports the dungeon finished: a route that ends short of the
+    // dungeon's real end (a partial model, a mandatory stop that failed) or ends before the finder
+    // credits the last boss leaves the party in place with the lead handed back.
+    enum class QueueRunEnd : uint8_t
+    {
+        Finished,       // the finder reports the dungeon finished: thank, hand back, bots leave later
+        RouteDone,      // the whole dungeon is modeled and its route done, the finder does not show it finished yet
+        ModelDone,      // the modeled route is done, parts of the dungeon are not modeled
+        RouteEnded,     // the route ended short: a mandatory stop failed or nothing could be checked
+    };
+
+    inline QueueRunEnd DecideQueueRunEnd(bool finderFinished, bool routeComplete, bool fullScope)
+    {
+        if (finderFinished)
+            return QueueRunEnd::Finished;
+        if (!routeComplete)
+            return QueueRunEnd::RouteEnded;
+        return fullScope ? QueueRunEnd::RouteDone : QueueRunEnd::ModelDone;
+    }
 }
 
 #endif

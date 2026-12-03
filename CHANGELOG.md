@@ -6,15 +6,15 @@ while the module is in alpha.
 
 ## [Unreleased]
 
+### Added
+
+- `AiPlayerbot.DungeonLead.QueueAutoStart` (off by default): a dungeon-finder group with a real player and a bot tank is led by the bot tank (session origin `queue`). When the route ends the leader hands the lead back; the bots leave the group a little after the dungeon finder reports the dungeon finished, so a route that ends short of the dungeon's end (a partly modeled dungeon) leaves the party in place and says what is not covered. A group in which a session has run - started by anyone, also one the player stopped - is never started again by the queue start.
+- Test tool `AiPlayerbot.DungeonLead.ValidationQueue`: with a simulated player, a validation party joins the dungeon finder as one group instead of being sent in directly.
+- Test tool `AiPlayerbot.DungeonLead.ValidationSimPlayer` (off by default): a validation party member plays a seeded simulated player that the module treats like a real player, and the `sim_player` telemetry event records its actions and any teleport of it.
+
 ### Changed
 
 - Built and tested against AzerothCore `45aabaa60` (mod-playerbots fork, branch `Playerbot`) and mod-playerbots `86d1a19c7`; no source change was needed.
-
-### Added
-
-- `AiPlayerbot.DungeonLead.QueueAutoStart` (off by default): a dungeon-finder group with a real player and a bot tank is led by the bot tank (session origin `queue`), and when its route is done the leader hands the lead back and the bots leave the group.
-- Test tool `AiPlayerbot.DungeonLead.ValidationQueue`: with a simulated player, a validation party joins the dungeon finder as one group instead of being sent in directly.
-- Test tool `AiPlayerbot.DungeonLead.ValidationSimPlayer` (off by default): a validation party member plays a seeded simulated player that the module treats like a real player, and the `sim_player` telemetry event records its actions and any teleport of it.
 
 ## [0.16.1-alpha] - 2026-11-16
 

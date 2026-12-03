@@ -29,6 +29,8 @@ namespace DungeonLead
     void UnmarkSimulatedPlayer(uint64_t guidRaw);
     // Safe from any thread.
     bool IsSimulatedPlayer(Player* player);
+    // The same by raw guid, also while the character is logged out.
+    bool IsSimulatedPlayerGuid(uint64_t guidRaw);
 
     // From GuardActiveSessions() for a session whose master is a simulated player: its next action.
     void SimPlayerTick(PlayerbotAI* leaderAI, DungeonLeadState& st);

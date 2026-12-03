@@ -298,8 +298,10 @@ AiPlayerbot.DungeonLead.StepWalkLimitSeconds = 600
 #                      a dungeon this module has a route for and a real player is in it (the party
 #                      waits for its player like a run started with "startdungeon"). A player tank
 #                      leads themselves; a dungeon without a route gets one short party message. When
-#                      the route is done the leader says so, hands the lead back and the bots leave the
-#                      group; a route that ends short only hands the lead back. Filling
+#                      the route ends the leader hands the lead back; the bots leave the group a little
+#                      after the dungeon finder reports the dungeon finished - a route that ends short of
+#                      the dungeon's end (a partly modeled dungeon) leaves the party in place, and the
+#                      bots leave once the finder reports the dungeon done. Filling
 #                      the queue with bots is mod-playerbots' job (Playerbots.RandomBotJoinLfg).
 #        Default:     0
 
@@ -329,6 +331,7 @@ AiPlayerbot.DungeonLead.ValidationSimPlayer = 0
 #    AiPlayerbot.DungeonLead.ValidationSimPlayerSeed
 #        Description: Seed of the simulated player's script (with the character's guid); 0 = from the
 #                      clock. The seed of each party is in its log line and `sim_player` events.
+#        Range:       0-2147483647 (a larger value is set to 2147483647 and logged)
 #        Default:     0
 
 AiPlayerbot.DungeonLead.ValidationSimPlayerSeed = 0

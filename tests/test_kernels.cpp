@@ -1835,8 +1835,8 @@ namespace
         Check(ChooseSimAction(0, true) == SimAction::Follow, "no lagging off in a fight");
         Check(ChooseSimAction(160, true) == SimAction::Follow, "no logout in a fight");
         Check(ChooseSimAction(140, true) == SimAction::Die, "dying in a fight is fine");
-        Check(SimActionMs(SimAction::Logout, 999) < 120000 && SimActionMs(SimAction::Die, 999) < 120000,
-              "absences stay shorter than the session's bound for a missing player");
+        for (SimAction a : {SimAction::Lag, SimAction::Still, SimAction::Away, SimAction::Die, SimAction::Logout})
+            Check(SimActionMs(a, 999) < 120000, "an absence stays under two minutes, below any session bound for a missing player");
         Check(SimActionMs(SimAction::Lag, 0) == 20000 && SimActionMs(SimAction::Follow, 500) == 0, "durations");
     }
 
@@ -1865,11 +1865,33 @@ namespace
         Check(DecideQueueStart(g) == QueueStart::Wait, "a fight on: wait");
         g = f;
         g.sessionRunning = true;
-        Check(DecideQueueStart(g) == QueueStart::Nothing, "already running: nothing");
+        Check(DecideQueueStart(g) == QueueStart::SessionSeen, "a session of any origin runs: seen, never started over");
+        g.inDungeon = false;
+        Check(DecideQueueStart(g) == QueueStart::Nothing, "a session while the player is outside: nothing to remember");
+        g = f;
+        g.sessionRunning = true;
+        g.tankIsPlayer = true;
+        Check(DecideQueueStart(g) == QueueStart::SessionSeen, "a running session wins over the player tank");
         g = f;
         g.inDungeon = false;
         Check(DecideQueueStart(g) == QueueStart::Nothing, "still outside: nothing");
         Check(SessionRequestedByPlayer(true, false), "a queue session is a player's session (waits for its player)");
+
+        Check(SessionHoldsCanarySlot(true, true, false), "an auto-canary session holds a slot");
+        Check(SessionHoldsCanarySlot(false, true, true), "a validation session with a simulated player holds a slot");
+        Check(!SessionHoldsCanarySlot(false, true, false), "a real player's own test run holds no slot");
+        Check(!SessionHoldsCanarySlot(false, false, true), "a simulated player's plain session holds no slot");
+        Check(!SessionHoldsCanarySlot(false, false, false), "a real player's session holds no slot");
+        Check(!QueuedPartyStale(true, 1000, 300000), "a queued party with a leased tank holds its slot");
+        Check(QueuedPartyStale(false, 1000, 300000), "a queued party whose tank was released holds no slot");
+        Check(QueuedPartyStale(true, 300000, 300000), "a queued party past its bound holds no slot");
+        Check(DecideQueueRunEnd(true, true, true) == QueueRunEnd::Finished, "finder finished, full route done: the dungeon is done");
+        Check(DecideQueueRunEnd(true, true, false) == QueueRunEnd::Finished, "finder finished, partial model done: the finder decides");
+        Check(DecideQueueRunEnd(true, false, true) == QueueRunEnd::Finished, "finder finished although the route fell short: done");
+        Check(DecideQueueRunEnd(false, true, true) == QueueRunEnd::RouteDone, "full route done, finder not finished: stay");
+        Check(DecideQueueRunEnd(false, true, false) == QueueRunEnd::ModelDone, "partial model done, finder not finished: stay, say what is not covered");
+        Check(DecideQueueRunEnd(false, false, true) == QueueRunEnd::RouteEnded, "route ended short, finder not finished: stay");
+        Check(DecideQueueRunEnd(false, false, false) == QueueRunEnd::RouteEnded, "partial route ended short: stay");
     }
 
     void TestLeaderOffGround()

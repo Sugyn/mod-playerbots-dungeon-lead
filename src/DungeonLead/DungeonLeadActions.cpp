@@ -1196,7 +1196,8 @@ bool DungeonLead::AllowTeleport(Player* player, uint32 mapId, float x, float y, 
     // The real player has left the dungeon: following them out is right.
     PlayerbotAI* leaderAI = GET_PLAYERBOT_AI(leader);
     if (Player* master = leaderAI ? leaderAI->GetMaster() : nullptr)
-        if (master != leader && !IsBotActor(master) && master->GetMapId() != player->GetMapId())
+        if (master != leader && (IsRealPlayer(master) || IsSimulatedPlayer(master)) &&
+            master->GetMapId() != player->GetMapId())
             return true;
 
     // mod-playerbots' "within area trigger" -> "area trigger" action re-sends the area trigger for a
@@ -1993,7 +1994,7 @@ void DungeonLead::Stop(PlayerbotAI* botAI, bool giveLeaderBack)
         for (GroupReference* ref = group->GetFirstMember(); ref; ref = ref->next())
         {
             Player* member = ref->GetSource();
-            if (!member || member == bot || !IsBotActor(member))
+            if (!member || member == bot || DungeonLead::IsSimulatedPlayer(member))
                 continue;
             bool const hasSnapshot = std::any_of(snapshots.begin(), snapshots.end(),
                 [&](DungeonLeadMemberSnapshot const& s) { return s.guid == member->GetGUID(); });
@@ -2124,6 +2125,9 @@ bool DungeonLead::StartSession(PlayerbotAI* botAI, Group* group, DungeonLeadSess
             st.testStartTs = getMSTime();
         }
     }
+
+    // whoever started it, the queue start leaves this group in this instance alone from now on
+    DungeonLead::NoteSessionStart(group, bot->GetInstanceId());
 
     if (group->GetLeaderGUID() == bot->GetGUID())
     {
@@ -3054,18 +3058,15 @@ bool DungeonLeadNextAction::Execute(Event /*event*/)
             // something the route doesn't model).
             if (origin == DungeonLeadSessionOrigin::Queue)
             {
-                // The dungeon finder's run is done: say so, hand the lead back, and the bots leave
-                // the group a little later, as players do when a dungeon-finder run ends. A route that
-                // ended short of its end only hands the lead back: the party stays and plays on.
+                // The route has ended: the lead goes back to the player. Whether the dungeon is done
+                // is the dungeon finder's to say, not the route's - a route may end short of the
+                // dungeon's real end - so how the run ended is told, and the bots leave the group,
+                // from the queue start's own update once the finder reports the dungeon finished.
                 Player* player = botAI->GetMaster();
-                if (routeDone)
-                {
-                    botAI->TellMasterNoFacing("Dungeon lead: that was the last boss - the dungeon is done. Thanks for the run!");
-                    if (Group* group = bot->GetGroup())
-                        DungeonLead::ScheduleQueueBreakup(group->GetGUID(), player ? player->GetGUID() : ObjectGuid::Empty);
-                }
-                else
-                    botAI->TellMasterNoFacing("Dungeon lead: the route ends here - the lead is yours, the party stays with you.");
+                if (Group* group = bot->GetGroup())
+                    DungeonLead::WatchQueueRun(group->GetGUID(), player ? player->GetGUID() : ObjectGuid::Empty, routeDone,
+                                               route->Scope() == DungeonRouteScope::Full,
+                                               uint32(route->UnmodeledSteps().size()));
                 DungeonLead::Stop(botAI, /*giveLeaderBack*/ true);
             }
             else if (wasTestMode || origin != DungeonLeadSessionOrigin::Manual)

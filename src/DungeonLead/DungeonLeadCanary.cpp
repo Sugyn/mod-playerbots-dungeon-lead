@@ -263,9 +263,15 @@ uint32 DungeonLead::ActiveCanaryCount()
         Player* bot = ObjectAccessor::FindPlayer(guid);
         if (bot && bot->IsInWorld())
             if (PlayerbotAI* botAI = GET_PLAYERBOT_AI(bot); botAI)
-                if (DungeonLeadState const& st = sDungeonRouteMgr.State(guid);
-                    st.origin == DungeonLeadSessionOrigin::AutoCanary || st.testMode)
-                    ++n;  // a validation run of any origin (a simulated player's, from the queue) too
+            {
+                DungeonLeadState const& st = sDungeonRouteMgr.State(guid);
+                // a validation party with a simulated player counts, however it was started
+                bool const simMaster = IsSimulatedPlayer(botAI->GetMaster()) ||
+                                       IsSimulatedPlayerGuid(st.masterGuid.GetRawValue());
+                if (DungeonLeadKernel::SessionHoldsCanarySlot(st.origin == DungeonLeadSessionOrigin::AutoCanary,
+                                                              st.testMode, simMaster))
+                    ++n;
+            }
     }
     return n + DungeonLead::PendingTestPartyCount();  // a party still assembling holds its slot too
 }

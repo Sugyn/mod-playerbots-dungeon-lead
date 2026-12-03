@@ -224,6 +224,7 @@ namespace
     struct QueuedParty
     {
         ObjectGuid tank;
+        std::vector<ObjectGuid> members;  // every bot of the party: releasing any of them ends the wait
         uint32 since = 0;
     };
     std::vector<QueuedParty> g_queuedParties;
@@ -539,14 +540,23 @@ void DungeonLead::TestBotPoolTick()
 
 uint32 DungeonLead::PendingTestPartyCount()
 {
-    // a party still in the dungeon finder holds its slot too, until its session runs
+    // a party still in the dungeon finder holds its slot too, until its session runs; one whose
+    // tank is no longer leased or that waited too long holds nothing
     uint32 queued = 0;
-    for (QueuedParty const& q : g_queuedParties)
+    for (auto q = g_queuedParties.begin(); q != g_queuedParties.end();)
     {
-        Player* tank = ObjectAccessor::FindPlayer(q.tank);
+        bool const leased = std::any_of(g_leases.begin(), g_leases.end(),
+                                        [&](TestBotLease const& l) { return l.guid == q->tank; });
+        if (DungeonLeadKernel::QueuedPartyStale(leased, GetMSTimeDiffToNow(q->since), kQueuedPartyTimeoutMs))
+        {
+            q = g_queuedParties.erase(q);
+            continue;
+        }
+        Player* tank = ObjectAccessor::FindPlayer(q->tank);
         PlayerbotAI* ai = tank ? GET_PLAYERBOT_AI(tank) : nullptr;
         if (!ai || !DungeonLead::HasSession(ai))
             ++queued;
+        ++q;
     }
     return uint32(g_pendingStarts.size()) + queued;
 }
@@ -758,6 +768,8 @@ std::string DungeonLead::RunTestParty(uint32 lfgId, std::vector<std::string> con
             }
             QueuedParty q;
             q.tank = tank.bot->GetGUID();
+            for (Candidate* c : members)
+                q.members.push_back(c->bot->GetGUID());
             q.since = getMSTime();
             g_queuedParties.push_back(q);
             ++started;
@@ -908,6 +920,14 @@ std::string DungeonLead::ReleaseTestBot(std::string const& botName)
                                                     p.members.end();
                                          }),
                           g_pendingStarts.end());
+    // ... and a party that waited in the dungeon finder no longer holds a slot
+    g_queuedParties.erase(std::remove_if(g_queuedParties.begin(), g_queuedParties.end(),
+                                         [&](QueuedParty const& q)
+                                         {
+                                             return std::find(q.members.begin(), q.members.end(), released) !=
+                                                    q.members.end();
+                                         }),
+                          g_queuedParties.end());
 
     std::string const result = "Released " + it->name;
     g_leases.erase(it);
