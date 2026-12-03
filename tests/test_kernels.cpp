@@ -1864,6 +1864,13 @@ namespace
         Check(ClampSimAbsenceScale(0) == 100 && ClampSimAbsenceScale(600) == 600 && ClampSimAbsenceScale(5000) == 2000,
               "absence scale bounds");
         Check(SimActionMs(SimAction::Lag, 0) == 20000 && SimActionMs(SimAction::Follow, 500) == 0, "durations");
+        Check(RouteSimEvent(true, true) == SimEventRoute::Write && RouteSimEvent(true, false) == SimEventRoute::Write,
+              "an event whose session leader resolves is written");
+        Check(RouteSimEvent(false, true) == SimEventRoute::Hold,
+              "an event while the session exists but its leader does not resolve is held");
+        Check(RouteSimEvent(false, false) == SimEventRoute::LogOnly, "an event outside any session is only logged");
+        Check(!SimEventHoldExpired(kSimEventHoldMs - 1) && SimEventHoldExpired(kSimEventHoldMs),
+              "a held event is dropped after its bound");
     }
 
     void TestQueueStart()

@@ -2456,6 +2456,31 @@ namespace DungeonLeadKernel
         return SimAction::Follow;
     }
 
+    // Where a simulated player's event goes: into its session's record when the session's leader can be
+    // resolved right now, held for a while when the session still exists but its leader cannot be
+    // resolved at this instant (the leader's AI is momentarily gone), logged only when no session
+    // exists. A held event is written as soon as the leader resolves, and dropped (logged) after the
+    // bound below.
+    enum class SimEventRoute : uint8_t
+    {
+        Write,
+        Hold,
+        LogOnly,
+    };
+
+    constexpr uint32_t kSimEventHoldMs = 60000;
+    constexpr uint32_t kSimEventHoldMax = 16;
+
+    inline SimEventRoute RouteSimEvent(bool leaderResolved, bool sessionExists)
+    {
+        return leaderResolved ? SimEventRoute::Write : sessionExists ? SimEventRoute::Hold : SimEventRoute::LogOnly;
+    }
+
+    inline bool SimEventHoldExpired(uint32_t heldMs)
+    {
+        return heldMs >= kSimEventHoldMs;
+    }
+
     // The test tool's absence scale (AiPlayerbot.DungeonLead.ValidationSimAbsenceScale), in percent of
     // the durations below: 100 = as drawn (the default, and what earlier seeds reproduce); more
     // stretches every action's duration, so a campaign can exercise absences of several minutes.

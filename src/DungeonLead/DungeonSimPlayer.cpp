@@ -58,6 +58,17 @@ namespace
         bool relogin = false;     // a login was asked for and has not been seen in the world yet
         uint32 rezRoll = 0;       // the draw for the wait after a scripted death, taken with the action
         bool rezRollSet = false;
+        std::string name;  // its character's name, kept for events written while it is offline
+        // events the session could not take at their moment (see SimEvent), oldest first
+        struct Held
+        {
+            SimAction action;
+            std::string phase;
+            uint32 ms;
+            uint32 plannedMs;
+            uint32 ts;
+        };
+        std::vector<Held> held;
     };
     // A simulated player released while its login was still on its way: taken out again when it lands.
     struct DeferredLogout
@@ -89,26 +100,19 @@ namespace
         return it->second;
     }
 
-    // The leader whose session it plays in, while that session runs.
+    // The leader whose session it plays in, while that session exists. Not tied to the leader's
+    // strategies: an external reset (a bot's login resets the party's) takes them away for a moment
+    // while the session goes on.
     PlayerbotAI* SessionLeaderAI(SimState const& s)
     {
         Player* leader = s.leader ? ObjectAccessor::FindPlayer(s.leader) : nullptr;
         PlayerbotAI* ai = leader ? GET_PLAYERBOT_AI(leader) : nullptr;
-        return ai && DungeonLead::IsOn(ai) ? ai : nullptr;
+        return ai && DungeonLead::HasSession(ai) ? ai : nullptr;
     }
 
-    // Recorded in the session it plays in; outside a session only logged.
-    // `ms` is the time the phase is about (the planned duration at a start, the time actually passed at
-    // an end); `plannedMs` the planned duration of the action it belongs to (0 = none).
-    void SimEvent(PlayerbotAI* leaderAI, std::string const& who, SimAction action, char const* phase, uint32 ms,
-                  uint32 seed, uint32 plannedMs = 0)
+    void WriteSimEvent(PlayerbotAI* leaderAI, std::string const& who, SimAction action, char const* phase, uint32 ms,
+                       uint32 seed, uint32 plannedMs, uint32 delayedMs)
     {
-        if (!leaderAI)
-        {
-            LOG_INFO("playerbots.dungeonlead", "[DungeonLead] simulated player {} {} {} ({} ms of {} planned, no session)",
-                     who, DungeonLeadKernel::ToString(action), phase, ms, plannedMs);
-            return;
-        }
         DungeonLeadKernel::JsonLine payload;
         payload.Str("who", who)
             .Str("action", DungeonLeadKernel::ToString(action))
@@ -117,8 +121,71 @@ namespace
             .Num("seed", seed);
         if (plannedMs)
             payload.Num("planned_ms", plannedMs);
+        if (delayedMs)
+            payload.Num("delayed_ms", delayedMs);
         DungeonLead::RecordEvent(leaderAI, "sim_player",
                                  who + " " + DungeonLeadKernel::ToString(action) + " " + phase, payload.Done());
+    }
+
+    // Written once the leader resolves: events held meanwhile, in order; one held past its bound is
+    // only logged.
+    void FlushHeld(SimState& s, PlayerbotAI* leaderAI, uint32 now)
+    {
+        if (s.held.empty())
+            return;
+        if (!leaderAI)
+        {
+            // still unresolved: what has waited past its bound is given up (logged)
+            for (auto it = s.held.begin(); it != s.held.end();)
+            {
+                uint32 const waited = getMSTimeDiff(it->ts, now);
+                if (DungeonLeadKernel::SimEventHoldExpired(waited))
+                {
+                    LOG_INFO("playerbots.dungeonlead", "[DungeonLead] simulated player {} {} {} not recorded (held {} ms)",
+                             s.name, DungeonLeadKernel::ToString(it->action), it->phase, waited);
+                    it = s.held.erase(it);
+                }
+                else
+                    ++it;
+            }
+            return;
+        }
+        for (SimState::Held const& h : s.held)
+        {
+            uint32 const delayed = getMSTimeDiff(h.ts, now);
+            if (DungeonLeadKernel::SimEventHoldExpired(delayed))
+                LOG_INFO("playerbots.dungeonlead", "[DungeonLead] simulated player {} {} {} not recorded (held {} ms)", s.name,
+                         DungeonLeadKernel::ToString(h.action), h.phase, delayed);
+            else
+                WriteSimEvent(leaderAI, s.name, h.action, h.phase.c_str(), h.ms, s.seed, h.plannedMs, delayed ? delayed : 1);
+        }
+        s.held.clear();
+    }
+
+    // Recorded in the session it plays in (the event is written exactly once): at once when the leader
+    // resolves, held and written when it does while the session still exists, only logged when there is
+    // no session. `ms` is the time the phase is about (the planned duration at a start, the time
+    // actually passed at an end); `plannedMs` the planned duration of the action it belongs to (0 = none).
+    void SimEvent(SimState& s, PlayerbotAI* leaderAI, std::string const& who, SimAction action, char const* phase,
+                  uint32 ms, uint32 plannedMs = 0)
+    {
+        uint32 const now = getMSTime();
+        switch (DungeonLeadKernel::RouteSimEvent(leaderAI != nullptr, s.leader && sDungeonRouteMgr.HasState(s.leader)))
+        {
+            case DungeonLeadKernel::SimEventRoute::Write:
+                FlushHeld(s, leaderAI, now);
+                WriteSimEvent(leaderAI, who, action, phase, ms, s.seed, plannedMs, 0);
+                return;
+            case DungeonLeadKernel::SimEventRoute::Hold:
+                if (s.held.size() >= DungeonLeadKernel::kSimEventHoldMax)
+                    s.held.erase(s.held.begin());
+                s.held.push_back({action, phase, ms, plannedMs, now});
+                return;
+            case DungeonLeadKernel::SimEventRoute::LogOnly:
+                break;
+        }
+        LOG_INFO("playerbots.dungeonlead", "[DungeonLead] simulated player {} {} {} ({} ms of {} planned, no session)",
+                 who, DungeonLeadKernel::ToString(action), phase, ms, plannedMs);
     }
 
     // The simulated player's own movement: its follow strategy, or standing (its AI, not the module).
@@ -150,7 +217,7 @@ namespace
             {
                 // in the world again: the absence as it was, from the logout to now
                 s.relogin = false;
-                SimEvent(leaderAI, sim->GetName(), SimAction::Logout, "online", getMSTimeDiff(s.actionSince, now), s.seed,
+                SimEvent(s, leaderAI, sim->GetName(), SimAction::Logout, "online", getMSTimeDiff(s.actionSince, now),
                          s.actionMs);
             }
         }
@@ -164,7 +231,7 @@ namespace
             Group* own = sGroupMgr->GetGroupByGUID(s.group.GetCounter());
             if (!own || own->IsFull() || back >= kRejoinLimitMs)
             {
-                SimEvent(leaderAI, sim->GetName(), SimAction::Logout, "rejoin_failed", back, s.seed);
+                SimEvent(s, leaderAI, sim->GetName(), SimAction::Logout, "rejoin_failed", back);
                 s.group = ObjectGuid::Empty;
             }
             else
@@ -198,7 +265,11 @@ namespace
     {
         PlayerbotAI* leaderAI = SessionLeaderAI(s);
         Player* sim = ObjectAccessor::FindPlayer(s.self);
-        std::string const name = sim ? sim->GetName() : std::to_string(s.self.GetCounter());
+        if (sim)
+            s.name = sim->GetName();
+        // an offline character is still named by what was seen of it
+        std::string const name = !s.name.empty() ? s.name : std::to_string(s.self.GetCounter());
+        FlushHeld(s, leaderAI, now);
 
         if (s.loggedOut)
         {
@@ -211,7 +282,7 @@ namespace
                 s.action = SimAction::Follow;
                 s.remark = true;
                 s.group = ObjectGuid::Empty;  // it never left: nothing to rejoin
-                SimEvent(leaderAI, name, SimAction::Logout, "failed", away, s.seed, s.actionMs);
+                SimEvent(s, leaderAI, name, SimAction::Logout, "failed", away, s.actionMs);
             }
             else
             {
@@ -222,7 +293,7 @@ namespace
                 s.remark = true;
                 s.relogin = true;
                 RandomPlayerbotMgr::instance().AddPlayerBot(s.self, 0);
-                SimEvent(leaderAI, name, SimAction::Logout, "back", away, s.seed, s.actionMs);
+                SimEvent(s, leaderAI, name, SimAction::Logout, "back", away, s.actionMs);
                 return;
             }
         }
@@ -246,7 +317,7 @@ namespace
                     SimAction::Die, scripted ? s.rezRoll : s.rng() % 1000, sDungeonLeadConfig.dungeonLeadValidationSimAbsenceScale);
                 s.rezRollSet = false;
                 if (!scripted)  // killed by the dungeon: its wait is planned here
-                    SimEvent(leaderAI, name, SimAction::Die, "start", s.rezAfterMs, s.seed, s.rezAfterMs);
+                    SimEvent(s, leaderAI, name, SimAction::Die, "start", s.rezAfterMs, s.rezAfterMs);
             }
             // Like a player who ran back to the corpse: it revives there only when no fight is on
             // around it (a party resurrection may come any time).
@@ -261,14 +332,14 @@ namespace
             {
                 sim->ResurrectPlayer(0.5f);
                 sim->SpawnCorpseBones();
-                SimEvent(leaderAI, name, SimAction::Die, "back", getMSTimeDiff(s.deadSince, now), s.seed, s.rezAfterMs);
+                SimEvent(s, leaderAI, name, SimAction::Die, "back", getMSTimeDiff(s.deadSince, now), s.rezAfterMs);
                 s.deadSince = 0;
             }
             return;
         }
         if (s.deadSince)
         {
-            SimEvent(leaderAI, name, SimAction::Die, "resurrected", getMSTimeDiff(s.deadSince, now), s.seed, s.rezAfterMs);
+            SimEvent(s, leaderAI, name, SimAction::Die, "resurrected", getMSTimeDiff(s.deadSince, now), s.rezAfterMs);
             s.deadSince = 0;
         }
 
@@ -278,7 +349,7 @@ namespace
             if (s.action == SimAction::Away)
                 sim->RemovePlayerFlag(PLAYER_FLAGS_AFK);
             SetStanding(sim, false);
-            SimEvent(leaderAI, name, s.action, "end", getMSTimeDiff(s.actionSince, now), s.seed, s.actionMs);
+            SimEvent(s, leaderAI, name, s.action, "end", getMSTimeDiff(s.actionSince, now), s.actionMs);
             s.action = SimAction::Follow;
         }
     }
@@ -349,8 +420,11 @@ void DungeonLead::SimPlayerTeleported(Player* player, uint32_t mapId, float x, f
     Group* group = player->GetGroup();
     Player* leader = group ? ObjectAccessor::FindPlayer(group->GetLeaderGUID()) : nullptr;
     PlayerbotAI* leaderAI = leader ? GET_PLAYERBOT_AI(leader) : nullptr;
-    if (!leaderAI || !DungeonLead::IsOn(leaderAI))
-        return;  // outside a session: entering or leaving the dungeon
+    // outside a session (entering or leaving the dungeon) there is nothing to record; the session's
+    // state counts, not its strategies, which an external reset takes away for a moment
+    if (!leaderAI || !DungeonLead::HasSession(leaderAI) ||
+        !DungeonLeadKernel::IsActive(sDungeonRouteMgr.State(leader->GetGUID()).state))
+        return;
     // Accepting a resurrection moves a player to where it was cast (the core teleports before it
     // revives, as for a client's accept) - the player's own step, not the module's.
     bool const byResurrection = !player->IsAlive() && player->isResurrectRequested();
@@ -447,11 +521,12 @@ void DungeonLead::SimPlayerTick(PlayerbotAI* leaderAI, DungeonLeadState& st)
     if (next == SimAction::Follow)
         return;
     std::string const name = sim->GetName();
+    s.name = name;
     if (next == SimAction::Logout && sim->GetGroup() && sim->GetGroup()->isLFGGroup())
     {
         // A bot's masterless login leaves its group, and leaving a dungeon-finder group takes it out
         // of the dungeon: a player's logout keeps both. Not played in a finder group.
-        SimEvent(leaderAI, name, SimAction::Logout, "skipped", 0, s.seed);
+        SimEvent(s, leaderAI, name, SimAction::Logout, "skipped", 0);
         return;
     }
     s.action = next;
@@ -466,7 +541,7 @@ void DungeonLead::SimPlayerTick(PlayerbotAI* leaderAI, DungeonLeadState& st)
         s.rezRollSet = true;
         s.actionMs = DungeonLeadKernel::SimActionMs(next, s.rezRoll, scale);
     }
-    SimEvent(leaderAI, name, next, "start", s.actionMs, s.seed, s.actionMs);
+    SimEvent(s, leaderAI, name, next, "start", s.actionMs, s.actionMs);
     switch (next)
     {
         case SimAction::Lag:
