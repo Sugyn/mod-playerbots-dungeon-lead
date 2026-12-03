@@ -599,9 +599,10 @@ namespace DungeonLeadKernel
 
     // Liveness: a session whose leader neither moved nor produced a progress event for this long is
     // stuck where no other rule sees it; it ends as session_stalled instead of running into an
-    // outside timeout. Exempt: what is bounded on its own - fights, wipe recovery, a recovery, a
-    // wait at a door or for a step's event (`boundedWait`) - a pause, a finished route held for its
-    // player, and a session waiting for its real player (`waitsForPlayer`, LivenessWaitsForPlayer).
+    // outside timeout. Exempt: what is bounded on its own - wipe recovery, a recovery, a wait at a
+    // door or for a step's event (`boundedWait`) - a pause, a finished route held for its player,
+    // and a session waiting for its real player (`waitsForPlayer`, LivenessWaitsForPlayer). A
+    // fight is watched by its own, longer limit (kFightStallMs, FightWatchApplies below).
     constexpr uint32_t kSessionStallMs = 5 * 60 * 1000;
     constexpr float kLivenessMoveYd = 2.0f;
     // Walk ticks of a step's event wait closer than this belong to one wait (a talk step asks every
@@ -642,6 +643,76 @@ namespace DungeonLeadKernel
     inline bool SessionStalled(uint32_t msSinceEvent, uint32_t msSinceMove, uint32_t limitMs = kSessionStallMs)
     {
         return msSinceEvent >= limitMs && msSinceMove >= limitMs;
+    }
+
+    // ---- fights ----
+    //
+    // Nothing else ends a fight that never ends: the brain keeps the combat state while any living
+    // member of the party has the combat flag with an enemy within reach, and one enemy that cannot
+    // be reached, hurt or shaken off (evading, unattackable, out of the tank's sight) holds it
+    // for ever. A fight is therefore watched like any other state, with its own limit and its own
+    // idea of progress:
+    //  - an event that says the fight moved on: every progress event except the diagnostics that
+    //    repeat while a fight stands still (the readiness wait, the leash hold, the report of a dead
+    //    member) - deaths, joins, target plans, crowd control marks, pack and pull changes count;
+    //  - damage: the health of the enemies holding the fight going down for good (FightDamageProgress)
+    //    - a long fight whose only change is health bars is progress, and not a stall;
+    //  - the leader's movement does not count: a tank chasing an enemy that keeps running home moves
+    //    without the fight moving.
+    // Limit: 10 minutes without either - twice the stall limit of the other states and well past
+    // an ordinary fight, which ends within a few minutes of its start; a fight that is really being
+    // fought deals damage or writes events all the while.
+    constexpr uint32_t kFightStallMs = 10 * 60 * 1000;
+    inline bool FightCountsEvent(std::string_view event)
+    {
+        return LivenessCountsEvent(event) && event != "waiting" && event != "leash_hold" &&
+               event != "dead_member_state";
+    }
+    // The fight states are watched, outside a pause and outside the wait for the session's real
+    // player (the same exemption, for the same bounded time, as any watched state).
+    inline bool FightWatchApplies(LeadState s, bool paused, bool waitsForPlayer)
+    {
+        return !paused && !waitsForPlayer && (s == LeadState::Combat || s == LeadState::BossCombat);
+    }
+    // The enemies holding a fight as one number, independent of their order: the sum of a mix of
+    // each unit's id. It changes when an enemy joins or leaves.
+    inline uint64_t FightEnemyMix(uint64_t id)
+    {
+        uint64_t z = id + 0x9E3779B97F4A7C15ull;
+        z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9ull;
+        z = (z ^ (z >> 27)) * 0x94D049BB133111EBull;
+        return z ^ (z >> 31);
+    }
+    // The lowest total health the enemies holding the fight have had since the set last changed.
+    // Damage counts when the total falls by at least a hundredth of its maximum below that mark -
+    // only a new low counts, so an enemy that heals up and is hurt again by the same amount (or one
+    // that flickers in and out of reach) is no progress; a changed set (one joined, one died or left
+    // reach: deaths are events of their own) starts the mark over without counting.
+    constexpr uint64_t kFightDamageDivisor = 100;
+    struct FightHealthMark
+    {
+        bool set = false;
+        uint64_t signature = 0;
+        uint64_t low = 0;
+    };
+    inline bool FightDamageProgress(FightHealthMark& mark, uint64_t signature, uint64_t health, uint64_t maxHealth)
+    {
+        if (!mark.set || mark.signature != signature)
+        {
+            mark.set = true;
+            mark.signature = signature;
+            mark.low = health;
+            return false;
+        }
+        uint64_t const step = std::max<uint64_t>(1, maxHealth / kFightDamageDivisor);
+        if (health + step > mark.low)
+            return false;
+        mark.low = health;
+        return true;
+    }
+    inline bool FightStalled(uint32_t msSinceEvent, uint32_t msSinceDamage, uint32_t limitMs = kFightStallMs)
+    {
+        return msSinceEvent >= limitMs && msSinceDamage >= limitMs;
     }
 
     // Whether the brain's current state allows a fight to be opened (grind's opportunistic pulls

@@ -347,6 +347,12 @@ struct DungeonLeadState
     uint32 lastEventTs = 0;         // getMSTime() of this session's last v2 event
     uint32 livenessMoveTs = 0;      // last time the leader moved kLivenessMoveYd from the mark below
     float livenessX = 0.f, livenessY = 0.f, livenessZ = 0.f;
+    // Fight watch (DungeonLeadKernel::FightWatchApplies): the last event that says a fight moved on
+    // (FightCountsEvent), the last time the enemies holding it lost health (FightDamageProgress)
+    // and that function's mark. All restart while the fight is not watched.
+    uint32 fightEventTs = 0;
+    uint32 fightDamageTs = 0;
+    DungeonLeadKernel::FightHealthMark fightHealth;
     uint32 walkBlockedSince = 0;    // Travelling, but the leader's combat flag keeps the walk idle
     uint32 walkBlockedReportTs = 0; // last walk_blocked event (0 = none in this episode)
     std::map<uint64, uint8> stragglerBrought;  // times each bot was brought to the leader (recovery escalation)

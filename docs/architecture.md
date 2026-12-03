@@ -134,6 +134,15 @@ marked away, and only for the same 15 minutes of that absence or mark; a leader 
 state the recovery does not judge therefore still ends the session, 5 minutes after the bound. An
 absence starts and ends with `player_absence_start` / `player_absence_end` events.
 
+A fight has its own stall watch with a limit of 10 minutes, since nothing else bounds one: an enemy
+the party cannot reach or hurt keeps the combat flag, and with it the fight state, up for as long as
+it lives. Progress in a fight is an event that says it moved on (a death, a join, a target plan, a
+crowd control mark) or damage - the health of the enemies holding the fight falling to a new low -
+so a long fight that only moves health bars is not cut; the leader's movement and the events that
+repeat while a fight stands still do not count. The same exemption for the session's real player
+applies, for the same bounded time. A stalled fight ends the session as `session_stalled`, with the
+enemies that hold it in the event.
+
 ### Doors and events
 
 A closed door on the way is opened the way a player can - by hand, with a key a bot carries, or

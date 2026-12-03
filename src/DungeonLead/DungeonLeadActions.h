@@ -142,7 +142,8 @@ namespace DungeonLead
     void RecordEventV2(PlayerbotAI* botAI, std::string const& event, std::string const& payload);
     // From GuardActiveSessions(), after the brain: reports a route walk the leader's combat flag
     // keeps idle while the brain says Travelling ("walk_blocked"), and ends a session that produced
-    // no event and no leader movement for DungeonLeadKernel::kSessionStallMs ("session_stalled",
+    // no event and no leader movement for DungeonLeadKernel::kSessionStallMs - or a fight that
+    // showed neither an event nor damage for DungeonLeadKernel::kFightStallMs - ("session_stalled",
     // with a snapshot of its state). Returns false if it ended the session - the caller must not
     // touch it any more.
     bool WatchSessionLiveness(PlayerbotAI* botAI, DungeonLeadState& st, DungeonPartySnapshot const& party);
