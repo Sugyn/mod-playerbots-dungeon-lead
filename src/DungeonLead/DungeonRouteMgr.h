@@ -215,15 +215,30 @@ struct DungeonRunBackEntry
     DungeonLeadKernel::RunBackPhase phase = DungeonLeadKernel::RunBackPhase::None;
     bool straggler = false;   // a living straggler's walk order, not a death
     bool teleported = false;  // the fallback brought it
+    bool dead = false;        // the bot is dead (a ghost included); the time-since-death bound is for these
+    bool gaveUp = false;      // dead past every bound of its own: no longer held for (until it is alive)
     uint32 diedTs = 0;        // death (or the straggler's walk order)
     uint32 walkTs = 0;        // current walk started
     uint32 progressTs = 0;    // last time it came kWalkProgressYd closer
     uint32 limitMs = 0;
     float bestDist = -1.f;
     bool pathFound = true;
+    // A bot walking back after a death that fights beyond the hard range of the leader: the party
+    // does not wait in combat for it, for kRejoinFightApartMaxMs from the first such fight
+    // (RejoinerFightsApart); `apartSpent` = that time is used up.
+    uint32 apartTs = 0;
+    bool apartOn = false;
+    bool apartSpent = false;
     uint32 retryTs = 0;       // last release or teleport attempt (retried at most every few seconds)
     uint32 lastPathType = 0;  // PathGenerator type of the last leg searched (diagnostics)
     uint32 legs = 0;          // legs walked
+};
+
+// Deaths of one bot on its way back to the party (DungeonLeadKernel::CountRejoinDeath).
+struct DungeonRejoinDeaths
+{
+    uint8 count = 0;
+    uint32 lastTs = 0;  // the last such death
 };
 
 // Per-bot progress through a route (kept here instead of an AI value to survive strategy resets).
@@ -363,6 +378,7 @@ struct DungeonLeadState
     uint32 walkBlockedReportTs = 0; // last walk_blocked event (0 = none in this episode)
     std::map<uint64, uint8> stragglerBrought;  // times each bot was brought to the leader (recovery escalation)
     std::map<uint64, DungeonRunBackEntry> runBack;  // party bots on their way back, by guid
+    std::map<uint64, DungeonRejoinDeaths> rejoinDeaths;  // deaths on the way back, by guid
     uint32 partyOutOfCombatSince = 0;               // the party's last fight ended (0 = in a fight)
     uint32 teleportReturnTs = 0;                    // last return of a dead bot by teleport (RunBackOnFoot = 0)
     ObjectGuid stragglerGuid;          // the straggler whose stillness is timed (recovery, PartyFragmented)

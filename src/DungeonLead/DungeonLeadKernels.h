@@ -177,6 +177,12 @@ namespace DungeonLeadKernel
         bool online = true;           // in world with a session
         bool sameMap = false;         // same map object as the leader
         bool inCombat = false;
+        // A bot walking back after its death, farther from the leader than the hard range: it is
+        // judged by its distance alone, not by its mana, meals or health (RejoinerFightsApart).
+        bool returningFar = false;
+        // ... and its fight is its own and does not hold the party in combat - for a bounded time
+        // (kRejoinFightApartMaxMs); `returningFar` goes on after that.
+        bool rejoiningFar = false;
         bool sitting = false;         // sitting with a food/drink regeneration aura
         bool lineOfSight = true;      // healers only: line of sight to the leader
         float manaPct = 100.0f;
@@ -454,12 +460,32 @@ namespace DungeonLeadKernel
         return inCombat && (hasEnemy || msWithoutEnemy < kStaleCombatMs);
     }
 
+    // A bot that died and walks back alone passes mobs the party left behind, off its route, and a
+    // fight it picks there is nothing the party can end: holding the party in combat for it only
+    // stops the party, while a recovery about a far-away member waits for it within its own
+    // bounds. Within the hard range the party is close enough to be part of the fight.
+    inline bool RejoinerFightsApart(bool returningAfterDeath, bool sameMap, float distanceToLeader, float hardRange)
+    {
+        return returningAfterDeath && sameMap && distanceToLeader > hardRange;
+    }
+
+    // The time the party's combat is not held for such fights, from the first of them on one walk
+    // back: past it the fight is the party's again (and the fight watch bounds it).
+    constexpr uint32_t kRejoinFightApartMaxMs = 5u * 60u * 1000u;
+    inline bool FightApartExpired(uint32_t msSinceFirst) { return msSinceFirst >= kRejoinFightApartMaxMs; }
+
+    // A living member's combat counts for the party unless the member fights apart.
+    inline bool MemberHoldsFight(PartyMemberFacts const& m)
+    {
+        return m.alive && m.sameMap && m.inCombat && !m.rejoiningFar;
+    }
+
     inline bool AnyInCombat(PartyFacts const& f)
     {
         if (!f.hasGroup)
             return f.selfInCombat;
         for (PartyMemberFacts const& m : f.members)
-            if (m.alive && m.sameMap && m.inCombat)
+            if (MemberHoldsFight(m))
                 return true;
         return false;
     }
@@ -498,7 +524,7 @@ namespace DungeonLeadKernel
         {
             // who is fighting - a fight nobody can see the end of has to be traceable to a member
             for (size_t i = 0; i < f.members.size(); ++i)
-                if (f.members[i].alive && f.members[i].sameMap && f.members[i].inCombat)
+                if (MemberHoldsFight(f.members[i]))
                     return {ReadyStatus::PartyInCombat, int(i)};
             return {ReadyStatus::PartyInCombat, -1};
         }
@@ -506,7 +532,10 @@ namespace DungeonLeadKernel
         float lowestHealerMana = 100.0f;
         for (PartyMemberFacts const& m : f.members)
         {
-            if (m.isSelf || !m.alive)
+            // A far rejoiner is judged by its distance alone: its mana and meals are no wait of
+            // the party's (a resource wait aborts after the recovery windows; the walk back has
+            // its own bounds).
+            if (m.isSelf || !m.alive || m.returningFar)
                 continue;
             if (m.sitting && m.sameMap)
                 return {ReadyStatus::Drinking, -1};
@@ -516,7 +545,7 @@ namespace DungeonLeadKernel
         for (size_t i = 0; i < f.members.size(); ++i)
         {
             PartyMemberFacts const& m = f.members[i];
-            if (m.alive && m.sameMap && !m.inCombat && m.healthPct < p.minHealthPct)
+            if (m.alive && m.sameMap && !m.inCombat && !m.returningFar && m.healthPct < p.minHealthPct)
                 return {ReadyStatus::LowHealth, int(i)};
         }
         if (lowestHealerMana < p.healerManaPct)
@@ -1790,6 +1819,26 @@ namespace DungeonLeadKernel
         return RecoveryStep::Abort;
     }
 
+    // The member a recovery for a missing healer is about when no healer is alive: the first dead
+    // healer (not the leader), one in the world before one that is offline, or -1. The readiness
+    // result names no offender for it, and a recovery that names nobody cannot tell that the dead
+    // healer is on its way back.
+    inline int FindDeadHealer(PartyFacts const& f)
+    {
+        int offline = -1;
+        for (size_t i = 0; i < f.members.size(); ++i)
+        {
+            PartyMemberFacts const& m = f.members[i];
+            if (m.isSelf || !m.isHealerBySpec || m.alive)
+                continue;
+            if (m.online)
+                return int(i);
+            if (offline < 0)
+                offline = int(i);
+        }
+        return offline;
+    }
+
     // Which recovery a readiness result calls for (LeadershipLost is observed separately).
     // `healerAlive`: for HealerUnavailable, whether the healer is alive (then it is elsewhere).
     // Escalation brings members to the leader - but not to a leader off the ground (inside the rock).
@@ -2685,6 +2734,7 @@ namespace DungeonLeadKernel
         TimeLimit,   // still walking after its limit
         NoPortal,    // no portal of this dungeon on the ghost's map
         OtherMap,    // a living member outside the dungeon: nowhere to walk from
+        RejoinDeaths,  // the bot died on this walk before: brought to the leader, not walked again
     };
 
     inline char const* ToString(WalkFallback r)
@@ -2697,6 +2747,7 @@ namespace DungeonLeadKernel
             case WalkFallback::TimeLimit: return "time_limit";
             case WalkFallback::NoPortal:  return "no_portal";
             case WalkFallback::OtherMap:  return "other_map";
+            case WalkFallback::RejoinDeaths: return "rejoin_deaths";
         }
         return "?";
     }
@@ -2721,6 +2772,39 @@ namespace DungeonLeadKernel
         return WalkFallback::None;
     }
 
+    // A bot that dies on its way back to the party - walking alone from the entrance through mobs
+    // the party did not clear - and comes back to walk it again dies there again. After this many
+    // deaths on the walk, within the window, it is brought to the leader instead of walked. The
+    // count starts over when a walk gets through, and when its last death is older than the window
+    // (a cycle - the hold for a resurrection, release, ghost walk, walk back - is bounded by about
+    // eleven minutes, kRezHoldMaxMs + kRunBackMaxMs + kRejoinMaxMs).
+    constexpr uint8_t kRejoinDeathsBeforeBring = 2;
+    constexpr uint32_t kRejoinDeathWindowMs = 20u * 60u * 1000u;
+
+    // The count after one more death on the walk. `previous` is the count so far (0 = none),
+    // `msSincePrevious` the time since the death before.
+    inline uint8_t CountRejoinDeath(uint8_t previous, uint32_t msSincePrevious)
+    {
+        uint8_t const kept = previous && msSincePrevious < kRejoinDeathWindowMs ? previous : uint8_t(0);
+        return kept < 255 ? uint8_t(kept + 1) : kept;
+    }
+
+    // Whether a death counts as a death alone on the way back: a bot's walk (not a living straggler's
+    // walk order) that ended where the party is not - the leader alive, no fight of the party's
+    // to die in, the body beyond the soft range.
+    inline bool RejoinDeathCounts(bool straggler, bool leaderAlive, bool partyInCombat, bool sameMap,
+                                  float distanceToLeader, float softRange)
+    {
+        return !straggler && leaderAlive && !partyInCombat && sameMap && distanceToLeader > softRange;
+    }
+
+    // Whether a bot that is about to walk back is brought to the leader instead. A living straggler's
+    // walk order is not a rejoin and is bounded by the recovery's own count of brought bots.
+    inline bool BringInsteadOfWalk(uint8_t deaths, uint32_t msSinceLastDeath, bool straggler)
+    {
+        return !straggler && deaths >= kRejoinDeathsBeforeBring && msSinceLastDeath < kRejoinDeathWindowMs;
+    }
+
     // Where a dead or straggling bot is on its way back.
     enum class RunBackPhase : uint8_t
     {
@@ -2742,6 +2826,28 @@ namespace DungeonLeadKernel
             case RunBackPhase::Rejoining: return "rejoining";
         }
         return "?";
+    }
+
+    // Whether a party bot's entry still holds the recovery for it. A dead bot's hold ends for good
+    // once it has been dead for longer than all its bounds together (`gaveUp` keeps that while it
+    // stays dead - a fresh entry would restart the bound for a ghost that never revives; it ends
+    // when the bot is alive). A living bot's walk - paused by fights or not - is bounded by its own
+    // walk limit and fallback, not by the time since its death.
+    inline bool RunBackHolds(bool gaveUp, bool dead, uint32_t msDead)
+    {
+        return !gaveUp && (!dead || msDead < kRunBackEntryMaxMs);
+    }
+
+    // A bot walking back alive after a death (not a straggler's walk order).
+    inline bool ReturningAfterDeath(bool straggler, RunBackPhase phase)
+    {
+        return !straggler && phase == RunBackPhase::Rejoining;
+    }
+
+    // ... whose far fights are still exempt from the party's combat (`apartSpent`: the time is up).
+    inline bool FightExemptReturning(bool straggler, bool apartSpent, RunBackPhase phase)
+    {
+        return ReturningAfterDeath(straggler, phase) && !apartSpent;
     }
 
     // AiPlayerbot.DungeonLead.RunBackOnFoot = 0 turns the run back off: a dead bot released outside

@@ -196,7 +196,9 @@ AiPlayerbot.DungeonLead.PartySoftRange = 40
 #    AiPlayerbot.DungeonLead.PartyHardRange
 #        Description: A party member farther than this stops the leader from walking on as well.
 #                      Must be above PartySoftRange. Range 20-300. (The real player is held to
-#                      the tighter Leash instead.)
+#                      the tighter Leash instead.) A bot walking back after its death and
+#                      fighting alone beyond this distance does not hold the party in combat (for
+#                      up to 5 minutes from its first such fight): the party waits for it instead.
 #        Default:     60
 
 AiPlayerbot.DungeonLead.PartyHardRange = 60
@@ -273,7 +275,7 @@ AiPlayerbot.DungeonLead.EventWaitSeconds = 600
 #                      can resurrect brings a dead bot back where it fell; otherwise the bot walks as
 #                      a ghost from the graveyard to the dungeon's portal and on to the party, and a
 #                      bot falling behind walks to the leader; a teleport is only the fallback of a
-#                      walk that fails. The walks search their way on the navmesh themselves and load
+#                      walk that fails, or replaces the walk of a bot that died twice on it. The walks search their way on the navmesh themselves and load
 #                      navmesh tiles outside the dungeon. 0 = the earlier way: a dead bot released
 #                      outside the dungeon is put back at the entrance (all of them together, at
 #                      most every 15 seconds), a straggler is brought to the leader by the recovery.

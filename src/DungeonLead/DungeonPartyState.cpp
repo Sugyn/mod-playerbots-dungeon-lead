@@ -11,6 +11,7 @@
 #include "DungeonLeadActions.h"
 #include "DungeonLeadConfig.h"
 #include "DungeonRouteMgr.h"
+#include "DungeonRunBack.h"
 #include "Timer.h"
 #include "Group.h"
 #include "ObjectAccessor.h"
@@ -155,6 +156,15 @@ DungeonPartySnapshot DungeonPartyState::Evaluate(PlayerbotAI* leaderAI)
             m.healthPct = member->GetHealthPct();
             if (m.sameMap)
                 m.distance = bot->GetDistance(member);
+            // A bot walking back after its death, far from the party, is judged by its distance
+            // alone (returningFar), and its fight there is not the party's to wait in combat for
+            // (rejoiningFar, for a bounded time): the recovery waits for the member instead.
+            m.returningFar = st && DungeonLeadKernel::RejoinerFightsApart(DungeonLead::RunBackReturning(*st, member),
+                                                                          m.sameMap, m.distance,
+                                                                          sDungeonLeadConfig.dungeonLeadPartyHardRange);
+            m.rejoiningFar = st && DungeonLeadKernel::RejoinerFightsApart(DungeonLead::RunBackFightExempt(*st, member),
+                                                                          m.sameMap, m.distance,
+                                                                          sDungeonLeadConfig.dungeonLeadPartyHardRange);
             // healers only (a sight check per member and tick is not free)
             if (m.sameMap && m.isHealerBySpec && !m.isSelf)
                 m.lineOfSight = member->IsWithinLOSInMap(bot);

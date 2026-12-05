@@ -452,6 +452,21 @@ namespace
                                  payload);
     }
 
+    // A far fight of a bot walking back ends (it is over, spent its time, or the bot died, got back,
+    // was brought or left): once, with how.
+    void EndApart(PlayerbotAI* leaderAI, Player* m, DungeonRunBackEntry& e, char const* how)
+    {
+        if (!e.apartOn)
+            return;
+        e.apartOn = false;
+        Player* leader = leaderAI->GetBot();
+        DungeonLeadKernel::JsonLine extra;
+        if (leader && leader->GetMap() == m->GetMap())
+            extra.Num("leader_dist", m->GetDistance(leader));
+        extra.Str("how", how);
+        RunBackEvent(leaderAI, m, e, "fight_apart_end", extra);
+    }
+
     // Progress bookkeeping of a walk toward a target `dist` away; returns the fallback verdict.
     WalkFallback Advance(DungeonRunBackEntry& e, float dist, uint32 now)
     {
@@ -544,14 +559,53 @@ DungeonLead::RunBackGate DungeonLead::RunBackGateFor(Player* bot)
     return it->second.first;
 }
 
+namespace
+{
+    bool EntryHolds(DungeonRunBackEntry const& e, uint32 now)
+    {
+        return DungeonLeadKernel::RunBackHolds(e.gaveUp, e.dead, getMSTimeDiff(e.diedTs, now));
+    }
+}
+
 bool DungeonLead::RunBackActive(DungeonLeadState const& st, Player* who)
 {
-    return who && st.runBack.count(who->GetGUID().GetRawValue()) != 0;
+    if (!who)
+        return false;
+    auto const it = st.runBack.find(who->GetGUID().GetRawValue());
+    return it != st.runBack.end() && EntryHolds(it->second, getMSTime());
 }
 
 bool DungeonLead::RunBackAny(DungeonLeadState const& st)
 {
-    return !st.runBack.empty();
+    uint32 const now = getMSTime();
+    for (auto const& entry : st.runBack)
+        if (EntryHolds(entry.second, now))
+            return true;
+    return false;
+}
+
+bool DungeonLead::RunBackReturning(DungeonLeadState const& st, Player* who)
+{
+    if (!who)
+        return false;
+    auto const it = st.runBack.find(who->GetGUID().GetRawValue());
+    return it != st.runBack.end() && DungeonLeadKernel::ReturningAfterDeath(it->second.straggler, it->second.phase);
+}
+
+bool DungeonLead::RunBackFightExempt(DungeonLeadState const& st, Player* who)
+{
+    if (!who)
+        return false;
+    auto const it = st.runBack.find(who->GetGUID().GetRawValue());
+    return it != st.runBack.end() &&
+           DungeonLeadKernel::FightExemptReturning(it->second.straggler, it->second.apartSpent, it->second.phase);
+}
+
+bool DungeonLead::RunBackFightsApart(DungeonLeadState const& st, Player* leader, Player* who)
+{
+    return leader && who && who != leader && who->GetMap() == leader->GetMap() &&
+           DungeonLeadKernel::RejoinerFightsApart(RunBackFightExempt(st, who), true, who->GetDistance(leader),
+                                                  sDungeonLeadConfig.dungeonLeadPartyHardRange);
 }
 
 void DungeonLead::OrderStragglerWalk(PlayerbotAI* leaderAI, DungeonLeadState& st, Player* who)
@@ -617,7 +671,8 @@ void DungeonLead::RunBackMembers(PlayerbotAI* leaderAI, DungeonLeadState& st)
     bool partyInCombat = false;
     for (GroupReference* ref = group->GetFirstMember(); ref; ref = ref->next())
         if (Player* p = ref->GetSource())
-            if (p->IsInWorld() && p->IsAlive() && p->GetMapId() == st.mapId && p->IsInCombat())
+            if (p->IsInWorld() && p->IsAlive() && p->GetMapId() == st.mapId && p->IsInCombat() &&
+                !RunBackFightsApart(st, leader, p))
                 partyInCombat = true;
     if (partyInCombat)
         st.partyOutOfCombatSince = 0;
@@ -645,16 +700,42 @@ void DungeonLead::RunBackMembers(PlayerbotAI* leaderAI, DungeonLeadState& st)
             DungeonRunBackEntry& e = st.runBack[key];
             if (e.straggler || !e.diedTs || e.phase == RunBackPhase::Rejoining)
             {
+                if (e.phase == RunBackPhase::Rejoining && !e.straggler)
+                {
+                    // Dead on the way back to the party. Alone there - not in the party's fight, not
+                    // beside it - it counts toward the walk that kills it again and again, which is
+                    // not walked a third time (below, once it is back on its feet).
+                    bool const sameMap = leader->GetMap() == m->GetMap();
+                    bool const counts = DungeonLeadKernel::RejoinDeathCounts(
+                        e.straggler, leader->IsAlive(), partyInCombat, sameMap, sameMap ? m->GetDistance(leader) : 0.f,
+                        sDungeonLeadConfig.dungeonLeadPartySoftRange);
+                    DungeonRejoinDeaths& deaths = st.rejoinDeaths[key];
+                    if (counts)
+                    {
+                        deaths.count = DungeonLeadKernel::CountRejoinDeath(
+                            deaths.count, deaths.lastTs ? getMSTimeDiff(deaths.lastTs, now) : 0);
+                        deaths.lastTs = now;
+                    }
+                    EndApart(leaderAI, m, e, "died");
+                    RunBackEvent(leaderAI, m, e, "died_rejoining",
+                                 DungeonLeadKernel::JsonLine().Bool("counted", counts).Num("deaths", uint32_t(deaths.count)));
+                }
                 e = DungeonRunBackEntry();  // a new death
                 e.diedTs = now;
             }
             uint32 const msDead = getMSTimeDiff(e.diedTs, now);
             bool const ghost = m->HasPlayerFlag(PLAYER_FLAGS_GHOST);
-            if (msDead >= DungeonLeadKernel::kRunBackEntryMaxMs)
+            e.dead = true;
+            if (!DungeonLeadKernel::RunBackHolds(e.gaveUp, true, msDead))
             {
-                // Far past every bound of its own: stop holding it; the recovery decides.
-                RunBackEvent(leaderAI, m, e, "fallback", DungeonLeadKernel::JsonLine().Str("reason", "time_limit"));
-                st.runBack.erase(key);
+                // Far past every bound of its own: stop holding it, for as long as it stays dead (a
+                // fresh entry would start the bound over); the recovery decides.
+                if (!e.gaveUp)
+                {
+                    e.gaveUp = true;
+                    e.phase = RunBackPhase::None;
+                    RunBackEvent(leaderAI, m, e, "fallback", DungeonLeadKernel::JsonLine().Str("reason", "time_limit"));
+                }
                 PublishGate(key, gate, now);
                 continue;
             }
@@ -794,6 +875,8 @@ void DungeonLead::RunBackMembers(PlayerbotAI* leaderAI, DungeonLeadState& st)
             continue;
         }
         DungeonRunBackEntry& e = it->second;
+        e.dead = false;
+        e.gaveUp = false;  // alive: held for like any bot on its way back, whatever it was before
 
         if (!onMap)
         {
@@ -834,6 +917,27 @@ void DungeonLead::RunBackMembers(PlayerbotAI* leaderAI, DungeonLeadState& st)
         gate.walkHasPath = e.pathFound;
         PublishGate(key, gate, now);
 
+        // The fight of a bot walking back after a death, far from the party, is not the party's
+        // (DungeonPartyState::Evaluate) - for a bounded time; say when that starts and ends.
+        bool apart = !e.straggler && !e.apartSpent && m->IsInCombat() && leader->GetMap() == m->GetMap() &&
+                     DungeonLeadKernel::RejoinerFightsApart(true, true, m->GetDistance(leader),
+                                                            sDungeonLeadConfig.dungeonLeadPartyHardRange);
+        if (apart && !e.apartTs)
+            e.apartTs = now;
+        if (apart && DungeonLeadKernel::FightApartExpired(getMSTimeDiff(e.apartTs, now)))
+        {
+            apart = false;
+            e.apartSpent = true;
+        }
+        if (apart && !e.apartOn)
+        {
+            e.apartOn = true;
+            RunBackEvent(leaderAI, m, e, "fight_apart",
+                         DungeonLeadKernel::JsonLine().Num("leader_dist", m->GetDistance(leader)));
+        }
+        else if (!apart)
+            EndApart(leaderAI, m, e, e.apartSpent ? "time_limit" : "over");
+
         // Rejoining: walk to the leader, who waits for the party. A fight pauses it.
         if (!leader->IsAlive() || leader->GetMap() != m->GetMap() || partyInCombat || m->IsInCombat())
         {
@@ -847,10 +951,43 @@ void DungeonLead::RunBackMembers(PlayerbotAI* leaderAI, DungeonLeadState& st)
                          DungeonLeadKernel::JsonLine()
                              .Str("how", e.teleported ? "teleport" : "walk")
                              .Num("walk_ms", e.walkTs ? getMSTimeDiff(e.walkTs, now) : 0u));
+            EndApart(leaderAI, m, e, "rejoined");
+            if (!e.straggler)
+                st.rejoinDeaths.erase(key);  // a walk back got through: the count starts over
             st.runBack.erase(it);
             gate.phase = RunBackPhase::None;
             PublishGate(key, gate, now);
             continue;
+        }
+
+        // A bot that died on this walk before is not walked again: it is brought to the leader - when
+        // neither it nor the party is in a fight (above), so that it is not dropped into one, nor
+        // pulled out of its own with the mobs still on it.
+        {
+            auto const deaths = st.rejoinDeaths.find(key);
+            if (deaths != st.rejoinDeaths.end() &&
+                DungeonLeadKernel::BringInsteadOfWalk(deaths->second.count, getMSTimeDiff(deaths->second.lastTs, now),
+                                                      e.straggler) &&
+                RetryDue(e.retryTs, now))
+            {
+                char const* const reason = DungeonLeadKernel::ToString(WalkFallback::RejoinDeaths);
+                RunBackEvent(leaderAI, m, e, "fallback",
+                             DungeonLeadKernel::JsonLine()
+                                 .Str("reason", reason)
+                                 .Num("deaths", uint32_t(deaths->second.count))
+                                 .Num("leader_dist", dist));
+                if (TeleportMember(leaderAI, m, leader->GetMapId(), leader->GetPositionX(), leader->GetPositionY(),
+                                   leader->GetPositionZ(), leader->GetOrientation(), reason, "rejoin"))
+                {
+                    EndApart(leaderAI, m, e, "brought");
+                    e.teleported = true;
+                    RunBackEvent(leaderAI, m, e, "rejoined", DungeonLeadKernel::JsonLine().Str("how", "teleport"));
+                    st.runBack.erase(it);
+                    gate.phase = RunBackPhase::None;
+                    PublishGate(key, gate, now);
+                    continue;
+                }
+            }
         }
         if (!OnWalkLeg(m))
         {
@@ -888,7 +1025,21 @@ void DungeonLead::RunBackMembers(PlayerbotAI* leaderAI, DungeonLeadState& st)
     // Members who left the group are no longer walked.
     for (auto it = st.runBack.begin(); it != st.runBack.end();)
         if (!members.count(it->first))
+        {
+            if (it->second.apartOn)
+                RecordEvent(leaderAI, "run_back", "fight_apart_end left_group",
+                            DungeonLeadKernel::JsonLine()
+                                .Str("phase", "fight_apart_end")
+                                .Str("how", "left_group")
+                                .Num("guid", uint64(it->first))
+                                .Done());
             it = st.runBack.erase(it);
+        }
+        else
+            ++it;
+    for (auto it = st.rejoinDeaths.begin(); it != st.rejoinDeaths.end();)
+        if (!members.count(it->first))
+            it = st.rejoinDeaths.erase(it);
         else
             ++it;
 }

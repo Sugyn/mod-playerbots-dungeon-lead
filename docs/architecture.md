@@ -122,7 +122,17 @@ moves bot members - a real player is never teleported. Dead bots come back like 
 resurrecter of the party brings a bot back in place when it can (its release is held for that),
 otherwise the bot releases, walks as a ghost from the graveyard to the dungeon's portal, steps in
 and walks to the party; a straggler gets a walk order to the leader, who waits. A teleport is only
-the fallback of a walk that failed within its bound, with a `member_teleport` event. The leader's
+the fallback of a walk that failed within its bound - or the replacement of a walk that has already
+killed the bot twice, see below - with a `member_teleport` event. A recovery
+waits for such a bot, a dead healer included, within the walk's own bounds instead of running its
+windows out. A bot that died twice alone on the walk back to the party (within 20 minutes, outside the
+party's fights, with no walk getting through in between) is brought to the leader, once neither
+it nor the party is in a fight, instead of walked a third time (`member_teleport` reason
+`rejoin_deaths`); the count runs out 20 minutes after its last such death, so every later walk
+back within that time is a bring as well, also after one. A dead bot that stays dead past all its
+bounds together is no longer waited for. And the fight of a bot walking back after a death
+farther from the leader than the hard range does not hold the party in combat (for up to 5 minutes
+from its first such fight): the party waits for the member in a recovery. The leader's
 own death is `WipeRecovery`. The route resumes after the last checkpoint confirmed
 safe, so nothing that was only passed over stays skipped because of a wipe.
 

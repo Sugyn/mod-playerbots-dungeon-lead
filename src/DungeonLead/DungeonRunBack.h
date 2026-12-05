@@ -43,10 +43,18 @@ namespace DungeonLead
     bool TeleportMember(PlayerbotAI* leaderAI, Player* m, uint32_t mapId, float x, float y, float z, float o,
                         std::string const& reason, char const* context);
 
-    // `who` is on its way back (dead, walking to the portal or to the party).
+    // `who` is on its way back (dead, walking to the portal or to the party) and still held for.
     bool RunBackActive(DungeonLeadState const& st, Player* who);
-    // Any party bot is on its way back.
+    // Any party bot is on its way back and still held for.
     bool RunBackAny(DungeonLeadState const& st);
+    // `who` died and walks back to the party alive (not a living straggler's walk order).
+    bool RunBackReturning(DungeonLeadState const& st, Player* who);
+    // `who` is such a bot and its far fights are still exempt from the party's combat (the exemption
+    // is bounded: kRejoinFightApartMaxMs from the first of them).
+    bool RunBackFightExempt(DungeonLeadState const& st, Player* who);
+    // `who` is such a bot and fights farther from the leader than the hard range: that fight is its
+    // own (the party's combat does not count it).
+    bool RunBackFightsApart(DungeonLeadState const& st, Player* leader, Player* who);
 }
 
 #endif

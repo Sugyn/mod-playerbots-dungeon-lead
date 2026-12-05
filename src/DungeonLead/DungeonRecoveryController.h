@@ -14,7 +14,8 @@
  *   reason              act (RecoveryTimeoutSeconds)       escalate (RecoveryEscalationSeconds)
  *   party_fragmented    leader walks back to the member    bring that bot member to the leader
  *   member_lost         wait (zoning, reconnect)           bring that bot member to the leader
- *   member_dead         wait for a resurrection             none - recorded
+ *   member_dead         wait for a resurrection or the run  none - recorded
+ *                       back of the dead bot (see below)
  *   leadership_lost     wait for it to come back           none - recorded
  *   master_unavailable  wait (reconnect, release, rejoin)  none - recorded
  *   master_too_far      wait for the real player to return  none - recorded
@@ -31,6 +32,9 @@
  * (DungeonLeadKernel::ObservePlayerPresence, PlayerWaitClock). Ordinary, brief instances of
  * these (a normal drink, a moment of low health) never reach escalate/abort at all; only a
  * persistent one does.
+ * A recovery for a dead or straggling bot that is on its way back (DungeonRunBack.cpp) does not run
+ * its windows out: the walk has its own bounds and fallbacks, and the recovery holds meanwhile. That
+ * includes a party whose only healer is dead: the dead healer is the member the recovery waits for.
  * The leader's own death is the brain's WipeRecovery, not this.
  */
 
