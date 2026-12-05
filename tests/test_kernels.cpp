@@ -2676,6 +2676,129 @@ namespace
         Check(TeleportReturnDue(false, true, true, kTeleportReturnGapMs), "switched off: again after the gap");
     }
 
+    // A bot that dies on its way back: its fight far from the party is not the party's, a dead
+    // healer is named for the recovery, and a walk that kills it twice is not walked a third time.
+    void TestRejoinBounds()
+    {
+        Check(RejoinerFightsApart(true, true, 100.0f, 90.0f), "returning after a death, beyond the hard range: fights apart");
+        Check(!RejoinerFightsApart(true, true, 90.0f, 90.0f), "at the hard range: close enough to be the party's fight");
+        Check(!RejoinerFightsApart(true, true, 30.0f, 90.0f), "close to the party: its fight is the party's");
+        Check(!RejoinerFightsApart(false, true, 300.0f, 90.0f), "not returning after a death: its fight is the party's");
+        Check(!RejoinerFightsApart(true, false, 300.0f, 90.0f), "on another map: no distance to judge");
+        Check(!FightApartExpired(kRejoinFightApartMaxMs - 1) && FightApartExpired(kRejoinFightApartMaxMs),
+              "the party's combat is not held for a far fight for ever");
+        Check(kRejoinFightApartMaxMs < kFightStallMs, "shorter than the fight watch's own limit");
+
+        PartyFacts f = Party();
+        f.members[4].inCombat = true;
+        f.members[4].distance = 150.0f;
+        Check(Walk(f) == ReadyStatus::PartyInCombat, "a far member in combat holds the party");
+        f.members[4].rejoiningFar = true;
+        f.members[4].returningFar = true;
+        Check(!AnyInCombat(f), "a far rejoiner's fight does not hold the party in combat");
+        Check(Walk(f) == ReadyStatus::Fragmented, "it is a cohesion problem instead");
+        Check(EvaluateReadiness(f, kReady, ReadyPurpose::Walk).offender == 4, "the rejoiner is named");
+        Check(RecoveryFor(Walk(f), true) == RecoveryReason::PartyFragmented, "-> the recovery that waits for it");
+        f.members[4].healthPct = 20.0f;
+        Check(Walk(f) == ReadyStatus::Fragmented, "its low health in the fight is no resource wait either");
+        f.members[4].inCombat = false;
+        f.members[4].healthPct = 20.0f;
+        Check(Walk(f) == ReadyStatus::Fragmented, "nor is its low health out of the fight");
+        f.members[4].inCombat = true;
+        f.members[3].inCombat = true;
+        Check(AnyInCombat(f), "another member's fight still holds the party");
+        Check(Walk(f) == ReadyStatus::PartyInCombat && EvaluateReadiness(f, kReady, ReadyPurpose::Walk).offender == 3,
+              "and it is the one named");
+
+        // a far healer rejoining, in a fight, low on mana or drinking: still only a cohesion problem
+        f = Party();
+        f.members[2].inCombat = true;
+        f.members[2].returningFar = true;
+        f.members[2].rejoiningFar = true;
+        f.members[2].distance = 150.0f;
+        f.members[2].manaPct = 5.0f;
+        Check(Walk(f) == ReadyStatus::Fragmented, "a far healer in a fight at low mana: party_fragmented, not a resource wait");
+        f.members[2].inCombat = false;
+        f.members[2].sitting = true;
+        Check(Walk(f) == ReadyStatus::Fragmented, "a far healer sitting at low mana: the same");
+        f.members[2].rejoiningFar = false;
+        Check(Walk(f) == ReadyStatus::Fragmented, "after the far-fight time is used up it is still only a cohesion problem");
+        f.members[2].sitting = false;
+        f.members[2].inCombat = true;
+        Check(Walk(f) == ReadyStatus::PartyInCombat, "but its fight is the party's again");
+        f.members[2].inCombat = false;
+        f.members[2].healthPct = 10.0f;
+        Check(Walk(f) == ReadyStatus::Fragmented, "and its low health out of a fight is no wait either");
+        f.members[2].returningFar = false;
+        f.members[2].sitting = true;
+        Check(Walk(f) == ReadyStatus::Drinking, "the same healer not returning holds the party for its meal");
+        f.members[2].sitting = false;
+        Check(Walk(f) == ReadyStatus::LowHealth, "and for its health");
+
+        f = Party();
+        f.members[2].alive = false;
+        Readiness const r = EvaluateReadiness(f, kReady, ReadyPurpose::Walk);
+        Check(r.status == ReadyStatus::HealerUnavailable && r.offender == -1, "no healer alive: readiness names nobody");
+        Check(FindDeadHealer(f) == 2, "the dead healer is the member the recovery waits for");
+        f.members[3].isHealerBySpec = true;
+        f.members[3].alive = false;
+        f.members[2].online = false;
+        Check(FindDeadHealer(f) == 3, "a dead healer in the world before an offline one");
+        f.members[3].online = false;
+        Check(FindDeadHealer(f) == 2, "else the first");
+        f = Party();
+        Check(FindDeadHealer(f) == -1, "healer alive: none");
+        f.members[3].alive = false;
+        Check(FindDeadHealer(f) == -1, "a dead member that is no healer: none");
+        f.members[0].isHealerBySpec = true;
+        f.members[0].alive = false;
+        Check(FindDeadHealer(f) == -1, "the leader is no member to wait for");
+
+        uint8_t n = CountRejoinDeath(0, 0);
+        Check(n == 1, "a first death on the walk");
+        Check(!BringInsteadOfWalk(n, 1000, false), "one death: walked again");
+        n = CountRejoinDeath(n, 5 * 60 * 1000);
+        Check(n == 2, "a second one, a cycle later");
+        Check(BringInsteadOfWalk(n, 1000, false), "two deaths on the walk: brought to the leader");
+        Check(!BringInsteadOfWalk(n, kRejoinDeathWindowMs, false), "but not on the strength of deaths long past");
+        n = CountRejoinDeath(n, 5 * 60 * 1000);
+        Check(n == 3 && BringInsteadOfWalk(n, 0, false), "further deaths keep it brought");
+        Check(CountRejoinDeath(2, kRejoinDeathWindowMs) == 1, "deaths older than the window start the count over");
+        Check(CountRejoinDeath(255, 0) == 255, "the count does not wrap");
+        Check(kRejoinDeathWindowMs > kRezHoldMaxMs + kRunBackMaxMs + kRejoinMaxMs,
+              "the window spans a whole cycle: hold for a resurrection, ghost walk, walk back");
+        Check(CountRejoinDeath(2, kRejoinDeathWindowMs - 1) == 3, "a death just inside the window adds to the count");
+        Check(BringInsteadOfWalk(2, kRejoinDeathWindowMs - 1, false), "deaths just inside the window still bring it");
+        Check(!BringInsteadOfWalk(5, 0, true), "a living straggler's walk order is never a bring");
+
+        // which deaths count: alone on the way back, not in the party's fight, not beside it
+        Check(RejoinDeathCounts(false, true, false, true, 120.0f, 40.0f), "dead alone far from the party: counts");
+        Check(!RejoinDeathCounts(true, true, false, true, 120.0f, 40.0f), "a straggler's walk order: no");
+        Check(!RejoinDeathCounts(false, false, false, true, 120.0f, 40.0f), "the leader is dead (a wipe): no");
+        Check(!RejoinDeathCounts(false, true, true, true, 120.0f, 40.0f), "in the party's fight: no");
+        Check(!RejoinDeathCounts(false, true, false, true, 40.0f, 40.0f), "within the soft range of the party: no");
+        Check(!RejoinDeathCounts(false, true, false, false, 120.0f, 40.0f), "not on the leader's map: no");
+
+        // the hold of a run back entry: bounded for a dead bot, and for good once given up
+        Check(RunBackHolds(false, true, 0) && RunBackHolds(false, true, kRunBackEntryMaxMs - 1), "a dead bot is held for");
+        Check(!RunBackHolds(false, true, kRunBackEntryMaxMs), "dead past all its bounds together it is not");
+        Check(!RunBackHolds(true, true, 0), "once given up it stays given up while it is dead");
+        Check(RunBackHolds(false, false, kRunBackEntryMaxMs * 3),
+              "a living bot's walk, paused by fights or late, is bounded by its own limit, not by the time since its death");
+        Check(RunBackHolds(false, false, kRunBackEntryMaxMs) && !RunBackHolds(true, false, 0),
+              "a given-up entry is held for again only once cleared (the bot alive)");
+        Check(kRunBackEntryMaxMs > kRezHoldMaxMs + kRunBackMaxMs + kRejoinMaxMs, "the bound covers every phase of the way back");
+
+        Check(ReturningAfterDeath(false, RunBackPhase::Rejoining), "walking back after a death");
+        Check(!ReturningAfterDeath(true, RunBackPhase::Rejoining), "a straggler's walk order is no return");
+        Check(!ReturningAfterDeath(false, RunBackPhase::Released), "a ghost outside is not walking back yet");
+        Check(FightExemptReturning(false, false, RunBackPhase::Rejoining), "its far fights are exempt");
+        Check(!FightExemptReturning(false, true, RunBackPhase::Rejoining), "until the time for them is used up");
+        Check(ReturningAfterDeath(false, RunBackPhase::Rejoining), "which does not make it any less returning");
+        Check(!FightExemptReturning(true, false, RunBackPhase::Rejoining), "a straggler's fights are the party's");
+        Check(std::string(ToString(WalkFallback::RejoinDeaths)) == "rejoin_deaths", "a reason of its own, countable");
+    }
+
     void TestValidationRefill()
     {
         Check(!ValidationRefills(1, 1), "repeat 1: one pass, no refill");
@@ -3245,6 +3368,7 @@ int main()
     TestQueueStart();
     TestSimPlayer();
     TestRunBack();
+    TestRejoinBounds();
     TestLivenessWaitsForPlayer();
     TestFightWatch();
     TestTalkTargetGone();

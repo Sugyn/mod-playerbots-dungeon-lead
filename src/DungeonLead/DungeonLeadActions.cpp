@@ -1111,7 +1111,7 @@ void DungeonLead::ObserveCombatEvidence(PlayerbotAI* botAI, DungeonLeadState& st
         Player* member = ref->GetSource();
         if (!member || member->GetMapId() != bot->GetMapId())
             continue;
-        partyInCombat = partyInCombat || member->IsInCombat();
+        partyInCombat = partyInCombat || (member->IsInCombat() && !DungeonLead::RunBackFightsApart(st, bot, member));
 
         // party deaths and revivals
         bool const alive = member->IsAlive();

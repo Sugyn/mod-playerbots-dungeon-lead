@@ -58,6 +58,10 @@ namespace
                     healerAlive = true;
                     who = party.Member(int(i));
                 }
+        // No healer alive: the readiness result names nobody, but the recovery waits for the dead
+        // healer - and must know it, to see that it is on its way back (RunBackActive below).
+        if (r.status == DungeonLeadKernel::ReadyStatus::HealerUnavailable && !healerAlive)
+            who = party.Member(DungeonLeadKernel::FindDeadHealer(party.facts));
         // MasterUnavailable/MasterTooFar carry no offender index (EvaluateReadiness reports -1 -
         // there is exactly one master, not a list to name an index into); name the master
         // explicitly instead, for the recovery_start/escalate/failed telemetry. This can resolve
@@ -209,7 +213,10 @@ bool DungeonRecoveryController::Update(PlayerbotAI* botAI, DungeonPartySnapshot 
         auto const it = st.stragglerBrought.find(p->GetGUID().GetRawValue());
         return it != st.stragglerBrought.end() && it->second >= DungeonLeadKernel::kMaxStragglerBrought;
     };
-    bool const giveUpStraggler = observed == RecoveryReason::PartyFragmented && who && IsBotMember(who) && broughtOften(who);
+    // (Not for a bot walking back after a death: that walk has its own bound and its own count of
+    // deaths, and the bring history of its time as a straggler says nothing about it.)
+    bool const giveUpStraggler = observed == RecoveryReason::PartyFragmented && who && IsBotMember(who) &&
+                                 broughtOften(who) && !DungeonLead::RunBackReturning(st, who);
     if (sDungeonLeadConfig.dungeonLeadRunBackOnFoot && observed == RecoveryReason::PartyFragmented && who &&
         IsBotMember(who) && who->IsAlive() && !giveUpStraggler)
     {
