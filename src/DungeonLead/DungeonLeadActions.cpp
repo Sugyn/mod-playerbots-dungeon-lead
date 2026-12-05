@@ -2421,6 +2421,9 @@ void DungeonLead::GuardActiveSessions()
 
         // Death, wipe recovery and its give-up live in the brain (WipeRecovery state).
         DungeonPartySnapshot const party = DungeonPartyState::Evaluate(botAI);
+        // The hold for a dead player is judged on every pass, also while the leader is dead (it ends
+        // then): before the checks that skip a corpse.
+        DungeonLead::HoldForPlayer(botAI, st, party);
         // The moon's lifecycle runs here, every pass: as an action of the leader's own AI it
         // competes with the tank's combat actions and in a fight rarely gets a turn, so landings
         // went unseen and releases came late or early.
@@ -3295,6 +3298,9 @@ void DungeonLead::AdvanceStep(DungeonLeadState& st, bool confirmed)
     st.eventWaitMs = st.eventWaitLastTs = st.talkTriedTs = 0;
     st.talkNpcStillSince = 0;
     st.talkGoneTold = false;
+    st.talkGoneAtSpotMs = st.talkGoneLastTs = 0;
+    st.useAttempts = 0;
+    st.useAttemptTs = 0;
     st.interactionIssued = false;
     st.interactionAskedPlayer = false;
     // the next step's pack and pull (if any) start from scratch
@@ -3358,6 +3364,9 @@ void DungeonLead::ResetStepState(DungeonLeadState& st)
     st.eventWaitMs = st.eventWaitLastTs = st.talkTriedTs = 0;
     st.talkNpcStillSince = 0;
     st.talkGoneTold = false;
+    st.talkGoneAtSpotMs = st.talkGoneLastTs = 0;
+    st.useAttempts = 0;
+    st.useAttemptTs = 0;
     st.interactionIssued = false;
     st.interactionAskedPlayer = false;
     st.ccFailed.clear();
@@ -4067,6 +4076,34 @@ namespace
 
     // Where the party's kills of the step's NPC count as this step's NPC (its spawn spot).
     constexpr float kTalkKilledRadius = 30.0f;
+
+    // The talk step's effect as the route data states it: every door row of the route that lists
+    // the NPC as its opener (DungeonLeadKernel::DoorOpenedBy) is open in the world - its object in
+    // the map's spawn store (any distance, as far as its grid is loaded) is not in GO_STATE_READY,
+    // or the instance saved the spawn open (a door that despawns once opened). False without such a
+    // door row, with a closed door and with a door that cannot be seen: the step then waits, bounded.
+    bool RouteOpenerEffectDone(Player* bot, DungeonRoute const& route, uint32 npcEntry)
+    {
+        bool anyDoor = false;
+        Map* map = bot->GetMap();
+        InstanceScript* instance = bot->GetInstanceScript();
+        for (DungeonRouteStep const& door : route.steps)
+        {
+            if (!door.IsDoorObject() || !door.doorSpawnId || !DungeonLeadKernel::DoorOpenedBy(door.note, npcEntry))
+                continue;
+            anyDoor = true;
+            bool open = false;
+            auto const spawns = map->GetGameObjectBySpawnIdStore().equal_range(door.doorSpawnId);
+            for (auto it = spawns.first; it != spawns.second; ++it)
+                open = open || it->second->GetGoState() != GO_STATE_READY;
+            if (!open && spawns.first == spawns.second && instance)
+                open = DungeonLeadKernel::DecideMissingDoor(true, instance->GetStoredGameObjectState(door.doorSpawnId),
+                                                            false) == DungeonLeadKernel::MissingDoorStep::Satisfied;
+            if (!open)
+                return false;
+        }
+        return anyDoor;
+    }
 }
 
 // "use" step: the leader goes to the object; if its lock takes a key, a party member holding it
@@ -4223,9 +4260,18 @@ bool DungeonLeadNextAction::WalkUseStep(DungeonLeadState& st, WorldPosition cons
     // used by casting that spell on the object; anything else is a plain use.
     // Next to it, not into it (e.g. a cage it is to open). The key, if it had to be looted, is in
     // hand by now.
-    if (bot->GetDistance(go) > INTERACTION_DISTANCE - 1.0f)
+    // A chest is opened from where the world lets a player loot it - the object's own interaction
+    // distance (a box around its model), which the distance above can miss by a yard or two.
+    bool const chest = go->GetGoType() == GAMEOBJECT_TYPE_CHEST;
+    // A retry is made from right at the chest.
+    if (bot->GetDistance(go) > INTERACTION_DISTANCE - 1.0f ||
+        (chest && user == bot &&
+         DungeonLeadKernel::ChestApproachNeeded(go->IsWithinDistInMap(bot), st.useAttempts, bot->GetExactDist(go))))
         return MoveRouteTo(st, WorldPosition(go), step);
     bot->StopMoving();
+    // A second attempt comes after a real pause, not in the same breath as the first.
+    if (chest && st.useAttempts && GetMSTimeDiffToNow(st.useAttemptTs) < DungeonLeadKernel::kChestRetryDelayMs)
+        return true;
 
     SpellInfo const* keySpell = nullptr;
     if (keyItem)
@@ -4265,26 +4311,66 @@ bool DungeonLeadNextAction::WalkUseStep(DungeonLeadState& st, WorldPosition cons
     }
     LOG_INFO("playerbots.dungeonlead", "[DungeonLead] {} used {} (entry {}) via {}{}", bot->GetName(), go->GetName(),
              step.entry, user->GetName(), keySpell ? " (key spell)" : opening ? " (opening)" : "");
+    ++st.useAttempts;
+    st.useAttemptTs = getMSTime();
+    std::string chestDetail;
+    DungeonLeadKernel::ChestUse chestUse = DungeonLeadKernel::ChestUse::Done;
+    if (chest)
+    {
+        // What the world says about the chest and the party now: whether it was opened, taken or is
+        // gone, and whether a member holds something that was in it.
+        DungeonLeadKernel::ChestState state = DungeonLeadKernel::ChestState::Unopened;
+        if (!go->isSpawned())
+            state = DungeonLeadKernel::ChestState::Gone;
+        else if (go->getLootState() == GO_JUST_DEACTIVATED)
+            state = DungeonLeadKernel::ChestState::Looted;
+        else if (go->getLootState() == GO_ACTIVATED)
+            state = go->loot.isLooted() ? DungeonLeadKernel::ChestState::Looted : DungeonLeadKernel::ChestState::Opened;
+        bool held = false;
+        if (Group* group = bot->GetGroup())
+            for (GroupReference* ref = group->GetFirstMember(); ref && !held; ref = ref->next())
+                if (Player* m = ref->GetSource(); m && m->IsInWorld() && m->GetMap() == bot->GetMap())
+                    for (LootItem const& li : go->loot.items)
+                        if (m->HasItemCount(li.itemid, 1))
+                        {
+                            held = true;
+                            break;
+                        }
+        chestUse = DungeonLeadKernel::DecideChestUse(lootSlots >= 0, state, held, st.useAttempts);
+        chestDetail = std::string(" loot_slots=") + std::to_string(lootSlots) + " attempt=" +
+                      std::to_string(st.useAttempts) + " chest=" + DungeonLeadKernel::ToString(state) +
+                      " held=" + std::to_string(held) + " dist_dm=" + std::to_string(int(bot->GetExactDist(go) * 10.0f)) +
+                      " in_reach=" + std::to_string(go->IsWithinDistInMap(user)) + " verdict=" +
+                      DungeonLeadKernel::ToString(chestUse);
+    }
     DungeonLead::RecordEvent(botAI, "use", step.boss + " entry=" + std::to_string(step.entry) + " by=" + user->GetName() +
                                            (keyItem ? " key=" + std::to_string(keyItem) : "") +
-                                           (opening ? " opening=" + std::to_string(openSpell) : "") +
-                                           (go->GetGoType() == GAMEOBJECT_TYPE_CHEST
-                                                ? " loot_slots=" + std::to_string(lootSlots)
-                                                : ""));
+                                           (opening ? " opening=" + std::to_string(openSpell) : "") + chestDetail);
 
-    if (go->GetGoType() == GAMEOBJECT_TYPE_CHEST)
+    if (chest)
     {
-        // A chest's confirmation is synchronous - the loot window either opened this
-        // same tick or it didn't (lootSlots stays -1). A refusal (out of range, already looted
-        // by someone else, a lock issue despite resolving a key) is a failed ATTEMPT, not an
-        // effect still in progress - retry the whole interaction through the existing bounded
-        // objective-failure policy, same as the "not found"/"no key" cases above, rather than
-        // waiting for a state that will never change on its own.
-        if (lootSlots >= 0)
-            DungeonLead::AdvanceStep(st, /*confirmed*/ true);
-        else
-            DungeonLead::FailObjective(botAI, st, step, DungeonFailureDomain::Encounter,
-                                       DungeonFailureReason::ObjectiveTimeout, "use_not_looted");
+        // The loot window either opened this same tick or it didn't (lootSlots stays -1): a
+        // refusal is a failed attempt, not an effect still in progress. Before it is one for the
+        // objective policy the chest and the party are looked at (DecideChestUse): a member may
+        // hold the item already, and a chest not yet opened is tried again after a pause, from
+        // closer (the approach above), a few times.
+        switch (chestUse)
+        {
+            case DungeonLeadKernel::ChestUse::Done:
+                DungeonLead::AdvanceStep(st, /*confirmed*/ true);
+                break;
+            case DungeonLeadKernel::ChestUse::Retry:
+                // The next pass comes after kChestRetryDelayMs. The short walk up to the chest is
+                // judged on its own, not against the progress of the first approach.
+                st.bestDist = 0.f;
+                st.stuckTs = 0;
+                st.stuckAttempts = 0;
+                break;
+            case DungeonLeadKernel::ChestUse::Fail:
+                DungeonLead::FailObjective(botAI, st, step, DungeonFailureDomain::Encounter,
+                                           DungeonFailureReason::ObjectiveTimeout, "use_not_looted");
+                break;
+        }
         return true;
     }
 
@@ -4339,9 +4425,28 @@ bool DungeonLeadNextAction::WalkTalkTargetGone(DungeonLeadState& st, WorldPositi
     Creature* corpse = bot->FindNearestCreature(step.entry, 250.0f, /*alive*/ false);
     DungeonLeadKernel::TalkTargetFacts facts;
     facts.knownDead = corpse || sDungeonRouteMgr.KilledNear(st.instanceId, step.entry, step.x, step.y, step.z, kTalkKilledRadius);
+    // What the talk is for, as the route data states it (the door it opens): done also for an NPC
+    // that walked off or despawned with its event, not only for a dead one.
+    DungeonRoute const* route = st.lfgId ? sDungeonRouteMgr.GetByLfgId(st.lfgId) : nullptr;
+    facts.effectDone = route && RouteOpenerEffectDone(bot, *route, step.entry);
+    // The time the leader has stood at the NPC's spot without finding it - the wait for an NPC that
+    // is not there is counted from there, not from the walk to it.
+    {
+        uint32 const now = getMSTime();
+        if (bot->GetExactDist(dest.GetPositionX(), dest.GetPositionY(), dest.GetPositionZ()) <= DungeonLeadKernel::kTalkSpotYd)
+        {
+            uint32 const delta = st.talkGoneLastTs ? getMSTimeDiff(st.talkGoneLastTs, now) : 0;
+            if (delta < DungeonLeadKernel::kEventWaitGapMs)
+                st.talkGoneAtSpotMs += delta;
+            st.talkGoneLastTs = now;
+        }
+        else
+            st.talkGoneLastTs = 0;
+        facts.msMissingAtSpot = st.talkGoneAtSpotMs;
+    }
     if (facts.knownDead)
     {
-        facts.effectDone = TalkEffectVerified(step.entry) && TalkEffectConfirmed(bot, step.entry, nullptr);
+        facts.effectDone = facts.effectDone || (TalkEffectVerified(step.entry) && TalkEffectConfirmed(bot, step.entry, nullptr));
         facts.hostileToUs = corpse ? corpse->IsHostileTo(bot) : TalkEntryHostileToUs(bot, step.entry);
         if (corpse && corpse->GetRespawnTime() > GameTime::GetGameTime().count())
             facts.respawnInMs = int64_t(corpse->GetRespawnTime() - GameTime::GetGameTime().count()) * 1000;
@@ -4362,6 +4467,7 @@ bool DungeonLeadNextAction::WalkTalkTargetGone(DungeonLeadState& st, WorldPositi
                                      .Bool("hostile", facts.hostileToUs)
                                      .Num("respawn_in_s", facts.respawnInMs < 0 ? int64_t(-1) : facts.respawnInMs / 1000)
                                      .Num("wait_left_s", uint32_t(facts.waitLeftMs / IN_MILLISECONDS))
+                                     .Num("at_spot_s", uint32_t(facts.msMissingAtSpot / IN_MILLISECONDS))
                                      .Done());
     };
 
@@ -4374,9 +4480,9 @@ bool DungeonLeadNextAction::WalkTalkTargetGone(DungeonLeadState& st, WorldPositi
             DungeonLead::AdvanceStep(st, /*confirmed*/ false);
             return true;
         case DungeonLeadKernel::TalkTargetGone::EffectDone:
-            LOG_INFO("playerbots.dungeonlead", "[DungeonLead] {} step {} '{}': dead, and what the talk is for is done",
-                     bot->GetName(), step.step, step.boss);
-            report("talk_target_dead", "done");
+            LOG_INFO("playerbots.dungeonlead", "[DungeonLead] {} step {} '{}': {}, and what the talk is for is done",
+                     bot->GetName(), step.step, step.boss, facts.knownDead ? "dead" : "gone");
+            report(facts.knownDead ? "talk_target_dead" : "talk_target_missing", "done");
             DungeonLead::AdvanceStep(st, /*confirmed*/ true);
             return true;
         case DungeonLeadKernel::TalkTargetGone::Dead:
@@ -4385,6 +4491,13 @@ bool DungeonLeadNextAction::WalkTalkTargetGone(DungeonLeadState& st, WorldPositi
             report("talk_target_dead", "failed");
             DungeonLead::FailObjective(botAI, st, step, DungeonFailureDomain::Encounter,
                                        DungeonFailureReason::ObjectiveTimeout, "talk_target_dead");
+            return true;
+        case DungeonLeadKernel::TalkTargetGone::Lost:
+            LOG_INFO("playerbots.dungeonlead", "[DungeonLead] {} step {} '{}': not there for {} ms at its spot",
+                     bot->GetName(), step.step, step.boss, facts.msMissingAtSpot);
+            report("talk_target_missing", "failed");
+            DungeonLead::FailObjective(botAI, st, step, DungeonFailureDomain::Encounter,
+                                       DungeonFailureReason::ObjectiveTimeout, "talk_target_missing");
             return true;
         case DungeonLeadKernel::TalkTargetGone::WaitRespawn:
         case DungeonLeadKernel::TalkTargetGone::Missing:
@@ -4892,6 +5005,78 @@ bool DungeonLeadNextAction::AdvanceDrop(DungeonLeadState& st)
         return true;
     EndDrop(botAI, st, landed);
     return false;
+}
+
+bool DungeonLead::PlayerHoldNow(DungeonLeadState const& st, DungeonPartySnapshot const& party)
+{
+    bool const requestedByPlayer =
+        DungeonLeadKernel::SessionRequestedByPlayer(true, st.origin == DungeonLeadSessionOrigin::AutoCanary);
+    uint32 const now = getMSTime();
+    return DungeonLeadKernel::HoldForDeadPlayer(requestedByPlayer, party.facts, DungeonPartyState::Policy(),
+                                                DungeonLeadKernel::PlayerAbsentMs(st.recovery, now), st.playerHold);
+}
+
+void DungeonLead::HoldForPlayer(PlayerbotAI* botAI, DungeonLeadState& st, DungeonPartySnapshot const& party)
+{
+    Player* bot = botAI->GetBot();
+    uint32 const now = getMSTime();
+    bool const hold = DungeonLead::PlayerHoldNow(st, party);
+    std::string who;
+    for (size_t i = 0; i < party.facts.members.size(); ++i)
+        if (party.facts.members[i].isMaster)
+            if (Player* m = party.Member(int(i)))
+                who = m->GetName();
+
+    if (hold && !st.playerHold)
+    {
+        st.playerHold = true;
+        st.playerHoldSince = now ? now : 1;
+        st.playerHoldTold = false;
+        RecordEventV2(botAI, "player_hold",
+                      DungeonLeadKernel::JsonLine()
+                          .Str("detail", "the player is dead within the leash - holding")
+                          .Str("phase", "start")
+                          .Str("who", who)
+                          .Num("distance", party.facts.master.distance)
+                          .Num("absent_ms", DungeonLeadKernel::PlayerAbsentMs(st.recovery, now))
+                          .Str("state", DungeonLeadKernel::ToString(st.state))
+                          .Bool("in_combat", bot->IsInCombat())
+                          .Done());
+    }
+    else if (!hold && st.playerHold)
+    {
+        RecordEventV2(botAI, "player_hold",
+                      DungeonLeadKernel::JsonLine()
+                          .Str("detail", "the hold ended")
+                          .Str("phase", "end")
+                          .Str("who", who)
+                          .Num("ms", getMSTimeDiff(st.playerHoldSince, now))
+                          .Bool("player_alive", party.facts.master.alive)
+                          .Str("state", DungeonLeadKernel::ToString(st.state))
+                          .Done());
+        st.playerHold = false;
+        st.playerHoldSince = 0;
+        st.playerHoldTold = false;
+    }
+    if (!st.playerHold)
+        return;
+
+    // Standing where it is: a walk that follow started towards the corpse is stopped (a fight that
+    // is running, and a jump in the air, are left alone).
+    if (DungeonLeadKernel::HoldStopsLeader(true, bot->IsInCombat(), bot->isMoving(), st.dropJumping))
+        bot->StopMoving();
+
+    // Said in party chat, to the real players of the group only (SayToParty reaches no one else): once
+    // per hold, and not again within a minute of the last time.
+    if (DungeonLeadKernel::TellPlayerHold(st.playerHoldTold, st.playerHoldTellTs ? getMSTimeDiff(st.playerHoldTellTs, now) : 0,
+                                          st.playerHoldTellTs != 0) &&
+        !botAI->GetRealPlayersInGroup().empty())
+    {
+        st.playerHoldTold = true;
+        st.playerHoldTellTs = now ? now : 1;
+        botAI->SayToParty("Dungeon lead: waiting for " + (who.empty() ? std::string("you") : who) +
+                          " to get back up - holding here");
+    }
 }
 
 void DungeonLead::FollowDrop(PlayerbotAI* botAI, DungeonLeadState& st)

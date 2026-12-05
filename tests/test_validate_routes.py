@@ -144,6 +144,37 @@ class RouteScopeTest(unittest.TestCase):
         self.assertEqual(got["4"][1:], ("partial_model", ["D"]))
 
 
+class DoorOpenerTest(unittest.TestCase):
+    """A door row's `opener=<entry>` names a talk row of the same route."""
+
+    @staticmethod
+    def door(note):
+        return f"1,Test Dungeon,1,0,0,-,3,door,Gate,500,1,2,3,gameobject,{note}\n"
+
+    def test_opener_naming_a_talk_row_is_fine(self):
+        rows = [row(1, "talk", "Prisoner", entry="100", x="1", y="1", z="1"), self.door("opened by him (opener=100)")]
+        _, errors, _, _, _ = run_validate(rows)
+        self.assertEqual(errors, [])
+
+    def test_several_openers(self):
+        rows = [row(1, "talk", "A", entry="100", x="1", y="1", z="1"),
+                row(2, "talk", "B", entry="101", x="1", y="1", z="1"), self.door("either (opener=100/101)")]
+        _, errors, _, _, _ = run_validate(rows)
+        self.assertEqual(errors, [])
+
+    def test_opener_on_a_row_that_is_not_a_door_errors(self):
+        rows = [row(1, "talk", "A", entry="100", x="1", y="1", z="1") .replace(",\n", ",opener=100\n")]
+        _, errors, _, _, _ = run_validate(rows)
+        self.assertEqual(len(errors), 1, errors)
+        self.assertIn("opener= is for door rows", errors[0])
+
+    def test_opener_without_a_talk_row_errors(self):
+        rows = [row(1, "talk", "A", entry="100", x="1", y="1", z="1"), self.door("opener=999")]
+        _, errors, _, _, _ = run_validate(rows)
+        self.assertEqual(len(errors), 1, errors)
+        self.assertIn("does not name a talk row", errors[0])
+
+
 class RouteSqlTest(unittest.TestCase):
     """The base SQL parser reads quoted values with commas, escaped quotes and NULLs."""
 

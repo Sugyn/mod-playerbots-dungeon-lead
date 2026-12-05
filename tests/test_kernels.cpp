@@ -2163,6 +2163,35 @@ namespace
         Check(!LivenessCountsEvent("sim_player") && !LivenessCountsEvent("queue_run_end") &&
                   !LivenessCountsEvent("queue_breakup"),
               "what the simulated player and the queue start write on their own clocks is not the leader's progress");
+        // One check per event type: what a session writes over and over while it only waits, holds or
+        // flaps is no progress, and what moves the route on still is.
+        for (char const* repeat : {"waiting", "pack_state", "pack_resolution", "pull_state", "leash_hold", "target_plan",
+                                   "mark_moon", "combat_unit_joined", "mob_fleeing", "cc_outcome", "cc_landed",
+                                   "cc_released", "dead_member_state", "strategy_restored"})
+            Check(LivenessRepeatEvent(repeat) && !LivenessCountsEvent(repeat),
+                  (std::string("a repeating wait or flap report is not progress: ") + repeat).c_str());
+        for (char const* progress : {"state_transition", "mob_died", "boss_killed", "pull_start", "pull_established",
+                                     "pull_failed", "reached", "travel_reached", "door_open", "use", "talk",
+                                     "objective_retry", "objective_failed", "objective_skipped", "checkpoint_restore",
+                                     "route_complete", "member_revived", "recovery_complete", "event_assist"})
+            Check(LivenessCountsEvent(progress) && !LivenessRepeatEvent(progress),
+                  (std::string("a step of the route is progress: ") + progress).c_str());
+        {
+            // A session flapping between two readings of one pack stalls, one that only waits at a
+            // door or for an event does not (the exemption, not the events, keeps it alive).
+            uint32_t sinceEvent = 0, sinceMove = 0;
+            bool stalled = false;
+            for (uint32_t t = 0; t < 600000 && !stalled; t += 2000)
+            {
+                char const* written = t % 22000 == 0 ? "pack_state" : t % 10000 == 0 ? "waiting" : "position_sample";
+                sinceEvent = LivenessCountsEvent(written) ? 0 : sinceEvent + 2000;
+                sinceMove += 2000;
+                stalled = SessionStalled(sinceEvent, sinceMove);
+            }
+            Check(stalled, "a leader that stands while the pack flaps and the wait is reported every 10 s stalls after 5 minutes");
+            Check(!LivenessApplies(LeadState::Travelling, false, LivenessBoundedWait(false, false, true, 5000)),
+                  "a step's event wait that ticks is exempt however long it lasts");
+        }
         Check(!LivenessApplies(LeadState::Travelling, false, true), "not a wait at a door or for an event");
         Check(!LivenessApplies(LeadState::Combat, false, false) && !LivenessApplies(LeadState::BossCombat, false, false),
               "not a fight: that has its own watch (FightWatchApplies)");
@@ -2173,6 +2202,107 @@ namespace
         Check(!LivenessApplies(LeadState::Travelling, false, false, true), "also while travelling");
         Check(SessionRequestedByPlayer(true, false), "a session a player started keeps its master");
         Check(!SessionRequestedByPlayer(true, true), "an AutoBot Canary session has no master");
+    }
+
+    void TestPlayerHold()
+    {
+        ReadinessPolicy const p;
+        PartyFacts alive;
+        alive.hasGroup = true;
+        alive.master.assigned = true;
+        alive.master.online = true;
+        alive.master.alive = true;
+        alive.master.inGroup = true;
+        alive.master.sameMap = true;
+        alive.master.distance = 10.0f;
+        PartyFacts dead = alive;
+        dead.master.alive = false;
+        dead.master.distance = 35.0f;  // the corpse within the leash
+        Check(!HoldForDeadPlayer(true, alive, p, 0), "a living player: no hold");
+        Check(HoldForDeadPlayer(true, dead, p, 0), "the session's player dead within the leash: the party holds");
+        Check(HoldForDeadPlayer(true, dead, p, kPlayerWaitMaxMs - 1), "for as long as the player's absence wait lasts");
+        Check(!HoldForDeadPlayer(true, dead, p, kPlayerWaitMaxMs), "and not a moment longer: the absence clock bounds it");
+
+        PartyFacts atLeash = dead;
+        atLeash.master.distance = p.leash;
+        PartyFacts beyond = dead;
+        beyond.master.distance = p.leash + 1.0f;
+        Check(HoldForDeadPlayer(true, atLeash, p, 0) && !HoldForDeadPlayer(true, beyond, p, 0),
+              "a corpse beyond the leash is the absence wait's, not a hold");
+        PartyFacts otherMap = dead;
+        otherMap.master.sameMap = false;
+        Check(!HoldForDeadPlayer(true, otherMap, p, 0), "a ghost on the graveyard's map, running back: not a hold");
+        PartyFacts offline = dead;
+        offline.master.online = false;
+        Check(!HoldForDeadPlayer(true, offline, p, 0), "an offline player is not dead near: not a hold");
+        PartyFacts left = dead;
+        left.master.inGroup = false;
+        Check(!HoldForDeadPlayer(true, left, p, 0), "one who left the group is not waited for");
+        PartyFacts noMaster;
+        noMaster.hasGroup = true;
+        Check(!HoldForDeadPlayer(true, noMaster, p, 0), "nobody assigned: nothing to hold for");
+        Check(!HoldForDeadPlayer(false, dead, p, 0), "a session nobody asked for (bots only, the canary): never");
+        PartyFacts leaderDead = dead;
+        leaderDead.leaderAlive = false;
+        PartyFacts leaderAway = dead;
+        leaderAway.leaderOnDungeonMap = false;
+        Check(!HoldForDeadPlayer(true, leaderDead, p, 0) && !HoldForDeadPlayer(true, leaderAway, p, 0),
+              "the distance is the leader's only while the leader is the party's position");
+
+        // No walk and no new pull for as long as it holds: the readiness already says the master is unavailable
+        Check(EvaluateReadiness(dead, p, ReadyPurpose::Walk).status == ReadyStatus::MasterUnavailable &&
+                  EvaluateReadiness(dead, p, ReadyPurpose::Pull).status == ReadyStatus::MasterUnavailable,
+              "no walk on, no new pull, while the player is dead");
+        // ... and the same hold for the stall watch and the player wait that exist already
+        Check(LivenessWaitsForPlayer(true, dead, p, 0, 0), "the stall watch waits for the player as before");
+
+        // the chat line: once per hold, not again within a minute of the last one
+        Check(TellPlayerHold(false, 0, false), "the first hold says why the party waits");
+        Check(!TellPlayerHold(true, 5000, true), "not twice in one hold");
+        Check(!TellPlayerHold(false, kPlayerHoldTellMs - 1, true), "a player who dies again at once is not told again");
+        Check(TellPlayerHold(false, kPlayerHoldTellMs, true), "a minute later it is");
+
+        // the hold ends when the player is up, or at the bound - whichever first - and a fight does not end it
+        {
+            uint32_t const tick = 2000;
+            uint32_t held = 0, absent = 0;
+            PartyFacts f = dead;
+            for (; absent < kPlayerWaitMaxMs + 60000; absent += tick)
+            {
+                if (absent == 10 * 60 * 1000)
+                    f = alive;  // up again after ten minutes
+                if (HoldForDeadPlayer(true, f, p, absent))
+                    held += tick;
+            }
+            Check(held == 10 * 60 * 1000, "ten minutes dead: held for ten minutes, then the party moves on");
+        }
+        Check(!LivenessCountsEvent("player_hold"), "start and end of the hold are no progress of the leader");
+
+        // the leash edge: a hold that is on lasts a margin beyond it, one that is off starts only within
+        {
+            PartyFacts edge = dead;
+            uint32_t flips = 0;
+            bool holding = false;
+            for (int i = 0; i < 40; ++i)  // the corpse's distance jitters across the leash
+            {
+                edge.master.distance = p.leash + (i % 2 ? 1.5f : -1.5f);
+                bool const now = HoldForDeadPlayer(true, edge, p, 0, holding);
+                flips += now != holding;
+                holding = now;
+            }
+            Check(flips == 1 && holding, "a distance that jitters at the leash edge starts the hold once and keeps it");
+            edge.master.distance = p.leash + kHoldLeashMarginYd + 0.5f;
+            Check(!HoldForDeadPlayer(true, edge, p, 0, true), "a corpse well beyond the leash ends it");
+            edge.master.distance = p.leash + 1.0f;
+            Check(!HoldForDeadPlayer(true, edge, p, 0, false), "and it does not start there");
+        }
+        // what a hold does to the leader
+        Check(HoldBlocksFollow(true, false) && !HoldBlocksFollow(true, true) && !HoldBlocksFollow(false, false),
+              "follow is gated only by a hold, and not in a fight that is running");
+        Check(HoldStopsLeader(true, false, true, false), "a walking leader is stopped");
+        Check(!HoldStopsLeader(true, false, false, false) && !HoldStopsLeader(true, true, true, false) &&
+                  !HoldStopsLeader(true, false, true, true) && !HoldStopsLeader(false, false, true, false),
+              "not one that stands, one in a fight, one in the air, or without a hold");
     }
 
     void TestLivenessWaitsForPlayer()
@@ -2308,9 +2438,20 @@ namespace
         f.waitLeftMs = 600000;
         Check(DecideTalkTargetGone(f) == G::Missing, "an NPC never seen: wait for it, bounded");
         f.hostileToUs = true;
-        f.effectDone = true;
         f.respawnInMs = 1000;
-        Check(DecideTalkTargetGone(f) == G::Missing, "nothing else counts while it is not known dead");
+        Check(DecideTalkTargetGone(f) == G::Missing, "neither hostility nor a respawn counts while it is not known dead");
+        f.effectDone = true;
+        Check(DecideTalkTargetGone(f) == G::EffectDone,
+              "an NPC that is not there while what the talk is for is done: the step is done at once");
+        f.effectDone = false;
+        f.msMissingAtSpot = kTalkMissingMaxMs - 1;
+        Check(DecideTalkTargetGone(f) == G::Missing, "an NPC not found at its spot is waited for ...");
+        f.msMissingAtSpot = kTalkMissingMaxMs;
+        Check(DecideTalkTargetGone(f) == G::Lost, "... for a minute, then the step fails");
+        Check(kTalkMissingMaxMs <= 120000 && kTalkMissingMaxMs * 10 <= 600000,
+              "far below the event wait of two rounds of ten minutes");
+        f.effectDone = true;
+        Check(DecideTalkTargetGone(f) == G::EffectDone, "and the effect settles it even then");
 
         // known dead: the guard passes in order
         TalkTargetFacts d;
@@ -2370,8 +2511,72 @@ namespace
             Check(last == G::WaitRespawn && waited == 240000, "an NPC due back in four minutes is waited for until it is back");
         }
         Check(std::string(ToString(G::Missing)) == "missing" && std::string(ToString(G::Dead)) == "dead" &&
-                  std::string(ToString(G::NotOurs)) == "not_ours",
+                  std::string(ToString(G::NotOurs)) == "not_ours" && std::string(ToString(G::Lost)) == "lost",
               "the outcomes have names for the event");
+
+        // The door the talk opens, from the route's own notes
+        Check(DoorOpenedBy("blown by Weegli (opener=7607); Ukorz is behind it", 7607), "an opener named in a door note");
+        Check(!DoorOpenedBy("blown by Weegli (opener=7607); Ukorz is behind it", 7604), "another NPC is not the opener");
+        Check(DoorOpenedBy("opened by a prisoner (opener=3849/3850)", 3849) && DoorOpenedBy("opened by a prisoner (opener=3849/3850)", 3850),
+              "two openers in one token");
+        Check(!DoorOpenedBy("opener=76070", 7607) && !DoorOpenedBy("opener=607", 7607), "whole numbers only");
+        Check(!DoorOpenedBy("blown by Weegli", 7607) && !DoorOpenedBy("", 7607) && !DoorOpenedBy("opener=", 0),
+              "no token, no opener");
+        Check(DoorOpenedBy("first opener=1 then opener=7607", 7607), "a second token counts");
+
+        // an NPC that is gone with its door still closed: the leader at its spot waits a minute, not
+        // the whole event wait
+        {
+            uint32_t const tick = 5000;
+            uint32_t atSpot = 0;
+            G last = G::Missing;
+            uint32_t waited = 0;
+            while (last == G::Missing && waited < 1200000)
+            {
+                TalkTargetFacts w;
+                w.waitLeftMs = 1200000 - waited;
+                w.msMissingAtSpot = atSpot;
+                last = DecideTalkTargetGone(w);
+                atSpot += tick;
+                waited += tick;
+            }
+            Check(last == G::Lost && waited <= kTalkMissingMaxMs + tick, "a gone NPC with a closed door ends the step within a minute at its spot");
+        }
+    }
+
+    void TestChestUse()
+    {
+        using S = ChestState;
+        using U = ChestUse;
+        Check(DecideChestUse(true, S::Unopened, false, 1) == U::Done, "the loot window opened: done");
+        Check(DecideChestUse(true, S::Looted, false, 3) == U::Done, "also on the last attempt");
+        // no loot window, the chest not opened by anyone, the opener at the edge of reach
+        Check(DecideChestUse(false, S::Unopened, false, 1) == U::Retry, "no window and nobody opened it: try again from closer");
+        Check(DecideChestUse(false, S::Unopened, false, kChestAttemptsMax - 1) == U::Retry, "also on the next-to-last attempt");
+        Check(DecideChestUse(false, S::Unopened, false, kChestAttemptsMax) == U::Fail, "the attempts are bounded");
+        Check(DecideChestUse(false, S::Opened, false, 1) == U::Retry, "a chest opened by someone, with something left: try again");
+        Check(DecideChestUse(false, S::Opened, true, 1) == U::Done, "a member holds an item that was in it: done");
+        Check(DecideChestUse(false, S::Looted, true, 1) == U::Done, "taken by a member: done");
+        Check(DecideChestUse(false, S::Gone, true, 1) == U::Done, "taken and gone, the member has it: done");
+        Check(DecideChestUse(false, S::Looted, false, 1) == U::Fail, "taken, and nobody here has it: fails at once");
+        Check(DecideChestUse(false, S::Gone, false, 1) == U::Fail, "gone and nobody has it: fails at once");
+        Check(DecideChestUse(false, S::Unopened, true, 1) == U::Retry, "an item held while the chest was never opened says nothing about it");
+        Check(kChestRetryDelayMs >= 2000 && kChestAttemptsMax >= 2, "a real pause, and more than one attempt");
+        Check(ChestApproachNeeded(false, 0, 1.0f) && ChestApproachNeeded(false, 2, 1.0f),
+              "outside the interaction reach the opener walks up, on every attempt");
+        Check(!ChestApproachNeeded(true, 0, 5.5f), "the first attempt from anywhere in reach");
+        Check(ChestApproachNeeded(true, 1, kChestRetryReachYd + 0.1f) && !ChestApproachNeeded(true, 1, kChestRetryReachYd),
+              "a retry only from right at the chest, well inside its reach");
+        // Everything a run of attempts can do ends: three attempts, then the objective policy
+        {
+            uint8_t attempts = 0;
+            U last = U::Retry;
+            while (last == U::Retry && attempts < 10)
+                last = DecideChestUse(false, S::Unopened, false, ++attempts);
+            Check(last == U::Fail && attempts == kChestAttemptsMax, "a chest that never opens fails after the attempts");
+        }
+        Check(std::string(ToString(S::Opened)) == "opened" && std::string(ToString(U::Retry)) == "retry",
+              "the verdicts have names for the event");
     }
 
     void TestFightWatch()
@@ -2390,8 +2595,8 @@ namespace
         Check(!FightCountsEvent("position_sample") && !FightCountsEvent("walk_blocked") && !FightCountsEvent("path_decision") &&
                   !FightCountsEvent("player_absence_start"),
               "nor is any diagnostic or sample");
-        Check(LivenessCountsEvent("waiting") && LivenessCountsEvent("leash_hold") && LivenessCountsEvent("target_plan"),
-              "the other states' watch counts them as before");
+        Check(!LivenessCountsEvent("waiting") && !LivenessCountsEvent("leash_hold") && !LivenessCountsEvent("target_plan"),
+              "and the other states' watch no longer counts them either");
 
         // which states and sessions are watched
         Check(FightWatchApplies(LeadState::Combat, false, false) && FightWatchApplies(LeadState::BossCombat, false, false),
@@ -4104,6 +4309,8 @@ int main()
     TestRunBack();
     TestRejoinBounds();
     TestLivenessWaitsForPlayer();
+    TestPlayerHold();
+    TestChestUse();
     TestFightWatch();
     TestStuckEnemy();
     TestTalkTargetGone();

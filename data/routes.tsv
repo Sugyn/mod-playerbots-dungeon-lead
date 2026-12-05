@@ -53,7 +53,7 @@
 8	-	1	boss	Rethilgore
 8	-	2	talk	Deathstalker Adamant	Horde prisoner: 'Please unlock the courtyard door' after Rethilgore
 8	-	3	talk	Sorcerer Ashcrombe	Alliance prisoner: 'Please unlock the courtyard door' after Rethilgore
-8	-	4	door	Courtyard door	opened by Deathstalker Adamant / Sorcerer Ashcrombe after Rethilgore
+8	-	4	door	Courtyard door	opened by Deathstalker Adamant / Sorcerer Ashcrombe after Rethilgore (opener=3849/3850)
 8	-	5	optional	Slavering Worg	courtyard: worg by the door - the courtyard packs are pulled one by one - not crossed
 8	-	6	optional	Shadowfang Moonwalker	courtyard: pair west of the fountain
 8	-	7	optional	Slavering Worg	courtyard: worg + moonwalkers east
@@ -140,7 +140,7 @@
 24	-	8	required	Sergeant Bly	fought where the crew waits downstairs
 24	-	9	event	Nekrum Gutchewer	wave 3
 24	-	10	event	Shadowpriest Sezz'ziz	wave 3
-24	-	11	door	End Door	blown by Weegli; Ukorz is behind it
+24	-	11	door	End Door	blown by Weegli (opener=7607); Ukorz is behind it
 24	-	12	boss	Chief Ukorz Sandscalp	with Ruuzlu
 24	-	13	optional	Hydromancer Velratha
 24	-	14	optional	Gahz'rilla	Mallet summon

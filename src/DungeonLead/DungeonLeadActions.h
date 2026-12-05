@@ -174,6 +174,15 @@ namespace DungeonLead
     // it down (DungeonLeadKernel::MemberFollowsDrop), once each per drop.
     void FollowDrop(PlayerbotAI* botAI, DungeonLeadState& st);
 
+    // From GuardActiveSessions(): while the session's player is dead within the leash
+    // (DungeonLeadKernel::HoldForDeadPlayer) the party holds - the leader is stopped and kept from
+    // following the corpse (DungeonLeadMultiplier), a pull is not opened - and says why once in
+    // party chat; "player_hold" events record start and end.
+    void HoldForPlayer(PlayerbotAI* botAI, DungeonLeadState& st, DungeonPartySnapshot const& party);
+    // Whether the hold applies on this snapshot (DungeonLeadKernel::HoldForDeadPlayer, with the
+    // session's own facts); `st.playerHold` is the hold already on, for the leash hysteresis.
+    bool PlayerHoldNow(DungeonLeadState const& st, DungeonPartySnapshot const& party);
+
     // From GuardActiveSessions(): a position_sample for the leader when the sampling policy says so.
     void SamplePosition(PlayerbotAI* botAI, DungeonLeadState& st);
     // From GuardActiveSessions() (world thread, ~2 s): schema v2 combat evidence - fight_started /

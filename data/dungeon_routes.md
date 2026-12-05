@@ -54,7 +54,7 @@ Legend: `spawn` = static spawn in `creature` table (entry + x/y/z resolved), `sc
 1. **Rethilgore** — entry 3914 @ (-252.1, 2123.1, 81.2)
 2. **Deathstalker Adamant** — entry 3849 @ (-243.712, 2113.72, 81.2629) — Horde prisoner: 'Please unlock the courtyard door' after Rethilgore
 3. **Sorcerer Ashcrombe** — entry 3850 @ (-240.904, 2122.55, 81.2629) — Alliance prisoner: 'Please unlock the courtyard door' after Rethilgore
-4. **Courtyard door** **[door]** `gameobject` — entry 18895 @ (-242.581, 2159.05, 90.6226) — opened by Deathstalker Adamant / Sorcerer Ashcrombe after Rethilgore
+4. **Courtyard door** **[door]** `gameobject` — entry 18895 @ (-242.581, 2159.05, 90.6226) — opened by Deathstalker Adamant / Sorcerer Ashcrombe after Rethilgore (opener=3849/3850)
 5. **Slavering Worg** *(optional)* — entry 3862 @ (-231.9, 2165.9, 79.8) — courtyard: worg by the door - the courtyard packs are pulled one by one - not crossed
 6. **Shadowfang Moonwalker** *(optional)* — entry 3853 @ (-223.4, 2202.7, 79.8) — courtyard: pair west of the fountain
 7. **Slavering Worg** *(optional)* — entry 3862 @ (-204, 2184.1, 79.8) — courtyard: worg + moonwalkers east
@@ -155,7 +155,7 @@ Legend: `spawn` = static spawn in `creature` table (entry + x/y/z resolved), `sc
 8. **Sergeant Bly** `derived` — entry 7604 @ (1883.82, 1200.83, 8.87) — fought where the crew waits downstairs
 9. **Nekrum Gutchewer** **[event]** `script` — entry 7796 (no static spawn) — wave 3
 10. **Shadowpriest Sezz'ziz** **[event]** `script` — entry 7275 (no static spawn) — wave 3
-11. **End Door** **[door]** `gameobject` — entry 146084 @ (1854.53, 1142.89, 16.0846) — blown by Weegli; Ukorz is behind it
+11. **End Door** **[door]** `gameobject` — entry 146084 @ (1854.53, 1142.89, 16.0846) — blown by Weegli (opener=7607); Ukorz is behind it
 12. **Chief Ukorz Sandscalp** — entry 7267 @ (1727.5, 1017.3, 54.9) — with Ruuzlu
 13. **Hydromancer Velratha** *(optional)* — entry 7795 @ (1698.2, 1210.7, 9.4)
 14. **Gahz'rilla** *(optional)* `unknown` — Mallet summon
