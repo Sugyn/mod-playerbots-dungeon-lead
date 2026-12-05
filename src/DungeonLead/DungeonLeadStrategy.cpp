@@ -44,8 +44,15 @@ float DungeonLeadMultiplier::GetValue(Action* action)
 
     std::string const name = action->getName();
 
+    // The leash and the pull gate belong to a session: a bot that carries the strategy without one
+    // (see DungeonLead::SweepOrphanStrategies) is left to its stock behaviour.
+    bool const leashAction = name == "reach melee" || name == "reach spell";
+    bool const pullAction = name == "attack anything" || name == "pull my target" || name == "pull rti target";
+    if ((leashAction || pullAction) && !DungeonLead::HasSession(botAI))
+        return 1.0f;
+
     // Combat leash: don't chase a target that has left the area the fight began in.
-    if (name == "reach melee" || name == "reach spell")
+    if (leashAction)
     {
         Player* bot = botAI->GetBot();
         DungeonLeadState& st = sDungeonRouteMgr.State(bot->GetGUID());
@@ -82,8 +89,7 @@ float DungeonLeadMultiplier::GetValue(Action* action)
     // gated here is "grind"'s own pull actions, which nothing else would stop: the tank could be
     // holding for the party yet open a fight the moment something wandered into range. They follow
     // the brain's state (no new fight while waiting, recovering, ...) and the pull readiness.
-    bool const isPull = name == "attack anything" || name == "pull my target" || name == "pull rti target";
-    if (!isPull)
+    if (!pullAction)
         return 1.0f;
 
     DungeonLeadState const& st = sDungeonRouteMgr.State(botAI->GetBot()->GetGUID());

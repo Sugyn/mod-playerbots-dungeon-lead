@@ -20,6 +20,7 @@
 #endif
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstdio>
 #include <utility>
@@ -211,10 +212,35 @@ std::vector<DungeonRoute const*> DungeonRouteMgr::GetByMap(uint32 mapId, uint32 
     return out;
 }
 
-DungeonLeadState& DungeonRouteMgr::State(ObjectGuid guid)
+DungeonLeadState& DungeonRouteMgr::Begin(ObjectGuid guid)
 {
     std::lock_guard<std::mutex> lock(mtx);
-    return states[guid];
+    DungeonLeadState& st = states[guid];
+    st = DungeonLeadState();
+    return st;
+}
+
+DungeonLeadState& DungeonRouteMgr::State(ObjectGuid guid)
+{
+    {
+        std::lock_guard<std::mutex> lock(mtx);
+        auto it = states.find(guid);
+        if (it != states.end())
+            return it->second;
+    }
+    // No session: nothing is created - an entry is a session, and only Begin() makes one. The
+    // caller gets an empty state that is thrown away, in a state no session-driving code works on,
+    // and the miss is logged: it is a caller that skipped its HasState() check.
+    static std::atomic<uint32> misses{0};
+    uint32 const n = ++misses;
+    if (n <= 20 || n % 1000 == 0)
+        LOG_ERROR("playerbots.dungeonlead",
+                  "[DungeonLead] session state asked for guid {} which has no session ({} so far) - answered "
+                  "with an empty state that is discarded", guid.GetCounter(), n);
+    thread_local DungeonLeadState none;
+    none = DungeonLeadState();
+    none.state = DungeonLeadKernel::LeadState::Stopping;
+    return none;
 }
 
 void DungeonRouteMgr::ResetState(ObjectGuid guid)

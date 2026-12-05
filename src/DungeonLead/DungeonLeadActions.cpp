@@ -50,6 +50,7 @@
 #include "PathGenerator.h"
 #include "PlayerbotAIConfig.h"
 #include "PlayerbotOperations.h"
+#include "PlayerbotRepository.h"
 #include "PlayerbotWorldThreadProcessor.h"
 #include "Playerbots.h"
 #include "PositionValue.h"
@@ -76,6 +77,7 @@
 #include <memory>
 #include <mutex>
 #include <unordered_map>
+#include <shared_mutex>
 #include <sstream>
 
 // ---------------------------------------------------------------------------------------------
@@ -135,6 +137,8 @@ namespace
     }
     bool RouteHasEntry(PlayerbotAI* botAI, uint32 entry)
     {
+        if (!sDungeonRouteMgr.HasState(botAI->GetBot()->GetGUID()))
+            return false;  // no session, no route
         DungeonLeadState& st = sDungeonRouteMgr.State(botAI->GetBot()->GetGUID());
         DungeonRoute const* route = st.lfgId ? sDungeonRouteMgr.GetByLfgId(st.lfgId) : nullptr;
         if (!route)
@@ -669,6 +673,8 @@ void DungeonLead::RecordEvent(PlayerbotAI* botAI, std::string const& event, std:
                               std::string const& payload)
 {
     Player* bot = botAI->GetBot();
+    if (!sDungeonRouteMgr.HasState(bot->GetGUID()))
+        return;  // an event belongs to a run; a bot without a session has none
     DungeonLeadState& st = sDungeonRouteMgr.State(bot->GetGUID());
     Player* master = botAI->GetMaster();
     DungeonRoute const* route = st.lfgId ? sDungeonRouteMgr.GetByLfgId(st.lfgId) : nullptr;
@@ -688,6 +694,8 @@ void DungeonLead::RecordEvent(PlayerbotAI* botAI, std::string const& event, std:
 void DungeonLead::RecordEventV2(PlayerbotAI* botAI, std::string const& event, std::string const& payload)
 {
     Player* bot = botAI->GetBot();
+    if (!sDungeonRouteMgr.HasState(bot->GetGUID()))
+        return;
     DungeonLeadState& st = sDungeonRouteMgr.State(bot->GetGUID());
     g_telemetry.Push(DungeonLeadKernel::TelemetryFile::EventsV2, BuildV2Line(bot, st, event, nullptr, payload));
 }
@@ -1226,6 +1234,8 @@ void DungeonLead::RecordRunSummary(PlayerbotAI* botAI, std::string const& termin
 // cached in DungeonLeadState::tankName at StartSession() time instead of a live GetName().
 void DungeonLead::RecordRunSummary(ObjectGuid guid, std::string const& tankName, std::string const& terminalReason)
 {
+    if (!sDungeonRouteMgr.HasState(guid))
+        return;  // a run row is the result of a run; no session, no run
     DungeonLeadState& st = sDungeonRouteMgr.State(guid);
 
     // One truthful terminal result per run. A deliberately held manual completion already
@@ -1622,7 +1632,7 @@ void DungeonLead::CheckCcMark(PlayerbotAI* botAI)
 {
     Player* bot = botAI->GetBot();
     Group* group = bot->GetGroup();
-    if (!group)
+    if (!group || !sDungeonRouteMgr.HasState(bot->GetGUID()))
         return;
 
     DungeonLeadState& st = sDungeonRouteMgr.State(bot->GetGUID());
@@ -1940,6 +1950,325 @@ namespace
                                          .Bool("position_known", st.sampleHave)
                                          .Done()));
     }
+
+    // Closes out the session of a leader that has left the world, from the session's state alone
+    // (its AI is gone): followers are put back by GUID, the run gets its terminal event and row.
+    // Called by the guard pass for a leader the object map no longer has, and for a leader whose
+    // logout the player hook saw (DungeonLead::OnPlayerLogout). World thread only.
+    void CloseOutGoneLeader(ObjectGuid guid, char const* how)
+    {
+        bool const has = sDungeonRouteMgr.HasState(guid);
+        DungeonLeadKernel::GoneLeaderStep const step = DungeonLeadKernel::DecideGoneLeader(
+            has, has ? sDungeonRouteMgr.State(guid).state : DungeonLeadKernel::LeadState::Stopping);
+        if (step == DungeonLeadKernel::GoneLeaderStep::Nothing)
+            return;
+        DungeonLeadState& goneSt = sDungeonRouteMgr.State(guid);
+        if (step == DungeonLeadKernel::GoneLeaderStep::DropOnly)
+        {
+            // run summary was already written when Stop() ran - only the handback was pending
+            LOG_ERROR("playerbots.dungeonlead", "[DungeonLead] {} disconnected before the leader "
+                      "handback was confirmed (run={})", goneSt.tankName, goneSt.runId);
+            sDungeonRouteMgr.ResetState(guid);
+            return;
+        }
+        LOG_INFO("playerbots.dungeonlead",
+                 "[DungeonLead] {} left the world while leading ({}, run={}) - closing out the "
+                 "session instead of leaving it silently active", goneSt.tankName, how, goneSt.runId);
+        // The leader's own PlayerbotAI is gone (nothing to RestoreMember() it with),
+        // but its followers are not - restore whichever of them are still resolvable before
+        // the snapshots disappear with ResetState() below.
+        RestoreSessionFollowers(goneSt.memberSnapshots, guid);
+        RecordLeaderDisconnected(guid, goneSt, "hard_disconnect", 0);
+        DungeonLead::RecordRunSummary(guid, goneSt.tankName, "hard_disconnect");
+        sDungeonRouteMgr.ResetState(guid);
+    }
+
+    // Leaders whose logout the player hook saw (it may run in a map thread), for the world thread.
+    std::mutex g_logoutMtx;
+    std::vector<ObjectGuid> g_loggedOut;
+
+    // True only in the world thread (set by RunDeferredRequests(), which the world update calls
+    // first): the thread a session is started and changed in. A bot's own AI tick runs in a map
+    // update thread and hands its requests over (RequestStart / RequestStop).
+    thread_local bool t_worldThread = false;
+    bool OnWorldThread() { return t_worldThread; }
+
+    // A "startdungeon" / "stopdungeon" heard in a bot's AI tick, for the world thread.
+    struct DeferredRequest
+    {
+        enum class Kind : uint8_t { Start, Stop };
+        Kind kind = Kind::Start;
+        ObjectGuid bot;
+        ObjectGuid master;  // who asked
+        bool testMode = false;
+        uint32 firstTs = 0;  // getMSTime() when it was heard
+    };
+    std::mutex g_requestMtx;
+    std::vector<DeferredRequest> g_requests;
+
+    constexpr uint32 kOrphanSweepMs = 5000;
+
+    // The session's strategy on a bot, in either engine ("dungeon lead" is what IsOn() reads in the
+    // non-combat engine; the combat engine has it too while a session runs).
+    bool LeaderStrategyOn(PlayerbotAI* botAI)
+    {
+        return botAI->HasStrategy("dungeon lead", BOT_STATE_NON_COMBAT) ||
+               botAI->HasStrategy("dungeon lead", BOT_STATE_COMBAT);
+    }
+
+    // A bot with the leader strategy and no session loses what a session adds (the lists of
+    // DungeonLeadKernel::Orphan*Strips) and nothing else: a session's snapshot is gone with it, so
+    // what the session switched off cannot be told from what the owner had off, and an owner's own
+    // strategies stay. The bot store would otherwise give the strategy back at the next login, so
+    // the cleaned set is written back (PlayerbotRepository::Save, the same call mod-playerbots makes
+    // after a strategy change in chat). That is a synchronous database write, which is why only the
+    // world thread's sweep and requests do it, never a bot's AI tick, and at most a few per pass.
+    void CleanOrphanStrategies(PlayerbotAI* botAI)
+    {
+        using namespace DungeonLeadKernel;
+        auto has = [botAI](BotState state) { return [botAI, state](char const* n) { return botAI->HasStrategy(n, state); }; };
+        std::string const nonCombat = StrategyDelta(OrphanNonCombatStrips(), has(BOT_STATE_NON_COMBAT));
+        std::string const combat = StrategyDelta(OrphanCombatStrips(), has(BOT_STATE_COMBAT));
+        std::string const dead = StrategyDelta(OrphanDeadStrips(), has(BOT_STATE_DEAD));
+        LOG_INFO("playerbots.dungeonlead",
+                 "[DungeonLead] {} has the leader strategy but no session - removing non_combat='{}' combat='{}' "
+                 "dead='{}' and saving the strategies", botAI->GetBot()->GetName(), nonCombat, combat, dead);
+        if (!nonCombat.empty())
+            botAI->ChangeStrategy(nonCombat, BOT_STATE_NON_COMBAT);
+        if (!combat.empty())
+            botAI->ChangeStrategy(combat, BOT_STATE_COMBAT);
+        if (!dead.empty())
+            botAI->ChangeStrategy(dead, BOT_STATE_DEAD);
+        PlayerbotRepository::instance().Save(botAI);
+    }
+
+    DungeonLeadKernel::DeferredStartFacts StartFacts(Player* bot, PlayerbotAI* botAI, Player* master)
+    {
+        DungeonLeadKernel::DeferredStartFacts f;
+        f.botPresent = bot && bot->IsInWorld() && botAI;
+        f.masterPresent = master && master->IsInWorld();
+        Group* group = f.botPresent ? bot->GetGroup() : nullptr;
+        f.hasGroup = group != nullptr;
+        f.inFiveMan = f.botPresent && DungeonLead::InFiveMan(bot);
+        f.requesterMayLead = group && f.masterPresent &&
+                             (group->GetLeaderGUID() == bot->GetGUID() || group->GetLeaderGUID() == master->GetGUID());
+        return f;
+    }
+
+    // What the player is told when a start is refused; null where nobody is left to tell.
+    char const* StartRefusal(DungeonLeadKernel::DeferredStart verdict)
+    {
+        switch (verdict)
+        {
+            case DungeonLeadKernel::DeferredStart::NoGroup:       return "startdungeon: I'm not in a group";
+            case DungeonLeadKernel::DeferredStart::NotInDungeon:  return "startdungeon: only works inside a 5-man dungeon";
+            case DungeonLeadKernel::DeferredStart::NotLeader:     return "startdungeon: only the current party leader can start this";
+            default:                                              return nullptr;
+        }
+    }
+
+    // Queues a request for the world thread; a repeat of the request just before it is not queued.
+    DungeonLeadKernel::DeferredEnqueue Enqueue(DeferredRequest request)
+    {
+        request.firstTs = getMSTime();
+        std::lock_guard<std::mutex> lock(g_requestMtx);
+        std::vector<DungeonLeadKernel::DeferredKey> waiting;
+        waiting.reserve(g_requests.size());
+        for (DeferredRequest const& r : g_requests)
+            waiting.push_back({uint8(r.kind), r.bot.GetRawValue()});
+        DungeonLeadKernel::DeferredEnqueue const verdict = DungeonLeadKernel::DecideDeferredEnqueue(
+            uint32(g_requests.size()),
+            DungeonLeadKernel::IsDuplicateRequest(waiting, {uint8(request.kind), request.bot.GetRawValue()}));
+        if (verdict == DungeonLeadKernel::DeferredEnqueue::Queue)
+            g_requests.push_back(request);
+        else if (verdict == DungeonLeadKernel::DeferredEnqueue::Full)
+            LOG_ERROR("playerbots.dungeonlead", "[DungeonLead] {} requests waiting for the world thread - request dropped",
+                      g_requests.size());
+        return verdict;
+    }
+}
+
+void DungeonLead::RequestStart(PlayerbotAI* botAI, Player* master, bool testMode)
+{
+    DeferredRequest r;
+    r.kind = DeferredRequest::Kind::Start;
+    r.bot = botAI->GetBot()->GetGUID();
+    r.master = master ? master->GetGUID() : ObjectGuid::Empty;
+    r.testMode = testMode;
+    // a repeated whisper is the request already waiting; only a full list is "busy"
+    if (Enqueue(r) == DungeonLeadKernel::DeferredEnqueue::Full)
+        botAI->TellMaster("startdungeon: busy - ask again in a moment");
+}
+
+void DungeonLead::RequestStop(PlayerbotAI* botAI, Player* master)
+{
+    DeferredRequest r;
+    r.kind = DeferredRequest::Kind::Stop;
+    r.bot = botAI->GetBot()->GetGUID();
+    r.master = master ? master->GetGUID() : ObjectGuid::Empty;
+    if (Enqueue(r) == DungeonLeadKernel::DeferredEnqueue::Full)
+        botAI->TellMaster("stopdungeon: busy - ask again in a moment");
+}
+
+void DungeonLead::RunDeferredRequests()
+{
+    t_worldThread = true;
+    std::vector<ObjectGuid> loggedOut;
+    std::vector<DeferredRequest> requests;
+    {
+        std::lock_guard<std::mutex> lock(g_logoutMtx);
+        loggedOut.swap(g_loggedOut);
+    }
+    {
+        std::lock_guard<std::mutex> lock(g_requestMtx);
+        requests.swap(g_requests);
+    }
+
+    // A leader that logged out has no AI to stop its session: closed out from its state, at once
+    // (also when the bot is already back, which the orphan sweep then finds with its strategies).
+    for (ObjectGuid const& guid : loggedOut)
+        CloseOutGoneLeader(guid, "logout");
+
+    std::vector<DeferredRequest> again;  // bots mid-teleport: tried again next tick, in their order
+    for (DeferredRequest const& r : requests)
+    {
+        // FindPlayer only knows players in the world; a bot in a teleport is still connected
+        Player* bot = ObjectAccessor::FindConnectedPlayer(r.bot);
+        Player* master = r.master.IsEmpty() ? nullptr : ObjectAccessor::FindPlayer(r.master);
+        PlayerbotAI* botAI = bot ? GET_PLAYERBOT_AI(bot) : nullptr;
+        DungeonLeadKernel::DeliveryFacts delivery;
+        delivery.connected = bot != nullptr;
+        delivery.inWorld = bot && bot->IsInWorld();
+        delivery.hasAi = botAI != nullptr;
+        delivery.waitedMs = getMSTimeDiff(r.firstTs, getMSTime());
+        switch (DungeonLeadKernel::DecideDelivery(delivery))
+        {
+            case DungeonLeadKernel::Delivery::Run:
+                break;
+            case DungeonLeadKernel::Delivery::Retry:
+                again.push_back(r);
+                continue;
+            case DungeonLeadKernel::Delivery::GiveUp:
+                LOG_INFO("playerbots.dungeonlead", "[DungeonLead] {} request not carried out: out of the world for {} ms",
+                         bot->GetName(), delivery.waitedMs);
+                if (botAI)
+                    botAI->TellMasterNoFacing(r.kind == DeferredRequest::Kind::Start
+                                                  ? "startdungeon: I was out of the world - ask again"
+                                                  : "stopdungeon: I was out of the world - ask again");
+                continue;
+            case DungeonLeadKernel::Delivery::Gone:
+                continue;
+        }
+
+        if (r.kind == DeferredRequest::Kind::Start)
+        {
+            DungeonLeadKernel::DeferredStart const verdict =
+                DungeonLeadKernel::DecideDeferredStart(StartFacts(bot, botAI, master));
+            if (verdict != DungeonLeadKernel::DeferredStart::Start)
+            {
+                if (char const* text = StartRefusal(verdict))
+                    botAI->TellMaster(text);
+                continue;
+            }
+            // whoever started it, the same checks ran when the request was heard
+            if (!DungeonLead::StartSession(botAI, bot->GetGroup(), DungeonLeadSessionOrigin::Manual, master, r.testMode))
+                botAI->TellMaster("startdungeon: a dungeon lead session is already running in this group");
+            continue;
+        }
+
+        switch (DungeonLeadKernel::DecideStopRequest(DungeonLead::HasSession(botAI), LeaderStrategyOn(botAI)))
+        {
+            case DungeonLeadKernel::StopRequest::Nothing:
+                break;  // nothing was running here: no event, no run row, no reset
+            case DungeonLeadKernel::StopRequest::CleanOrphan:
+                CleanOrphanStrategies(botAI);
+                ResetPositions(botAI);
+                break;
+            case DungeonLeadKernel::StopRequest::StopSession:
+                // log BEFORE Stop() - it erases the route/session state RecordEvent reads
+                LOG_INFO("playerbots.dungeonlead", "[DungeonLead] {} STOP by master", bot->GetName());
+                DungeonLead::RecordEvent(botAI, "stop", "");
+                // A human explicitly typing "stopdungeon" is a deliberate end to a run too - it reads
+                // the same in DungeonLeadRuns.csv as any other terminal reason.
+                DungeonLead::RecordRunSummary(botAI, "stopdungeon_by_master");
+                DungeonLead::Stop(botAI, true);
+                ResetPositions(botAI);
+                break;
+        }
+        botAI->TellMaster("Dungeon lead: OFF");
+    }
+
+    if (!again.empty())
+    {
+        std::lock_guard<std::mutex> lock(g_requestMtx);
+        g_requests.insert(g_requests.begin(), again.begin(), again.end());
+    }
+}
+
+void DungeonLead::SweepOrphanStrategies()
+{
+    // A bot that comes back from a logout can carry the leader strategy the bot store kept while the
+    // session it belonged to is long gone; the strategy would drive a bot that leads nothing. The
+    // players are collected under the holder's lock and acted on after it is released.
+    static uint32 lastTs = 0;
+    uint32 const now = getMSTime();
+    if (lastTs && getMSTimeDiff(lastTs, now) < kOrphanSweepMs)
+        return;
+    lastTs = now;
+
+    std::vector<ObjectGuid> found;
+    {
+        std::shared_lock<std::shared_mutex> lock(*HashMapHolder<Player>::GetLock());
+        for (auto const& kv : ObjectAccessor::GetPlayers())
+        {
+            Player* p = kv.second;
+            if (!p || !p->IsInWorld())
+                continue;
+            PlayerbotAI* ai = GET_PLAYERBOT_AI(p);
+            if (ai && LeaderStrategyOn(ai) && !DungeonLead::HasSession(ai))
+                found.push_back(kv.first);
+        }
+    }
+    // each one is a database write: a few per pass, the rest at the next
+    constexpr uint32 kMaxCleanedPerPass = 4;
+    uint32 cleaned = 0;
+    for (ObjectGuid const& guid : found)
+    {
+        if (cleaned >= kMaxCleanedPerPass)
+        {
+            lastTs = 0;  // the next world tick continues
+            break;
+        }
+        Player* p = ObjectAccessor::FindPlayer(guid);
+        PlayerbotAI* ai = p && p->IsInWorld() ? GET_PLAYERBOT_AI(p) : nullptr;
+        if (ai && DungeonLeadKernel::DecideOrphan(DungeonLead::HasSession(ai), LeaderStrategyOn(ai)) ==
+                      DungeonLeadKernel::OrphanStep::StripStrategies)
+        {
+            CleanOrphanStrategies(ai);
+            ++cleaned;
+        }
+    }
+}
+
+void DungeonLead::OnPlayerLogout(Player* player)
+{
+    // Only a session's leader has an entry; this is a read under the manager's own lock, so it is
+    // safe whichever thread the logout runs in. The close-out itself is the world thread's.
+    //
+    // What a logout means for the others of a session:
+    //  - a member bot: nothing here; it leaves the group (mod-playerbots) and the party's recovery
+    //    deals with a lost member; when the session stops, its snapshot is restored if it is online.
+    //  - the session's player: nothing here either. A dropped connection leaves the player a group
+    //    member and is what the wait for the player covers; a clean logout takes a non-dungeon-finder
+    //    player out of the group (the normal recovery windows then apply) and logs out the bots that
+    //    player added himself (mod-playerbots' LogoutAllBots) - if one of them is the session's
+    //    leader, that is a leader's logout above and the session ends with it. Bots the server runs
+    //    stay, and so does their session.
+    if (!player || !sDungeonRouteMgr.HasState(player->GetGUID()))
+        return;
+    std::lock_guard<std::mutex> lock(g_logoutMtx);
+    if (std::find(g_loggedOut.begin(), g_loggedOut.end(), player->GetGUID()) == g_loggedOut.end())
+        g_loggedOut.push_back(player->GetGUID());
 }
 
 void DungeonLead::GuardActiveSessions()
@@ -1974,6 +2303,8 @@ void DungeonLead::GuardActiveSessions()
 
     for (ObjectGuid const& guid : sDungeonRouteMgr.GetActiveSessionGuids())
     {
+        if (!sDungeonRouteMgr.HasState(guid))
+            continue;  // closed out earlier in this pass
         Player* bot = ObjectAccessor::FindPlayer(guid);
         // A bot that hard-disconnects (logs out, character deleted from memory - ObjectAccessor can
         // no longer find it at all, distinct from bot->IsInWorld()==false, which a bot mid-teleport
@@ -1982,25 +2313,7 @@ void DungeonLead::GuardActiveSessions()
         // it.
         if (!bot)
         {
-            DungeonLeadState& goneSt = sDungeonRouteMgr.State(guid);
-            if (goneSt.state == DungeonLeadKernel::LeadState::Stopping)
-            {
-                // run summary was already written when Stop() ran - only the handback was pending
-                LOG_ERROR("playerbots.dungeonlead", "[DungeonLead] {} disconnected before the leader "
-                          "handback was confirmed (run={})", goneSt.tankName, goneSt.runId);
-                sDungeonRouteMgr.ResetState(guid);
-                continue;
-            }
-            LOG_INFO("playerbots.dungeonlead",
-                     "[DungeonLead] {} hard-disconnected while leading (run={}) - closing out the "
-                     "session instead of leaving it silently active", goneSt.tankName, goneSt.runId);
-            // The leader's own PlayerbotAI is gone (nothing to RestoreMember() it with),
-            // but its followers are not - restore whichever of them are still resolvable before
-            // the snapshots disappear with ResetState() below.
-            RestoreSessionFollowers(goneSt.memberSnapshots, guid);
-            RecordLeaderDisconnected(guid, goneSt, "hard_disconnect", 0);
-            DungeonLead::RecordRunSummary(guid, goneSt.tankName, "hard_disconnect");
-            sDungeonRouteMgr.ResetState(guid);
+            CloseOutGoneLeader(guid, "not found");
             continue;
         }
         // A leader out of the world (mid-teleport) is skipped - routinely for a second or two - but
@@ -2161,7 +2474,7 @@ void DungeonLead::Stop(PlayerbotAI* botAI, bool giveLeaderBack)
 {
     Player* bot = botAI->GetBot();
     if (!sDungeonRouteMgr.HasState(bot->GetGUID()))
-        return;  // nothing to stop - and State() below would otherwise create an entry
+        return;  // nothing to stop
 
     switch (sDungeonRouteMgr.State(bot->GetGUID()).state)
     {
@@ -2281,6 +2594,10 @@ bool DungeonLead::StartSession(PlayerbotAI* botAI, Group* group, DungeonLeadSess
                                 bool testMode)
 {
     Player* bot = botAI->GetBot();
+    if (!OnWorldThread())
+        LOG_ERROR("playerbots.dungeonlead",
+                  "[DungeonLead] {} StartSession called outside the world thread - a request heard in a bot's "
+                  "own AI tick has to go through RequestStart()", bot->GetName());
 
     // Reject a start on a bot that is already leading a session instead of re-initializing over
     // it - re-snapshotting a bot whose "current" strategies are already dungeon-lead's own would
@@ -2296,8 +2613,9 @@ bool DungeonLead::StartSession(PlayerbotAI* botAI, Group* group, DungeonLeadSess
 
     // The check above only looks at THIS bot's own state; a second member of the SAME group could
     // otherwise independently become a second active leader for it (this function runs
-    // single-threaded on the world thread - see GuardActiveSessions()' fork-join note - so this is
-    // about two start requests, not a data race). Scan the group directly: if any OTHER member is
+    // single-threaded on the world thread - see GuardActiveSessions()' fork-join note; a chat
+    // request is handed over by RequestStart() - so this is about two start requests, not a data
+    // race). Scan the group directly: if any OTHER member is
     // already leading, refuse - a group has at most one active leader, whichever member asked
     // first.
     for (GroupReference* ref = group->GetFirstMember(); ref; ref = ref->next())
@@ -2337,7 +2655,7 @@ bool DungeonLead::StartSession(PlayerbotAI* botAI, Group* group, DungeonLeadSess
 
     sDungeonRouteMgr.ResetState(bot->GetGUID());
     {
-        DungeonLeadState& st = sDungeonRouteMgr.State(bot->GetGUID());
+        DungeonLeadState& st = sDungeonRouteMgr.Begin(bot->GetGUID());
         st.debugMode = sDungeonLeadConfig.dungeonLeadDebugDefault;
         st.memberSnapshots = std::move(snapshots);
         st.leaderSnapshot = leaderSnap;
@@ -2615,7 +2933,33 @@ void DungeonLead::ReconcileLeadership(PlayerbotAI* botAI)
 // ---------------------------------------------------------------------------------------------
 // dungeon lead next: walk to the next route step
 // ---------------------------------------------------------------------------------------------
+// The route walk's "useful?" is the brain's per-tick drive: it runs the state machine
+// (DungeonLeadBrain::Update), then reports why the leader is not walking. The engine asks once per
+// tick - the action queue holds one entry per action name and a pass takes each entry once, and
+// this action has no prerequisite, alternative or continuer that could put it back - but a second
+// question in the same world tick (a caller that runs the action by name, a queue refilled by another
+// strategy) must not run the transitions and the one-shot tells again, so it is answered with the
+// first answer.
+// The verdict is kept in the session's state, which ends with the session.
 bool DungeonLeadNextAction::isUseful()
+{
+    // a bot without a session is nobody's leader: nothing here may create one
+    if (!bot || !botAI || !DungeonLead::HasSession(botAI))
+        return false;
+    int64_t const tick = GameTime::GetGameTimeMS().count();
+    {
+        DungeonLeadState const& st = sDungeonRouteMgr.State(bot->GetGUID());
+        if (DungeonLeadKernel::MemoHolds(st.nextActionMemo, tick))
+            return st.nextActionMemo.verdict;
+    }
+    bool const verdict = EvaluateUseful();
+    // the evaluation may have ended the session: its state is gone with it
+    if (DungeonLead::HasSession(botAI))
+        DungeonLeadKernel::MemoRemember(sDungeonRouteMgr.State(bot->GetGUID()).nextActionMemo, tick, verdict);
+    return verdict;
+}
+
+bool DungeonLeadNextAction::EvaluateUseful()
 {
     if (!bot || !botAI || !bot->IsAlive() || DungeonPartyState::LeaderFightsEnemy(bot))
         return false;
@@ -4936,7 +5280,7 @@ bool DungeonLeadNextAction::MoveRouteTo(DungeonLeadState& st, WorldPosition cons
 // ---------------------------------------------------------------------------------------------
 bool DungeonLeadCcWatchAction::isUseful()
 {
-    if (!bot || !botAI || !DungeonLead::InFiveMan(bot))
+    if (!bot || !botAI || !DungeonLead::InFiveMan(bot) || !DungeonLead::HasSession(botAI))
         return false;
     return !sDungeonRouteMgr.State(bot->GetGUID()).ccGuid.IsEmpty();
 }
@@ -4952,7 +5296,7 @@ bool DungeonLeadCcWatchAction::Execute(Event /*event*/)
 // ---------------------------------------------------------------------------------------------
 bool DungeonLeadMarkAction::isUseful()
 {
-    return bot && bot->GetGroup() && DungeonLead::InFiveMan(bot);
+    return bot && bot->GetGroup() && DungeonLead::InFiveMan(bot) && DungeonLead::HasSession(botAI);
 }
 
 // The target plan (primary/secondary/CC) and its marks are owned by DungeonTargetManager, which
@@ -4967,10 +5311,15 @@ bool DungeonLeadMarkAction::Execute(Event /*event*/)
 // ---------------------------------------------------------------------------------------------
 bool DungeonLeadStopAction::Execute(Event /*event*/)
 {
+    Player* bot = botAI->GetBot();
+    // The strategy without a session (it came back from a logout): nothing to stop. Taking the
+    // strategies off writes the bot store, which is not done in an AI tick: SweepOrphanStrategies()
+    // does it within seconds.
+    if (!DungeonLead::HasSession(botAI))
+        return false;
     // log BEFORE Stop() - it erases the route/session state RecordEvent reads (lfg_id, dungeon
     // name, ...). Also LOG_INFO (not just RecordEvent), so a "left instance" stop is visible to
     // anyone reading the log live.
-    Player* bot = botAI->GetBot();
     LOG_INFO("playerbots.dungeonlead", "[DungeonLead] {} STOP - auto (left instance), now map={} instance={} pos=({:.1f},{:.1f},{:.1f})",
              bot->GetName(), bot->GetMapId(), bot->GetInstanceId(), bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ());
     DungeonLead::RecordEvent(botAI, "stop", "auto (left instance)");
@@ -5006,7 +5355,7 @@ bool StartDungChatShortcutAction::Execute(Event event)
     std::string const sub = TrimLower(event.getParam());
     if (sub == "pause" || sub == "continue" || sub == "reset" || sub == "debug" || sub == "status")
     {
-        if (!DungeonLead::IsOn(botAI))
+        if (!DungeonLead::IsOn(botAI) || !DungeonLead::HasSession(botAI))
         {
             botAI->TellMaster("startdungeon: not currently leading a dungeon - use plain 'startdungeon' first");
             return false;
@@ -5087,55 +5436,48 @@ bool StartDungChatShortcutAction::Execute(Event event)
         return true;
     }
 
-    Group* group = bot->GetGroup();
-    if (!group)
+    // The same checks run again in the world thread, where the session is started (RequestStart):
+    // here they only answer a request that cannot succeed at once.
+    DungeonLeadKernel::DeferredStart const verdict =
+        DungeonLeadKernel::DecideDeferredStart(StartFacts(bot, botAI, master));
+    if (char const* const refusal = verdict == DungeonLeadKernel::DeferredStart::NoGroup ||
+                                            verdict == DungeonLeadKernel::DeferredStart::NotInDungeon
+                                        ? StartRefusal(verdict)
+                                        : nullptr)
     {
-        botAI->TellMaster("startdungeon: I'm not in a group");
+        botAI->TellMaster(refusal);
         return false;
     }
-    if (!DungeonLead::InFiveMan(bot))
-    {
-        botAI->TellMaster("startdungeon: only works inside a 5-man dungeon");
-        return false;
-    }
+    if (verdict == DungeonLeadKernel::DeferredStart::BotGone || verdict == DungeonLeadKernel::DeferredStart::MasterGone)
+        return false;  // nobody left to answer
     if (!PlayerbotAI::IsTank(bot))
         botAI->TellMaster("startdungeon: I'm not a tank, but fine - leading anyway");
 
     // only take leadership away from whoever currently holds it if the person asking IS that
     // leader (or the bot already is) - otherwise any member could hand themselves control of the
     // group's leadership through their own bot without the actual leader's say-so
-    if (group->GetLeaderGUID() != bot->GetGUID() && group->GetLeaderGUID() != master->GetGUID())
+    if (verdict == DungeonLeadKernel::DeferredStart::NotLeader)
     {
-        botAI->TellMaster("startdungeon: only the current party leader can start this");
+        botAI->TellMaster(StartRefusal(verdict));
         return false;
     }
 
     // "startdungeon test": same start as plain "startdungeon", just report a structured result
     // once the run reaches a terminal outcome (see the "route complete"/"route PARTIAL" block
     // below) instead of only the normal chat lines.
-    if (!DungeonLead::StartSession(botAI, group, DungeonLeadSessionOrigin::Manual, master, /*testMode*/ sub == "test"))
-    {
-        botAI->TellMaster("startdungeon: a dungeon lead session is already running in this group");
-        return false;
-    }
+    DungeonLead::RequestStart(botAI, master, /*testMode*/ sub == "test");
     return true;
 }
 
 bool StopDungChatShortcutAction::Execute(Event /*event*/)
 {
-    if (!GetMaster())
+    Player* master = GetMaster();
+    if (!master)
         return false;
 
-    // log BEFORE Stop() - see DungeonLeadStopAction::Execute
-    LOG_INFO("playerbots.dungeonlead", "[DungeonLead] {} STOP by master", bot->GetName());
-    DungeonLead::RecordEvent(botAI, "stop", "");
-    // A human explicitly typing "stopdungeon" is a deliberate end to a run too - it reads the same
-    // in DungeonLeadRuns.csv as any other terminal reason.
-    DungeonLead::RecordRunSummary(botAI, "stopdungeon_by_master");
-    DungeonLead::Stop(botAI, true);
-    ResetReturnPosition();
-    ResetStayPosition();
-    botAI->TellMaster("Dungeon lead: OFF");
+    // The stop itself (strategies, marks, the leader handback) is the world thread's: see
+    // RunDeferredRequests().
+    DungeonLead::RequestStop(botAI, master);
     return true;
 }
 

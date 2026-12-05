@@ -335,6 +335,9 @@ struct DungeonLeadState
 
     // --- session: survives a route reset, only a full Reset() (real stop/start) clears these ---
     uint64 runId = 0;      // correlates every telemetry row from one "startdungeon" session
+    // The route walk's "useful?" answer for the world tick it was last evaluated in (-1: never):
+    // asked again in the same tick, it is not evaluated again (DungeonLeadNextAction::isUseful).
+    DungeonLeadKernel::TickMemo nextActionMemo;
     // Telemetry v2 (docs/telemetry-schema-v2.md): event_seq is the canonical order of a run's
     // events; campaign/scenario name the validation campaign that started it (empty otherwise).
     uint32 eventSeq = 0;
@@ -606,7 +609,13 @@ public:
     // the returned DungeonLeadState& itself. The one real hazard is a caller holding a reference
     // across a ResetState()/ResetRouteProgress() call on the SAME guid from the SAME call chain;
     // callers avoid that by capturing any fields they still need before resetting (see Stop()).
+    //
+    // A session's entry exists from Begin() until ResetState(): State() never creates one. For a guid
+    // without a session it answers an empty state that is thrown away (and logs the miss) - check
+    // HasState() first wherever a bot may have no session.
     DungeonLeadState& State(ObjectGuid guid);
+    // The one place a session entry is made: a fresh state for `guid`, called by StartSession().
+    DungeonLeadState& Begin(ObjectGuid guid);
     void ResetState(ObjectGuid guid);          // full wipe: real "startdungeon"/"stopdungeon" only
     // Called (outside the lock) with the run's tag when ResetState() erases the state of a session of
     // origin queue: its last event_seq, for the events written after the session.
@@ -631,8 +640,8 @@ public:
     };
     bool GetEntrance(DungeonRoute const& route, Entrance& out);
 
-    // Read-only membership test - unlike State(), never creates an entry. True for any lifecycle
-    // stage, so "is this bot already busy with a session" includes Starting and Stopping.
+    // Read-only membership test. True for any lifecycle stage, so "is this bot already busy with a
+    // session" includes Starting and Stopping.
     bool HasState(ObjectGuid guid);
     // Whether a queued leader change of `generation` is still this session's current
     // transfer (entry exists, Starting or Stopping, same generation). Read-only, like HasState().

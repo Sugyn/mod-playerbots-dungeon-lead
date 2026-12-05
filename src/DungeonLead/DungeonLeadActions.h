@@ -120,6 +120,23 @@ namespace DungeonLead
     // gives up on it). False only when the bot or another member already has a session.
     bool StartSession(PlayerbotAI* botAI, Group* group, DungeonLeadSessionOrigin origin, Player* master,
                        bool testMode = false);
+    // The chat shortcuts run in the leader's own AI tick (a map update thread). A session changes
+    // the strategies, formations and marks of several bots and the group, which is the world thread's
+    // work: these hand the request over; RunDeferredRequests() carries it out. The facts are decided
+    // again there, as the party may have changed meanwhile.
+    void RequestStart(PlayerbotAI* botAI, Player* master, bool testMode);
+    void RequestStop(PlayerbotAI* botAI, Player* master);
+    // World update, first, every tick: the requests above, and the close-out of leaders that logged
+    // out. Marks the calling thread as the world thread.
+    void RunDeferredRequests();
+    // World update, throttled inside: a bot that carries the leader strategy and has no session (it
+    // came back from a logout with the strategies the bot store kept) loses what a session adds, and
+    // the cleaned strategies are saved to the bot store.
+    void SweepOrphanStrategies();
+    // PlayerScript logout hook, any thread: a leader's logout closes its session in the next world
+    // update. The logout of a member bot or of the session's player closes nothing by itself.
+    void OnPlayerLogout(Player* player);
+
     // Ends an Active session (restores strategies, marks), then waits in Stopping until the
     // handback to the master is confirmed. A Starting session is dropped; a Stopping one is left
     // to finish.
@@ -204,6 +221,8 @@ public:
     bool isUseful() override;
 
 private:
+    // The body of isUseful(): runs the brain and the one-shot tells; isUseful() calls it once per tick.
+    bool EvaluateUseful();
     DungeonRoute const* ResolveRoute(DungeonLeadState& st);
     bool MoveRouteTo(DungeonLeadState& st, WorldPosition const& dest, DungeonRouteStep const& step);
     // Move along exactly these accepted path points (MotionMaster::MoveSplinePath), with
