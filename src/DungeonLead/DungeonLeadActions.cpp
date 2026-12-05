@@ -1162,6 +1162,9 @@ void DungeonLead::ObserveCombatEvidence(PlayerbotAI* botAI, DungeonLeadState& st
         ++st.fightId;
         st.fightStartTs = getMSTime();
         st.fightDead.clear();
+        // the anchor taken just before the fight's units were seen belongs to this fight
+        if (st.anchorSet && !st.anchorFightId)
+            st.anchorFightId = st.fightId;
         RecordEventV2(botAI, "fight_started", JsonLine().Num("fight_id", uint32_t(st.fightId)).Done());
     }
     for (auto const& [c, victim] : attackers)
@@ -3236,6 +3239,22 @@ DungeonPackSighting DungeonLead::TrackPack(PlayerbotAI* botAI, DungeonLeadState&
     }
     SetPackState(botAI, st, pack, DungeonLeadKernel::DecidePackState(prev, sighting.observation));
 
+    // a far group of the same entry that was not taken for this row, because the row's own group is
+    // dead: once per pack
+    if (sighting.farRejected && st.packFarTold != pack.id)
+    {
+        st.packFarTold = pack.id;
+        DungeonLead::RecordEventV2(botAI, "pack_far_unit_ignored",
+                                   DungeonLeadKernel::JsonLine()
+                                       .Num("pack_id", uint32_t(pack.id))
+                                       .Str("name", pack.name)
+                                       .Num("entry", uint32_t(pack.expectedEntries.empty() ? 0 : pack.expectedEntries.front()))
+                                       .Num("units", sighting.farRejected)
+                                       .Num("nearest_dist", sighting.farRejectedYd)
+                                       .Str("state", DungeonLeadKernel::ToString(st.packState))
+                                       .Done());
+    }
+
     // Once the pack itself is fighting, its membership is fixed - a neighbouring group with the
     // same entry can't join it afterwards except by actually attacking the party (as an add).
     if (st.packState == DungeonLeadKernel::PackState::Engaged && st.packLocked.empty())
@@ -3352,6 +3371,7 @@ void DungeonLead::ResetStepState(DungeonLeadState& st)
     st.pullPatrolSince = 0;
     st.pullStopSince = 0;
     st.anchorSet = false;
+    st.anchorFightId = 0;
     st.targetPrimary = st.targetSecondary = st.targetCc = ObjectGuid::Empty;
     st.arrivedTold = false;
     st.spotIndex = 0;

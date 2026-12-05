@@ -1580,8 +1580,9 @@ namespace DungeonLeadKernel
 
     // Which live units make up the pack. Geometry alone merges neighbouring groups in dense rooms,
     // so membership combines:
-    //  - static identity: the expected entry, and the *spawn* (home) position near the pack's spot
-    //    - plus the nearest such unit as the lead (a patrol away from home is still the pack);
+    //  - static identity: the expected entry, and the *spawn* position near the pack's spot (the
+    //    static spawn data - a unit's home position moves with patrols, formations and fights) -
+    //    plus the nearest such unit as the lead (a patrol away from its spawn is still the pack);
     //  - runtime identity: once the pack is engaged its members are locked, and any unit attacking
     //    the party joins as an engaged add.
     // An expected-entry unit spawned elsewhere and not fighting the party is rejected.
@@ -1593,7 +1594,7 @@ namespace DungeonLeadKernel
         bool inCombat = false;
         bool attackingParty = false;
         float distToPack = 0.0f;      // current position to the pack's configured spot
-        float homeDistToPack = 0.0f;  // spawn/home position to the pack's configured spot
+        float spawnDistToPack = 0.0f; // static spawn position to the pack's configured spot
     };
 
     // `observation` describes the pack itself (its core members) - adds are counted separately:
@@ -1605,13 +1606,52 @@ namespace DungeonLeadKernel
         std::vector<uint64_t> adds;     // other units attacking the party during this fight
         uint64_t lead = 0;              // nearest live core member (pull target / destination)
         uint32_t rejected = 0;          // expected-entry units judged not part of this pack
+        uint32_t farRejected = 0;       // ... of which living units kept out only for being too far (below)
+        float farRejectedYd = 0.0f;     // the nearest of those, from the row's position
         PackObservation observation;
     };
 
+    // A row is one creature entry at one position, and its pack is the nearest unit of that entry
+    // plus the units spawned within the member radius of the row. When the row's own group is
+    // already dead - killed in passing, as an add of an earlier fight - the nearest living unit of
+    // the entry can be a different group far off the track, and taking it for the row sends the
+    // leader to pull that group. A trash row is satisfied by its own group: once that is known to
+    // be dead, a living unit counts only if it plausibly belongs to the row - its spawn point or
+    // where it stands within kPackLeadRadius of the row's position. Boss rows keep the nearest unit
+    // of the entry, whatever its distance (a boss moves, patrols, has several spawn points).
+    constexpr float kNoLeadLimit = 1.0e9f;
+    constexpr float kPackLeadRadius = 30.0f;
+
+    // The row's own group is dead: a corpse that spawned at the row, or a remembered kill there
+    // (`rowKilled`, which outlives the corpse) shows it, and no unit of the entry that spawned at
+    // the row is alive - the same rule as RememberedKillClears, so a group with a member still
+    // alive (a patrol standing far off) is never written off on one corpse.
+    inline bool OwnGroupDead(std::vector<PackUnitFacts> const& units, float memberRadius, bool rowKilled = false)
+    {
+        bool evidence = rowKilled;
+        for (PackUnitFacts const& u : units)
+        {
+            if (!u.expectedEntry || u.spawnDistToPack > memberRadius)
+                continue;
+            if (u.alive)
+                return false;
+            evidence = true;
+        }
+        return evidence;
+    }
+
+    inline bool BelongsToRow(PackUnitFacts const& u, float leadRadius)
+    {
+        return u.spawnDistToPack <= leadRadius || u.distToPack <= leadRadius;
+    }
+
+    // `leadRadius` is kNoLeadLimit for a boss row; `rowKilled` is the instance kill memory for a
+    // kill at the row's position (it outlives the corpse).
     inline PackResolution ResolvePack(std::vector<PackUnitFacts> const& units, std::vector<uint64_t> const& locked,
-                                      float memberRadius)
+                                      float memberRadius, float leadRadius = kNoLeadLimit, bool rowKilled = false)
     {
         PackResolution r;
+        bool const limitLead = leadRadius < kNoLeadLimit && locked.empty() && OwnGroupDead(units, memberRadius, rowKilled);
         auto isLocked = [&](uint64_t id)
         {
             for (uint64_t l : locked)
@@ -1626,7 +1666,7 @@ namespace DungeonLeadKernel
         bool nearestAlive = false;
         for (PackUnitFacts const& u : units)
         {
-            if (!u.expectedEntry)
+            if (!u.expectedEntry || (limitLead && !BelongsToRow(u, leadRadius)))
                 continue;
             bool const better = !nearest || (u.alive && !nearestAlive) ||
                                 (u.alive == nearestAlive && u.distToPack < nearestDist);
@@ -1649,14 +1689,22 @@ namespace DungeonLeadKernel
                 add = !member && u.alive && u.attackingParty;
             }
             else if (u.expectedEntry)
-                member = u.id == nearest || u.homeDistToPack <= memberRadius || (u.alive && u.attackingParty);
+                member = u.id == nearest || u.spawnDistToPack <= memberRadius || (u.alive && u.attackingParty);
             else
                 add = u.alive && u.attackingParty;
 
             if (!member && !add)
             {
                 if (u.expectedEntry)
+                {
                     ++r.rejected;
+                    if (limitLead && u.alive && !BelongsToRow(u, leadRadius))
+                    {
+                        float const yd = std::min(u.spawnDistToPack, u.distToPack);
+                        r.farRejectedYd = r.farRejected ? std::min(r.farRejectedYd, yd) : yd;
+                        ++r.farRejected;
+                    }
+                }
                 continue;
             }
             if (add)
@@ -1729,26 +1777,97 @@ namespace DungeonLeadKernel
     // Combat anchor and leash
     // ---------------------------------------------------------------------------------------
     //
-    // When a fight starts the leader's position becomes the combat anchor. While the fight lasts
-    // the tank may move freely around it, but it does not chase a target that has left the leash
-    // radius around the anchor - a fleeing mob must not drag the party into the next pack.
+    // When a fight starts the leader's position becomes the combat anchor. The tank holds there
+    // and lets the fight come to it: it leaves the anchor only to pick up a mob that is beating a
+    // party member (a caster that stays out of reach, an add that went for a healer), and then only
+    // within the pickup radius of the anchor, which keeps it out of the next group - or, farther
+    // out but within a hard cap, when its victim is another member within the leash radius of the
+    // tank itself (a healer next to the tank is worth the few steps). A mob beating the tank is
+    // judged by its distance from the anchor alone. Anything else that has left the leash radius - a
+    // mob that flees, a mob that stands off - is not chased: ranged members finish a fleeing enemy,
+    // or it comes back.
+
+    constexpr float kUnknownDist = 1.0e9f;
+
+    // Every fight gets its own anchor, and a fight keeps its own: the anchor is taken again only
+    // when it does not belong to the fight the party is in (`fightId`, the evidence's fight number;
+    // `fightOpen` once the evidence has seen the fight's units). The state machine can leave and
+    // re-enter Combat inside one fight (a tick without a combat flag), and the anchor must not move
+    // with the tank then. A fight the evidence has not seen yet has no number: its anchor is stored
+    // with 0 and takes the number when the fight opens.
+    inline bool ReanchorFight(bool anchorSet, uint32_t anchorFightId, uint32_t fightId, bool fightOpen)
+    {
+        return !anchorSet || !fightOpen || anchorFightId != fightId;
+    }
+
+    inline uint32_t AnchorFightId(uint32_t fightId, bool fightOpen)
+    {
+        return fightOpen ? fightId : 0;
+    }
 
     struct LeashFacts
     {
         bool anchorSet = false;
         bool inCombat = false;
         bool hasTarget = false;
-        bool targetAttackingParty = false;  // its victim is a party member - not fleeing
-        bool targetRunningForHelp = false;  // fleeing for assistance: it brings the next pack if not stopped
+        bool targetAttackingParty = false;  // its victim is a party member
         float targetDistFromAnchor = 0.0f;
+        float victimDistFromTank = kUnknownDist;  // that victim's distance from the tank
     };
 
-    // A mob beating a party member is not fleeing: the tank goes, wherever it is.
-    inline bool ChaseAllowed(LeashFacts const& f, float leashRadius)
+    // The facts of the tank's reach/chase decision from what the world says about the target. The
+    // victim's distance from the tank only means something for a victim other than the tank: a mob
+    // beating the tank itself is judged by its distance from the anchor alone.
+    inline LeashFacts MakeLeashFacts(bool anchorSet, bool inCombat, bool hasTarget, float targetDistFromAnchor,
+                                     bool victimInParty, bool victimIsTank, float victimDistFromTank)
     {
-        if (!f.anchorSet || !f.inCombat || !f.hasTarget || f.targetAttackingParty || f.targetRunningForHelp)
+        LeashFacts f;
+        f.anchorSet = anchorSet;
+        f.inCombat = inCombat;
+        f.hasTarget = hasTarget;
+        f.targetDistFromAnchor = hasTarget ? targetDistFromAnchor : 0.0f;
+        f.targetAttackingParty = hasTarget && victimInParty;
+        f.victimDistFromTank = f.targetAttackingParty && !victimIsTank ? victimDistFromTank : kUnknownDist;
+        return f;
+    }
+
+    // How far from the anchor a target may be and still be chased: the pickup radius for a mob
+    // beating a party member (never less than the leash), the leash radius for the rest.
+    inline float PickupBound(float leashRadius, float pickupRadius)
+    {
+        return std::max(leashRadius, pickupRadius);
+    }
+
+    inline float ChaseBound(LeashFacts const& f, float leashRadius, float pickupRadius)
+    {
+        return f.targetAttackingParty ? PickupBound(leashRadius, pickupRadius) : leashRadius;
+    }
+
+    // A mob beating a party member who stands within the leash radius of the tank is reachable even
+    // beyond the pickup bound, but not without limit: a member that kites cannot pull the tank
+    // along, so the mob stays within the pickup bound plus the leash radius of the anchor.
+    inline bool VictimNearTank(bool attackingParty, float victimDistFromTank, float targetDistFromAnchor,
+                               float leashRadius, float pickupRadius)
+    {
+        return attackingParty && victimDistFromTank <= leashRadius &&
+               targetDistFromAnchor <= PickupBound(leashRadius, pickupRadius) + leashRadius;
+    }
+
+    inline bool ChaseAllowed(LeashFacts const& f, float leashRadius, float pickupRadius)
+    {
+        if (!f.anchorSet || !f.inCombat || !f.hasTarget)
             return true;
-        return f.targetDistFromAnchor <= leashRadius;
+        return f.targetDistFromAnchor <= ChaseBound(f, leashRadius, pickupRadius) ||
+               VictimNearTank(f.targetAttackingParty, f.victimDistFromTank, f.targetDistFromAnchor, leashRadius,
+                            pickupRadius);
+    }
+
+    // A fight member running for help (flee for assistance, fleeing) is the first kill target only
+    // while it is within the leash radius of the anchor: beyond it the party is not sent after it,
+    // and the plan goes on with what is near.
+    inline bool FleeingIsTarget(bool runningForHelp, float distFromAnchor, float leashRadius)
+    {
+        return runningForHelp && distFromAnchor <= leashRadius;
     }
 
     // A boss fight is held at the boss's home with the boss leash - unless the fight already runs
@@ -1989,18 +2108,26 @@ namespace DungeonLeadKernel
 
     // During a fight, what belongs to it: units in combat within the radius of the *combat anchor*
     // (where the fight began - not wherever the tank has moved to, or a neighbouring pack slides
-    // into range), plus any unit attacking a party member wherever it stands (an add that ran in).
+    // into range), plus a unit attacking a party member that the tank would go for: within the
+    // pickup bound of the anchor, or with its victim next to the tank (ChaseAllowed) - a mob
+    // farther out is the next group's, and the target plan does not send the party after it.
     struct FightCandidateFacts
     {
         bool inCombat = false;
         bool attackingParty = false;  // its victim is a party member
-        bool fleeing = false;         // a fight member running for help - still ours wherever it is
+        bool fleeing = false;         // a fight member running for help within the leash radius
         float distToAnchor = 0.0f;
+        float victimDistFromTank = kUnknownDist;  // the party member it is beating, from the tank
     };
 
-    inline bool IsFightCandidate(FightCandidateFacts const& c, float radius)
+    inline bool IsFightCandidate(FightCandidateFacts const& c, float radius, float leashRadius, float pickupRadius)
     {
-        return c.inCombat && (c.attackingParty || c.fleeing || c.distToAnchor <= radius);
+        if (!c.inCombat)
+            return false;
+        if (c.fleeing || c.distToAnchor <= radius)
+            return true;
+        return c.attackingParty && (c.distToAnchor <= PickupBound(leashRadius, pickupRadius) ||
+                                    VictimNearTank(true, c.victimDistFromTank, c.distToAnchor, leashRadius, pickupRadius));
     }
 
     inline TargetPlan PickTargetPlan(std::vector<TargetCandidate> const& candidates, TargetPlan const& previous,

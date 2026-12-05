@@ -64,6 +64,9 @@ public:
     uint32 dungeonLeadPullMaxAttempts;
     // Combat leash: the tank does not chase a target farther than this from where the fight began.
     float dungeonLeadCombatLeashRadius;
+    // ... except for a mob that is beating a party member: the tank picks it up within this
+    // distance of where the fight began, and not farther.
+    float dungeonLeadPickupRadius;
     // Party cohesion: a member beyond the soft range holds the next pull, beyond the hard range
     // the leader stops walking too.
     float dungeonLeadPartySoftRange;
@@ -159,6 +162,7 @@ private:
         dungeonLeadPullEstablishTimeoutSeconds = Bounded("AiPlayerbot.DungeonLead.PullEstablishTimeoutSeconds", 8, 1, 60);
         dungeonLeadPullMaxAttempts = Bounded("AiPlayerbot.DungeonLead.PullMaxAttempts", 2, 1, 5);
         dungeonLeadCombatLeashRadius = float(Bounded("AiPlayerbot.DungeonLead.CombatLeashRadius", 30, 10, 80));
+        dungeonLeadPickupRadius = float(Bounded("AiPlayerbot.DungeonLead.PickupRadius", 40, 10, 80));
         dungeonLeadPartySoftRange = float(Bounded("AiPlayerbot.DungeonLead.PartySoftRange", 40, 10, 150));
         dungeonLeadPartyHardRange = float(Bounded("AiPlayerbot.DungeonLead.PartyHardRange", 60, 20, 300));
         dungeonLeadPostCombatMinSeconds = Bounded("AiPlayerbot.DungeonLead.PostCombatMinSeconds", 3, 0, 30);

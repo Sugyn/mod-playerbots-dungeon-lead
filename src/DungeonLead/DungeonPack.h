@@ -58,6 +58,10 @@ struct DungeonPackSighting
     std::vector<ObjectGuid> members;  // the pack itself (what gets locked once engaged)
     uint32_t engagedAdds = 0;         // other units attacking the party, counted separately
     uint32_t rejected = 0;            // same-entry units judged to belong elsewhere
+    // living units of the entry kept out only for standing too far from a row whose own group is
+    // dead (DungeonLeadKernel::ResolvePack), and the nearest one's distance from the row
+    uint32_t farRejected = 0;
+    float farRejectedYd = 0.f;
 };
 
 namespace DungeonPacks

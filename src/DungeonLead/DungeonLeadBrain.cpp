@@ -156,13 +156,18 @@ bool DungeonLeadBrain::Update(PlayerbotAI* botAI, DungeonPartySnapshot const& pa
                                      DungeonLeadKernel::JsonLine().Num("wipe", uint32_t(st.wipeCount)).Done());
             DungeonLead::RestoreCheckpoint(botAI, st);
         }
-        if (t.next == LeadState::Combat && !st.anchorSet)
+        // every fight gets its own anchor, and keeps it: leaving and re-entering Combat inside one
+        // fight (a tick without a combat flag) does not move it
+        bool const fightOpen = !st.fightUnits.empty();
+        bool const fightAnchor = !DungeonLeadKernel::ReanchorFight(st.anchorSet, st.anchorFightId, st.fightId, fightOpen);
+        if (t.next == LeadState::Combat && !fightAnchor)
         {
             st.anchorSet = true;
             st.anchorX = bot->GetPositionX();
             st.anchorY = bot->GetPositionY();
             st.anchorZ = bot->GetPositionZ();
             st.anchorRadius = 0.f;  // CombatLeashRadius
+            st.anchorFightId = DungeonLeadKernel::AnchorFightId(st.fightId, fightOpen);
             DungeonLead::RecordEventV2(botAI, "combat_anchor_set",
                                        DungeonLeadKernel::JsonLine()
                                            .Str("kind", "fight_start")
@@ -176,8 +181,9 @@ bool DungeonLeadBrain::Update(PlayerbotAI* botAI, DungeonPartySnapshot const& pa
         {
             // A boss fight is held where the boss lives, with the boss leash - also when it starts
             // out of a fight with its trash next to it; a fight that runs farther away stays there.
-            float const fightDist = std::hypot(st.anchorX - st.bossTankX, st.anchorY - st.bossTankY);
-            bool const atHome = DungeonLeadKernel::BossAnchorAtHome(st.anchorSet, fightDist, st.bossLeash);
+            // (only the anchor of this very fight counts, not an earlier fight's)
+            float const fightDist = fightAnchor ? std::hypot(st.anchorX - st.bossTankX, st.anchorY - st.bossTankY) : 0.f;
+            bool const atHome = DungeonLeadKernel::BossAnchorAtHome(fightAnchor, fightDist, st.bossLeash);
             if (atHome)
             {
                 st.anchorX = st.bossTankX;
@@ -186,6 +192,7 @@ bool DungeonLeadBrain::Update(PlayerbotAI* botAI, DungeonPartySnapshot const& pa
             }
             st.anchorSet = true;
             st.anchorRadius = st.bossLeash;
+            st.anchorFightId = DungeonLeadKernel::AnchorFightId(st.fightId, fightOpen);
             DungeonLead::RecordEvent(botAI, "boss_combat",
                                      "tank_pos=(" + std::to_string(int(st.anchorX)) + "," +
                                          std::to_string(int(st.anchorY)) + ") leash=" +
@@ -217,6 +224,7 @@ bool DungeonLeadBrain::Update(PlayerbotAI* botAI, DungeonPartySnapshot const& pa
         else if (t.next == LeadState::Travelling)
         {
             st.anchorSet = false;  // walking on - the next fight gets its own anchor
+            st.anchorFightId = 0;
             // Stuck/arrival timers measure walking only: time spent fighting or waiting is not
             // being stuck.
             st.bestDist = 0.f;

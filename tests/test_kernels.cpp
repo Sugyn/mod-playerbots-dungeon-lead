@@ -706,27 +706,119 @@ namespace
         f.inCombat = true;
         f.hasTarget = true;
         f.targetDistFromAnchor = 20.0f;
-        Check(ChaseAllowed(f, 30.0f), "target inside leash -> chase allowed");
+        float const pickup = 40.0f;
+        Check(ChaseAllowed(f, 30.0f, pickup), "target inside leash -> chase allowed");
         f.targetDistFromAnchor = 45.0f;
-        Check(!ChaseAllowed(f, 30.0f), "fleeing target beyond leash -> no chase");
+        Check(!ChaseAllowed(f, 30.0f, pickup), "fleeing or standing-off target beyond leash -> no chase");
         f.targetAttackingParty = true;
-        Check(ChaseAllowed(f, 30.0f), "target beyond leash beating a party member -> tank goes");
+        Check(!ChaseAllowed(f, 30.0f, pickup), "target 45 yd out beating a party member: beyond the pickup radius, the tank holds");
+        f.targetDistFromAnchor = 35.0f;
+        Check(ChaseAllowed(f, 30.0f, pickup), "target 35 yd out beating a party member -> the tank picks it up");
+        f.targetDistFromAnchor = 40.0f;
+        Check(ChaseAllowed(f, 30.0f, pickup), "exactly at the pickup radius -> picks it up");
+        f.targetDistFromAnchor = 70.0f;
+        Check(!ChaseAllowed(f, 30.0f, pickup), "a mob 70 yd out on a member is the next group's");
         f.targetAttackingParty = false;
-        f.targetRunningForHelp = true;
-        Check(ChaseAllowed(f, 30.0f), "target running for help beyond leash -> stop it before it brings a pack");
-        f.targetRunningForHelp = false;
+        f.targetDistFromAnchor = 35.0f;
+        Check(!ChaseAllowed(f, 30.0f, pickup), "a mob 35 yd out that is not beating a member is held to the leash");
+        Check(ChaseBound(f, 30.0f, pickup) == 30.0f, "the bound for a mob not on a member is the leash");
+        f.targetAttackingParty = true;
+        Check(ChaseBound(f, 30.0f, pickup) == 40.0f, "the bound for a mob on a member is the pickup radius");
+        Check(ChaseBound(f, 25.0f, 10.0f) == 25.0f, "never below the leash radius in force");
+        Check(ChaseBound(f, 25.0f, 33.0f) == 33.0f, "a boss anchor's leash does not shorten the pickup");
+        // a mob beating a member next to the tank is reachable wherever the mob stands
+        f.targetDistFromAnchor = 70.0f;
+        f.victimDistFromTank = 10.0f;
+        Check(ChaseAllowed(f, 30.0f, pickup), "a mob 70 yd out beating the healer 10 yd from the tank -> the tank goes");
+        f.victimDistFromTank = 30.0f;
+        Check(ChaseAllowed(f, 30.0f, pickup), "... the victim at the leash radius: still");
+        f.victimDistFromTank = 31.0f;
+        Check(!ChaseAllowed(f, 30.0f, pickup), "... the victim beyond it: no");
+        f.targetAttackingParty = false;
+        f.victimDistFromTank = 5.0f;
+        Check(!ChaseAllowed(f, 30.0f, pickup), "a victim near the tank does not matter for a mob that is not beating a member");
+        f.victimDistFromTank = kUnknownDist;
         f.inCombat = false;
-        Check(ChaseAllowed(f, 30.0f), "out of combat the leash does not apply");
+        Check(ChaseAllowed(f, 30.0f, pickup), "out of combat the leash does not apply");
         f.inCombat = true;
         f.anchorSet = false;
-        Check(ChaseAllowed(f, 30.0f), "no anchor (no fight began yet) -> no leash");
+        Check(ChaseAllowed(f, 30.0f, pickup), "no anchor (no fight began yet) -> no leash");
+
+        Check(FleeingIsTarget(true, 25.0f, 30.0f), "a mob running for help inside the leash is the first kill target");
+        Check(FleeingIsTarget(true, 30.0f, 30.0f), "... also at the leash radius");
+        Check(!FleeingIsTarget(true, 31.0f, 30.0f), "... not beyond it: ranged members finish it or it comes back");
+        Check(!FleeingIsTarget(false, 5.0f, 30.0f), "a mob that is not running is not");
+
+        // a fight takes its own anchor, and keeps it for as long as it is the same fight
+        Check(ReanchorFight(false, 0, 0, false), "no anchor yet: take one");
+        Check(ReanchorFight(true, 4, 5, true), "the anchor belongs to an earlier fight: a new fight anchors again");
+        Check(ReanchorFight(true, 4, 4, false), "the evidence has no open fight (the last one ended): anchor again");
+        Check(ReanchorFight(true, 0, 5, true), "an anchor taken before any fight was seen is not this fight's");
+        Check(!ReanchorFight(true, 5, 5, true),
+              "Combat left and entered again inside one fight: the anchor stays, whatever the tank did meanwhile");
+        Check(AnchorFightId(5, true) == 5 && AnchorFightId(5, false) == 0, "the anchor takes the open fight's number, else none");
+        // fight 5 anchored; it ends; fight 6 starts: the first Combat entry sees either no open fight
+        // or fight 6, and anchors again in both cases
+        Check(ReanchorFight(true, AnchorFightId(5, true), 5, false) && ReanchorFight(true, AnchorFightId(5, true), 6, true),
+              "a new fight never inherits the last one's anchor");
+
+        // the boss anchor: at the boss's home with the boss leash, unless the fight began far away
+        Check(ChaseBound(f, 25.0f, 40.0f) == 25.0f, "boss leash 25: a mob not beating a member is held to it");
+        f.targetAttackingParty = true;
+        Check(ChaseBound(f, 25.0f, 40.0f) == 40.0f, "boss anchor: a mob on a member is picked up within 40 yd of it");
+        f.targetAttackingParty = false;
+        {
+            LeashFacts b = MakeLeashFacts(true, true, true, 38.0f, true, false, 20.0f);
+            Check(ChaseAllowed(b, 25.0f, 40.0f), "boss fight: an add on a member 38 yd from the boss's home is picked up");
+            b = MakeLeashFacts(true, true, true, 44.0f, true, false, 20.0f);
+            Check(ChaseAllowed(b, 25.0f, 40.0f), "... 44 yd out, with the member 20 yd from the tank: also");
+            b = MakeLeashFacts(true, true, true, 44.0f, true, false, 45.0f);
+            Check(!ChaseAllowed(b, 25.0f, 40.0f), "... 44 yd out, member 45 yd from the tank: not");
+        }
+
+        // what the world says about the target -> the facts the decision is made on
+        {
+            // the tank holds the anchor; the healer trails 55 yd behind with a mob on it
+            LeashFacts w = MakeLeashFacts(true, true, true, 70.0f, true, false, 55.0f);
+            Check(w.targetAttackingParty && w.victimDistFromTank == 55.0f && w.targetDistFromAnchor == 70.0f, "facts of a mob on a member");
+            Check(!ChaseAllowed(w, 30.0f, pickup), "a mob on a healer 55 yd behind the tank and 70 yd from the anchor: held");
+            w = MakeLeashFacts(true, true, true, 70.0f, true, false, 12.0f);
+            Check(ChaseAllowed(w, 30.0f, pickup), "the same mob on a healer next to the tank: the tank goes");
+            w = MakeLeashFacts(true, true, true, 70.0f, false, false, 12.0f);
+            Check(!w.targetAttackingParty && w.victimDistFromTank == kUnknownDist,
+                  "a victim that is not in the party carries no distance");
+            Check(!ChaseAllowed(w, 30.0f, pickup), "a mob on a stranger or a pet far out is held to the leash");
+            // the tank itself is the victim: no distance to itself, only the anchor bound applies
+            w = MakeLeashFacts(true, true, true, 60.0f, true, true, 0.0f);
+            Check(w.targetAttackingParty && w.victimDistFromTank == kUnknownDist, "the tank as victim carries no distance");
+            Check(!ChaseAllowed(w, 30.0f, pickup), "a caster 60 yd out beating the tank is left to the ranged members");
+            w = MakeLeashFacts(true, true, true, 38.0f, true, true, 0.0f);
+            Check(ChaseAllowed(w, 30.0f, pickup), "a mob beating the tank within the pickup radius: the tank goes");
+            // the cap on the victim-near-tank clause: pickup + leash from the anchor
+            w = MakeLeashFacts(true, true, true, 80.0f, true, false, 10.0f);
+            Check(!ChaseAllowed(w, 30.0f, pickup), "a mob 80 yd out beating a healer next to the tank: held (a kiting healer cannot pull the tank along)");
+            w = MakeLeashFacts(true, true, true, 70.0f, true, false, 10.0f);
+            Check(ChaseAllowed(w, 30.0f, pickup), "... 70 yd out (pickup + leash): the cap itself is in");
+            w = MakeLeashFacts(true, true, true, 50.0f, true, false, 10.0f);
+            Check(ChaseAllowed(w, 30.0f, pickup), "a mob 50 yd out beating a healer 10 yd from the tank: the tank goes");
+            Check(!ChaseAllowed(MakeLeashFacts(true, true, true, 71.0f, true, false, 10.0f), 30.0f, pickup), "... just beyond the cap: no");
+            Check(!ChaseAllowed(MakeLeashFacts(true, true, true, 64.0f, true, false, 10.0f), 25.0f, 33.0f),
+                  "a boss anchor's cap is pickup + its own leash (33 + 25 = 58)");
+            Check(ChaseAllowed(MakeLeashFacts(true, true, true, 58.0f, true, false, 10.0f), 25.0f, 33.0f), "... and 58 is in");
+            w = MakeLeashFacts(true, true, false, 99.0f, true, false, 1.0f);
+            Check(!w.hasTarget && w.targetDistFromAnchor == 0.0f && ChaseAllowed(w, 30.0f, pickup), "no target: nothing to judge");
+            w = MakeLeashFacts(false, true, true, 99.0f, true, false, 99.0f);
+            Check(ChaseAllowed(w, 30.0f, pickup), "no anchor: no leash");
+            w = MakeLeashFacts(true, false, true, 99.0f, true, false, 99.0f);
+            Check(ChaseAllowed(w, 30.0f, pickup), "out of combat: no leash");
+        }
 
         Check(BossAnchorAtHome(false, 0.f, 25.f), "boss pulled directly -> fight at its home");
         Check(BossAnchorAtHome(true, 12.f, 25.f), "trash fight next to the boss -> fight at its home");
         Check(!BossAnchorAtHome(true, 85.f, 25.f), "boss joined a fight 85 yd away -> fight stays there");
         f.anchorSet = true;
         f.hasTarget = false;
-        Check(ChaseAllowed(f, 30.0f), "no target -> nothing to judge");
+        Check(ChaseAllowed(f, 30.0f, pickup), "no target -> nothing to judge");
     }
 }
 
@@ -755,9 +847,9 @@ namespace
             TargetPlan const p = PickTargetPlan(c, prev, false);
             Check(p.primary == 3, "a fleeing mob becomes the kill target over a kept primary and a totem");
             FightCandidateFacts f; f.inCombat = true; f.fleeing = true; f.distToAnchor = 50.f;
-            Check(IsFightCandidate(f, 30.f), "a fleeing fight member stays a candidate beyond the anchor radius");
+            Check(IsFightCandidate(f, 30.f, 30.f, 40.f), "a fleeing fight member stays a candidate beyond the anchor radius");
             f.fleeing = false;
-            Check(!IsFightCandidate(f, 30.f), "an idle unit 50 yd away is not");
+            Check(!IsFightCandidate(f, 30.f, 30.f, 40.f), "an idle unit 50 yd away is not");
         }
 
         std::vector<TargetCandidate> pack{T(1, false, false, true, 5), T(2, false, true, true, 8),
@@ -848,22 +940,42 @@ namespace
         Check(p.cc != 1, "a mob our CC failed on is not kept or marked for CC again");
 
         // fight membership is measured from the combat anchor, not the tank
-        float const radius = 40.0f;
-        auto fight = [](bool combat, bool attacking, float dist)
+        float const radius = 40.0f, leash = 30.0f, pickup = 40.0f;
+        auto fight = [](bool combat, bool attacking, float dist, float victimFromTank = kUnknownDist)
         {
             FightCandidateFacts f;
             f.inCombat = combat;
             f.attackingParty = attacking;
             f.distToAnchor = dist;
+            f.victimDistFromTank = victimFromTank;
             return f;
         };
-        Check(IsFightCandidate(fight(true, true, 5.0f), radius), "tank at the anchor: its target counts");
+        Check(IsFightCandidate(fight(true, true, 5.0f), radius, leash, pickup), "tank at the anchor: its target counts");
         // the tank moved 15 yd; a mob 10 yd from the tank's new spot is 50 yd from the anchor
-        Check(!IsFightCandidate(fight(true, false, 50.0f), radius),
+        Check(!IsFightCandidate(fight(true, false, 50.0f), radius, leash, pickup),
               "neighbour near the moved tank but outside the anchor radius is not promoted");
-        Check(IsFightCandidate(fight(true, false, 35.0f), radius), "pack member still inside the anchor radius counts");
-        Check(IsFightCandidate(fight(true, true, 70.0f), radius), "an add attacking the party counts wherever it stands");
-        Check(!IsFightCandidate(fight(false, false, 3.0f), radius), "idle mob next to the anchor is not part of the fight");
+        Check(IsFightCandidate(fight(true, false, 35.0f), radius, leash, pickup), "pack member still inside the anchor radius counts");
+        Check(!IsFightCandidate(fight(true, true, 70.0f), radius, leash, pickup),
+              "a mob 70 yd out beating a member far from the tank is the next group's: not in the plan");
+        Check(!IsFightCandidate(fight(true, true, 60.0f, 50.0f), radius, leash, pickup),
+              "a mob 60 yd out beating a member 50 yd from the tank: not in the plan");
+        Check(IsFightCandidate(fight(true, true, 60.0f, 12.0f), radius, leash, pickup),
+              "a mob 60 yd out beating the healer next to the tank is in the plan");
+        Check(IsFightCandidate(fight(true, true, 60.0f, 30.0f), radius, leash, pickup), "... also with the victim at the leash radius");
+        Check(!IsFightCandidate(fight(true, true, 80.0f, 10.0f), radius, leash, pickup),
+              "a mob 80 yd out beating a healer next to the tank is beyond the cap: not in the plan");
+        Check(IsFightCandidate(fight(true, true, 70.0f, 10.0f), radius, leash, pickup), "... 70 yd out: in");
+        Check(!IsFightCandidate(fight(true, true, 60.0f), radius, leash, pickup),
+              "a caster 60 yd out beating the tank (no distance from the tank): left to the ranged members, not in the plan");
+        Check(IsFightCandidate(fight(true, true, 38.0f), radius, leash, pickup), "a mob beating the tank within the fight radius is in");
+        Check(!IsFightCandidate(fight(true, true, 60.0f, 30.5f), radius, leash, pickup), "... not just beyond it");
+        Check(IsFightCandidate(fight(true, true, 45.0f), radius, leash, 50.0f), "a wider pickup radius takes in a mob 45 yd out on a member");
+        Check(!IsFightCandidate(fight(true, true, 45.0f), radius, leash, pickup), "... the default does not");
+        Check(IsFightCandidate(fight(true, true, 40.0f), radius, leash, pickup), "a mob on a member at the anchor radius is in");
+        Check(!IsFightCandidate(fight(true, false, 60.0f, 5.0f), radius, leash, pickup),
+              "a mob not beating a member is not helped by a member near the tank");
+        Check(!IsFightCandidate(fight(false, true, 10.0f, 5.0f), radius, leash, pickup), "a unit out of combat is never a candidate");
+        Check(!IsFightCandidate(fight(false, false, 3.0f), radius, leash, pickup), "idle mob next to the anchor is not part of the fight");
     }
 }
 
@@ -1778,7 +1890,7 @@ namespace
 
 namespace
 {
-    PackUnitFacts U(uint64_t id, bool expected, bool alive, bool inCombat, bool attacking, float dist, float home)
+    PackUnitFacts U(uint64_t id, bool expected, bool alive, bool inCombat, bool attacking, float dist, float spawn)
     {
         PackUnitFacts u;
         u.id = id;
@@ -1787,7 +1899,7 @@ namespace
         u.inCombat = inCombat;
         u.attackingParty = attacking;
         u.distToPack = dist;
-        u.homeDistToPack = home;
+        u.spawnDistToPack = spawn;
         return u;
     }
 
@@ -1847,6 +1959,98 @@ namespace
         Check(r.lead == 7 && r.core.size() == 1, "patrol away from its spot is still the pack's lead");
 
         Check(ResolvePack({}, {}, radius).core.empty(), "nothing around -> empty, Unknown");
+    }
+
+    // A trash row whose own group is dead is satisfied by that, not by a far group of the entry.
+    void TestRowOwnGroup()
+    {
+        float const radius = 12.0f;
+        float const lead = kPackLeadRadius;
+        Check(lead == 30.0f && kNoLeadLimit > 1.0e6f, "the lead radius and the no-limit value");
+
+        // the row's own group is a corpse at its spot; the nearest living unit of the entry is a
+        // group 70 yd off the track
+        std::vector<PackUnitFacts> deadHere{U(1, true, false, false, false, 2, 2), U(2, true, false, false, false, 5, 5),
+                                            U(3, true, true, false, false, 70, 70)};
+        Check(OwnGroupDead(deadHere, radius), "corpses that spawned at the row: its own group is dead");
+        PackResolution r = ResolvePack(deadHere, {}, radius, lead);
+        Check(r.lead == 0 && r.observation.alive == 0 && r.observation.found == 2 && !Has(r.core, 3),
+              "far living unit is not the row's: no lead, only the corpses");
+        Check(DecidePackState(PackState::Unknown, r.observation) == PackState::Cleared, "-> the row is already cleared");
+        Check(r.farRejected == 1 && r.farRejectedYd == 70.0f && r.rejected == 1, "and the far group is reported");
+        // the unlimited behaviour, for a boss row
+        r = ResolvePack(deadHere, {}, radius);
+        Check(r.lead == 3 && r.observation.alive == 1, "no limit (boss row): the nearest living unit is the lead");
+        r = ResolvePack(deadHere, {}, radius, kNoLeadLimit);
+        Check(r.lead == 3 && r.farRejected == 0, "explicit no limit: same");
+
+        std::vector<PackUnitFacts> noEvidence{U(3, true, true, false, false, 70, 70)};
+        Check(!OwnGroupDead(noEvidence, radius), "nothing of the row's own group seen dead");
+        r = ResolvePack(noEvidence, {}, radius, lead);
+        Check(r.lead == 3 && r.farRejected == 0, "no evidence the own group is dead: the row relies on the unit it finds");
+        std::vector<PackUnitFacts> farCorpse{U(1, true, false, false, false, 70, 70), U(3, true, true, false, false, 75, 75)};
+        Check(!OwnGroupDead(farCorpse, radius), "a corpse that spawned elsewhere is not the row's own group");
+        Check(ResolvePack(farCorpse, {}, radius, lead).lead == 3, "... so a far unit stays the lead");
+
+        // the kill memory is the evidence once the corpse is gone
+        std::vector<PackUnitFacts> gone{U(3, true, true, false, false, 70, 70)};
+        r = ResolvePack(gone, {}, radius, lead, /*rowKilled*/ true);
+        Check(r.lead == 0 && r.core.empty() && r.farRejected == 1, "a remembered kill at the row, corpse gone: far unit not taken");
+        Check(DecidePackState(PackState::Unknown, r.observation) == PackState::Unknown,
+              "... nothing found, so the remembered kill (leader near enough) settles it");
+        Check(RememberedKillClears(true, false, r.observation.alive, 60.0f), "which it does");
+
+        // what still belongs to the row once its group is partly dead
+        std::vector<PackUnitFacts> partly{U(1, true, false, false, false, 2, 2), U(2, true, true, false, false, 8, 8),
+                                          U(3, true, true, false, false, 70, 70)};
+        r = ResolvePack(partly, {}, radius, lead);
+        Check(r.lead == 2 && Has(r.core, 2) && !Has(r.core, 3), "a living member at the row stays the lead");
+        // spawned near the row, standing far (a patrol, a unit pulled by someone else): still the row's
+        std::vector<PackUnitFacts> patrol{U(1, true, false, false, false, 2, 2), U(4, true, true, false, false, 90, 5)};
+        Check(ResolvePack(patrol, {}, radius, lead).lead == 4, "spawned at the row, standing 90 yd away: still the row's");
+        // standing near the row, spawned far (a unit that ran in): the row's too
+        std::vector<PackUnitFacts> ranIn{U(1, true, false, false, false, 2, 2), U(5, true, true, false, false, 20, 80)};
+        Check(ResolvePack(ranIn, {}, radius, lead).lead == 5, "standing 20 yd from the row: the row's");
+        // the radius itself
+        std::vector<PackUnitFacts> edge{U(1, true, false, false, false, 2, 2), U(6, true, true, false, false, 30, 30)};
+        Check(ResolvePack(edge, {}, radius, lead).lead == 6, "exactly at the lead radius: the row's");
+        edge[1].distToPack = edge[1].spawnDistToPack = 30.5f;
+        Check(ResolvePack(edge, {}, radius, lead).lead == 0, "just beyond it: not");
+        // a far unit that attacks the party is in the fight whatever the row says
+        std::vector<PackUnitFacts> add{U(1, true, false, false, false, 2, 2), U(3, true, true, true, true, 70, 70)};
+        r = ResolvePack(add, {}, radius, lead);
+        Check(Has(r.core, 3) && r.lead == 3 && r.farRejected == 0, "a far unit attacking the party is not ignored");
+        // the evidence is the whole group: a member of it still alive keeps the row from being written
+        // off on a corpse, wherever that member stands
+        std::vector<PackUnitFacts> partlyFar{U(1, true, false, false, false, 2, 2), U(4, true, true, false, false, 45, 8),
+                                             U(3, true, true, false, false, 70, 70)};
+        Check(!OwnGroupDead(partlyFar, radius), "a corpse at the row and a member of the group alive 45 yd away: not dead");
+        Check(!OwnGroupDead(partlyFar, radius, /*rowKilled*/ true), "... nor with a remembered kill");
+        r = ResolvePack(partlyFar, {}, radius, lead);
+        Check(r.lead == 4 && r.observation.alive >= 1 && r.farRejected == 0, "the row waits for its far member, not for the other group");
+        Check(DecidePackState(PackState::Unknown, r.observation) == PackState::Available, "... and stays available");
+
+        // a patrol: one member dies at the row, the others walk their path and stand 35+ yd away. The
+        // facts carry where units spawn, not where their home position has moved to, so the row's
+        // group is not written off
+        std::vector<PackUnitFacts> patrolGroup{U(1, true, false, false, false, 2, 2), U(7, true, true, false, false, 38, 3),
+                                               U(8, true, true, false, false, 41, 4)};
+        Check(!OwnGroupDead(patrolGroup, radius), "a patrol member dead at the row, the group alive 38 yd off: not dead");
+        r = ResolvePack(patrolGroup, {}, radius, lead);
+        Check(r.lead == 7 && r.observation.alive == 2 && r.farRejected == 0, "the row keeps its patrol");
+        Check(DecidePackState(PackState::Unknown, r.observation) == PackState::Available, "... and is not cleared");
+        // the whole patrol dead, a different group of the entry alive
+        patrolGroup[1].alive = patrolGroup[2].alive = false;
+        Check(OwnGroupDead(patrolGroup, radius), "the whole group dead");
+        // a remembered kill with a member of the group alive at the row: not dead either
+        std::vector<PackUnitFacts> aliveHere{U(9, true, true, false, false, 4, 4), U(3, true, true, false, false, 70, 70)};
+        Check(!OwnGroupDead(aliveHere, radius, true), "a remembered kill, but a unit spawned at the row is alive");
+        Check(ResolvePack(aliveHere, {}, radius, lead, true).lead == 9, "the row's own unit is the lead");
+
+        // an engaged (locked) pack is not re-judged
+        std::vector<PackUnitFacts> locked{U(1, true, false, false, false, 2, 2), U(3, true, true, true, true, 70, 70)};
+        r = ResolvePack(locked, {3}, radius, lead);
+        Check(Has(r.core, 3) && r.farRejected == 0, "locked members stay members");
     }
 }
 
@@ -4330,6 +4534,7 @@ int main()
     TestObjectivePolicy();
     TestRequiredRouteContract();
     TestPackIdentity();
+    TestRowOwnGroup();
     TestInteraction();
     TestMissingDoor();
     TestKeyUser();
