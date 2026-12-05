@@ -284,6 +284,18 @@ AiPlayerbot.DungeonLead.EventWaitSeconds = 600
 
 AiPlayerbot.DungeonLead.RunBackOnFoot = 1
 
+#    AiPlayerbot.DungeonLead.RezOrder
+#        Description: 1 = once the party's fight is over, the leader tells the party's resurrecter
+#                      (a bot priest, paladin or shaman) to cast on a dead bot that is held for a
+#                      resurrection, instead of waiting until the healer gets to it on its own: only
+#                      when the dead bot is the resurrecter's own target, in its reach, with the mana
+#                      for the spell, and it neither walks, fights nor casts; repeated every 6
+#                      seconds until the bot is back or released. 0 = the healer decides alone.
+#                      Needs RunBackOnFoot 1. Read at server start.
+#        Default:     1
+
+AiPlayerbot.DungeonLead.RezOrder = 1
+
 #    AiPlayerbot.DungeonLead.ValidationParallel
 #        Description: How many dungeons `.dungeonlead validate` runs at the same time, each with its
 #                      own test party of 5 bots (also capped by CanaryMaxConcurrent). Range 1-50.

@@ -63,6 +63,7 @@ bot.
 | `AiPlayerbot.DungeonLead.WipeRecoverySeconds` | 300 | 30-3600 | the longest the recovery from a wipe may take before the run is given up |
 | `AiPlayerbot.DungeonLead.MaxWipesPerRun` | 3 | 0-20 | the run is given up when its wipes (the leading tank dying) exceed this number, so at the fourth with 3; 0 = unlimited |
 | `AiPlayerbot.DungeonLead.RunBackOnFoot` | 1 | 0 / 1 | dead and straggling party bots come back on foot; 0 = put back by teleport as before (read at server start) |
+| `AiPlayerbot.DungeonLead.RezOrder` | 1 | 0 / 1 | out of combat the leader orders the party's resurrecter to cast on a held dead bot; 0 = the healer decides alone (read at server start) |
 | `AiPlayerbot.DungeonLead.LeadershipAcquireTimeoutSeconds` | 5 | 1-60 | how long a session waits to see the tank as group leader before it asks again |
 | `AiPlayerbot.DungeonLead.LeadershipReturnTimeoutSeconds` | 5 | 1-60 | the same when handing the lead back at the end |
 | `AiPlayerbot.DungeonLead.LeadershipMaxAttempts` | 3 | 1-10 | lead requests per transfer before giving up (a start is aborted, a hand-back is logged as failed) |

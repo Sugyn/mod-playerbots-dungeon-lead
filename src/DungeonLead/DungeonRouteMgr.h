@@ -230,6 +230,10 @@ struct DungeonRunBackEntry
     bool apartOn = false;
     bool apartSpent = false;
     uint32 retryTs = 0;       // last release or teleport attempt (retried at most every few seconds)
+    uint32 rezOrderTs = 0;    // last order to the party's resurrecter (0 = none)
+    bool rezOrdered = false;  // an order was given (and recorded)
+    bool rezNoted = false;    // the `rez_order` event of this death was written
+    DungeonLeadKernel::RezOrderWhy rezWhy = DungeonLeadKernel::RezOrderWhy::PartyInCombat;  // last answer
     uint32 lastPathType = 0;  // PathGenerator type of the last leg searched (diagnostics)
     uint32 legs = 0;          // legs walked
     uint32 pauseTs = 0;       // last pass the walk was held up by a combat flag no enemy backs (0 = not held)

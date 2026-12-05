@@ -29,6 +29,8 @@
 #include "PathGenerator.h"
 #include "Player.h"
 #include "Playerbots.h"
+#include "SpellInfo.h"
+#include "SpellMgr.h"
 #include "Timer.h"
 #include "WorldPacket.h"
 #include "WorldSession.h"
@@ -41,6 +43,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <iterator>
 #include <map>
 #include <mutex>
 #include <set>
@@ -468,6 +471,105 @@ namespace
         RunBackEvent(leaderAI, m, e, "fight_apart_end", extra);
     }
 
+    // The class's resurrection action in mod-playerbots' action context (its own target: the dead
+    // party member to resurrect); null for a class that has none out of combat.
+    char const* ResurrectionAction(Player* p)
+    {
+        switch (p->getClass())
+        {
+            case CLASS_PRIEST:  return "resurrection";
+            case CLASS_PALADIN: return "redemption";
+            case CLASS_SHAMAN:  return "ancestral spirit";
+            default:            return nullptr;
+        }
+    }
+
+    // The highest rank of its resurrection the bot knows (the ranks above are listed in rising order).
+    SpellInfo const* ResurrectionSpell(Player* p)
+    {
+        for (size_t i = std::size(kResurrectionSpells); i-- > 0;)
+            if (p->HasSpell(kResurrectionSpells[i]))
+                return sSpellMgr->GetSpellInfo(kResurrectionSpells[i]);
+        return nullptr;
+    }
+
+    // The fight is over: the leader tells a resurrecter of the party to cast on the dead bot now. The
+    // action runs the spell cast itself (not the "reach" step before it), so only a resurrecter that
+    // is in reach, not walking, out of combat, not casting and with the mana for it is asked; one that is
+    // drinking without the mana is left to drink. Every resurrecter is looked at: the first one whose
+    // own "party member to resurrect" is this bot gets the order. The first order is recorded.
+    void OrderResurrection(PlayerbotAI* leaderAI, Group* group, Player* m, DungeonRunBackEntry& e, uint32 mapId,
+                           bool partyInCombat, uint32 now)
+    {
+        using DungeonLeadKernel::RezOrderWhy;
+        if (partyInCombat)
+            return;
+        RezOrderWhy best = RezOrderWhy::NotItsTarget;
+        for (GroupReference* ref = group->GetFirstMember(); ref; ref = ref->next())
+        {
+            Player* p = ref->GetSource();
+            if (!p || p == m || !p->IsInWorld() || !p->IsAlive() || p->GetMapId() != mapId || !IsSessionBot(p) ||
+                !CanResurrect(p))
+                continue;
+            PlayerbotAI* ai = GET_PLAYERBOT_AI(p);
+            char const* action = ResurrectionAction(p);
+            SpellInfo const* spell = ResurrectionSpell(p);
+            if (!ai || !action || !spell)
+                continue;
+            DungeonLeadKernel::RezOrderFacts f;
+            f.partyInCombat = partyInCombat;
+            // Only the resurrecter's own target: with two dead, one at a time, and a dead real player,
+            // whom the party's healers choose first, is never put behind a bot.
+            f.ownTarget = ai->GetAiObjectContext()->GetValue<Unit*>("party member to resurrect")->Get() == m;
+            f.resurrecterInCombat = p->IsInCombat();
+            f.casting = p->IsNonMeleeSpellCast(false);
+            f.moving = p->isMoving();
+            f.orderedBefore = e.rezOrderTs != 0;
+            f.msSinceOrder = e.rezOrderTs ? getMSTimeDiff(e.rezOrderTs, now) : 0;
+            f.dist = p->GetDistance(m);
+            f.range = spell->GetMaxRange(true, p);
+            Powers const power = Powers(spell->PowerType);
+            f.manaEnough = int32(p->GetPower(power)) >= spell->CalcPowerCost(p, spell->GetSchoolMask());
+            RezOrderWhy const why = DungeonLeadKernel::RezOrderBlocked(f);
+            if (why != RezOrderWhy::None)
+            {
+                if (why > best)
+                    best = why;
+                continue;
+            }
+            bool const sitting = p->IsSitState();
+            e.rezOrderTs = now;
+            bool const accepted = ai->DoSpecificAction(action, Event(), /*silent*/ true);
+            if (!e.rezOrdered)
+            {
+                e.rezOrdered = true;
+                e.rezNoted = true;
+                RunBackEvent(leaderAI, m, e, "rez_order",
+                             DungeonLeadKernel::JsonLine()
+                                 .Str("resurrecter", p->GetName())
+                                 .Bool("ordered", true)
+                                 .Bool("accepted", accepted)
+                                 .Num("dist", f.dist)
+                                 .Bool("los", p->IsWithinLOSInMap(m))
+                                 .Num("mana_pct", p->GetPowerPct(power))
+                                 .Bool("sitting", sitting));
+            }
+            return;
+        }
+        e.rezWhy = best;
+    }
+
+    // The hold of a dead bot ends (released, revived by someone else, or a ghost) and no order was
+    // given: the one `rez_order` event of this death says why.
+    void NoteNoRezOrder(PlayerbotAI* leaderAI, Player* m, DungeonRunBackEntry& e)
+    {
+        if (!sDungeonLeadConfig.dungeonLeadRezOrder || e.rezNoted || e.phase != DungeonLeadKernel::RunBackPhase::Held)
+            return;
+        e.rezNoted = true;
+        RunBackEvent(leaderAI, m, e, "rez_order",
+                     DungeonLeadKernel::JsonLine().Bool("ordered", false).Str("why", DungeonLeadKernel::ToString(e.rezWhy)));
+    }
+
     // Progress bookkeeping of a walk toward a target `dist` away; returns the fallback verdict.
     WalkFallback Advance(DungeonRunBackEntry& e, float dist, uint32 now)
     {
@@ -775,9 +877,12 @@ void DungeonLead::RunBackMembers(PlayerbotAI* leaderAI, DungeonLeadState& st)
                         e.phase = RunBackPhase::Held;
                         RunBackEvent(leaderAI, m, e, "held", DungeonLeadKernel::JsonLine().Str("resurrecter", resurrecter));
                     }
+                    if (sDungeonLeadConfig.dungeonLeadRezOrder)
+                        OrderResurrection(leaderAI, group, m, e, st.mapId, partyInCombat, now);
                 }
                 else
                 {
+                    NoteNoRezOrder(leaderAI, m, e);
                     if (e.phase == RunBackPhase::Held)
                         e.phase = RunBackPhase::None;
                     if (m->GetSession() && RetryDue(e.retryTs, now))
@@ -787,6 +892,7 @@ void DungeonLead::RunBackMembers(PlayerbotAI* leaderAI, DungeonLeadState& st)
                 PublishGate(key, gate, now);
                 continue;
             }
+            NoteNoRezOrder(leaderAI, m, e);  // a ghost, whatever held it
             if (!onMap)
             {
                 // A ghost at an outdoor graveyard: walk to the dungeon's portal and step in.
@@ -909,6 +1015,7 @@ void DungeonLead::RunBackMembers(PlayerbotAI* leaderAI, DungeonLeadState& st)
             char const* how = e.phase == RunBackPhase::Held ? "resurrected"
                               : e.phase == RunBackPhase::None ? "corpse"
                               : e.teleported ? "teleport" : "portal";
+            NoteNoRezOrder(leaderAI, m, e);
             RunBackEvent(leaderAI, m, e, "revived", DungeonLeadKernel::JsonLine().Str("how", how));
             bool const inPlace = e.phase == RunBackPhase::Held || e.phase == RunBackPhase::None;
             if (inPlace || m == leader)

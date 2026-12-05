@@ -13,6 +13,7 @@ while the module is in alpha.
 ### Changed
 
 - While the session's player is dead within the leash the party holds where it stands: the leader no longer follows the corpse (which walked it on into the next pack, once up to a boss, while the player lay dead nearby), opens no pull and takes no route step, a fight that is running goes on, and the party says once in party chat why it waits. The hold ends when the player is up or with the 15 minutes of the absence wait, and does not apply to bot-only sessions, but does to a validation party with a simulated player; `player_hold` events record it.
+- A dead party bot held for a resurrection is brought back sooner: once the fight is over, the leader tells the party's resurrecter to cast on it (every few seconds until it is back or released; not into a fight, over a cast, to a bot that is walking, out of reach or lacks the mana for the spell, and never for a real player), instead of waiting until the healer gets to it on its own; a `rez_order` event says what was ordered or why not, and `AiPlayerbot.DungeonLead.RezOrder` (default 1) switches it off.
 
 ### Fixed
 
