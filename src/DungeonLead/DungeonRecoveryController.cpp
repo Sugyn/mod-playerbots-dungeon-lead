@@ -207,11 +207,11 @@ bool DungeonRecoveryController::Update(PlayerbotAI* botAI, DungeonPartySnapshot 
     // order to the leader - every bot straggler beyond the hard range, not only the one named - and
     // the leader waits. While a bot is on its way back the recovery holds: the walk has its own
     // bound and its teleport fallback, so the recovery's clocks restart instead of escalating.
-    // A bot that keeps falling behind is not walked back for ever: past kMaxStragglerBrought fallback
-    // teleports the recovery runs its course and ends the run (below).
+    // A bot that keeps falling behind is not walked back for ever: once it was brought to the leader
+    // kMaxStragglerBroughtPerStep times on one route step, or kMaxStragglerBroughtPerRun times in the
+    // run, the recovery runs its course and ends the run (below).
     auto const broughtOften = [&st](Player* p) {
-        auto const it = st.stragglerBrought.find(p->GetGUID().GetRawValue());
-        return it != st.stragglerBrought.end() && it->second >= DungeonLeadKernel::kMaxStragglerBrought;
+        return DungeonLead::StragglerLimitOf(st, p->GetGUID().GetRawValue()) != DungeonLeadKernel::StragglerLimit::None;
     };
     // (Not for a bot walking back after a death: that walk has its own bound and its own count of
     // deaths, and the bring history of its time as a straggler says nothing about it.)
@@ -285,12 +285,9 @@ bool DungeonRecoveryController::Update(PlayerbotAI* botAI, DungeonPartySnapshot 
     }
     // The same bot brought to the leader again and again is not going to stay: give up instead of
     // looping (the run's own timeout is the only other bound).
-    if (step == RecoveryStep::Escalate && observed == RecoveryReason::PartyFragmented && who && IsBotMember(who))
-    {
-        auto const it = st.stragglerBrought.find(who->GetGUID().GetRawValue());
-        if (it != st.stragglerBrought.end() && it->second >= DungeonLeadKernel::kMaxStragglerBrought)
-            step = RecoveryStep::Abort;
-    }
+    if (step == RecoveryStep::Escalate && observed == RecoveryReason::PartyFragmented && who && IsBotMember(who) &&
+        broughtOften(who))
+        step = RecoveryStep::Abort;
     bool const newStep = step != st.recovery.step;
     st.recovery.step = step;
 
@@ -382,7 +379,7 @@ bool DungeonRecoveryController::Update(PlayerbotAI* botAI, DungeonPartySnapshot 
             {
                 detail += " action=brought_to_leader";
                 if (observed == RecoveryReason::PartyFragmented)
-                    ++st.stragglerBrought[who->GetGUID().GetRawValue()];
+                    DungeonLead::NoteStragglerBrought(st, who->GetGUID().GetRawValue());
                 // A living bot outside the leader's map has no walk back; a straggler gets here only
                 // after its walk orders: the fallback, with its reason.
                 DungeonLead::TeleportMember(botAI, who, bot->GetMapId(), bot->GetPositionX(), bot->GetPositionY(),
@@ -418,10 +415,21 @@ bool DungeonRecoveryController::Update(PlayerbotAI* botAI, DungeonPartySnapshot 
                                        (who ? who->GetName() : "-");
             LOG_ERROR("playerbots.dungeonlead", "[DungeonLead] {} recovery failed ({}) - stopping the run (run={})",
                       bot->GetName(), detail, st.runId);
+            // A bot brought to the leader again and again is the party that cannot be kept together,
+            // not a missing player.
+            DungeonLeadKernel::StragglerLimit const limit =
+                observed == RecoveryReason::PartyFragmented && who && IsBotMember(who)
+                    ? DungeonLead::StragglerLimitOf(st, who->GetGUID().GetRawValue())
+                    : DungeonLeadKernel::StragglerLimit::None;
+            DungeonLeadKernel::StragglerBrought brought;
+            if (who)
+                if (auto const it = st.stragglerBrought.find(who->GetGUID().GetRawValue()); it != st.stragglerBrought.end())
+                    brought = it->second;
             st.outcome = DungeonRunOutcome::Failed;
             st.failureDomain = DungeonFailureDomain::Recovery;
             st.failureReason = observed == RecoveryReason::LeadershipLost ? DungeonFailureReason::InternalInvariant
-                                                                           : DungeonFailureReason::PlayerMissing;
+                               : limit != DungeonLeadKernel::StragglerLimit::None ? DungeonFailureReason::StragglerLimit
+                                                                                   : DungeonFailureReason::PlayerMissing;
             DungeonLead::RecordEvent(botAI, "recovery_failed", detail,
                                      DungeonLeadKernel::JsonLine()
                                          .Str("reason", DungeonLeadKernel::ToString(observed))
@@ -430,6 +438,9 @@ bool DungeonRecoveryController::Update(PlayerbotAI* botAI, DungeonPartySnapshot 
                                          .Str("why", DungeonLeadKernel::ToString(st.recovery.absence.cause))
                                          .Num("away_ms", DungeonLeadKernel::PlayerAbsentMs(st.recovery, now))
                                          .Num("bound_ms", waitsForPlayer ? DungeonLeadKernel::kPlayerWaitMaxMs : uint32_t(0))
+                                         .Str("straggler_limit", DungeonLeadKernel::ToString(limit))
+                                         .Num("brought_step", DungeonLeadKernel::StragglerBroughtOnStep(brought, st.stepIndex))
+                                         .Num("brought_run", brought.inRun)
                                          .Done());
             DungeonLead::RecordRunSummary(botAI, "recovery_failed");
             botAI->TellMasterNoFacing("Dungeon lead: can't recover (" + detail + "), stopping");

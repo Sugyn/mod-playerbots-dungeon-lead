@@ -134,7 +134,14 @@ def _alert_findings(m):
         if a["kind"] == "unexpected_teleport":
             out.append(_finding("TELEPORT", "Unexpected teleport", [a["text"]], None, None, [], a["run_ms"]))
         elif a["kind"] == "recovery_failed":
-            out.append(_finding("RECOVERY", "Recovery failed", [a["text"]], None, None, [], a["run_ms"]))
+            if m["result"].get("failure_reason") == "straggler_limit":
+                # the run ended by the straggler limit, not by a missing player
+                out.append(_finding("RECOVERY", "Recovery failed: a bot kept falling behind", [a["text"]],
+                                    "a party bot was brought to the leader again and again (the limit per route step "
+                                    "or per run, straggler_limit) - the party could not be kept together",
+                                    "HIGH", [], a["run_ms"]))
+            else:
+                out.append(_finding("RECOVERY", "Recovery failed", [a["text"]], None, None, [], a["run_ms"]))
         elif a["kind"] == "leadership_failed":
             out.append(_finding("LEADERSHIP", "Leadership failed", [a["text"]], None, None, [], a["run_ms"]))
         elif a["kind"] == "telemetry_dropped":
@@ -193,6 +200,11 @@ def verdict(m, campaign_result=None):
     for k in ("telemetry_dropped", "unexpected_teleport", "recovery_failed"):
         if k in kinds:
             unhealthy.append(k)
+    # The route was ended by its bounds (member_bound, held_bound), not because the party was done: not
+    # a clean run, and no evidence for Verified.
+    for a in m["alerts"]:
+        if a["kind"] == "route_end_early":
+            unhealthy.append("route_end_early_" + a["text"])
     if mandatory_failed:
         unhealthy.append("mandatory_objective_failed")
     if res["terminal_event"] == "leader_disconnected":

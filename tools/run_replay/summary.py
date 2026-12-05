@@ -207,8 +207,9 @@ def aggregate(rows):
     rb = [r["run_back"] for r in done if r.get("run_back") is not None]
     if rb:
         out["run_back"] = {"runs_with_evidence": len(rb)}
-        for k in ("held", "resurrected", "released", "walked_to_portal", "walk_orders", "rejoined_walking", "fallbacks"):
-            out["run_back"][k] = sum(x[k] for x in rb)
+        for k in ("held", "resurrected", "released", "walked_to_portal", "walk_orders", "rejoined_walking", "fallbacks",
+                  "fallbacks_to_leader", "fallbacks_to_entrance"):
+            out["run_back"][k] = sum(x.get(k, 0) for x in rb)
         backs = [x["back_ms_max"] for x in rb if x.get("back_ms_max") is not None]
         out["run_back"]["back_s_max"] = round(max(backs) / 1000.0, 1) if backs else None
     else:

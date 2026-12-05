@@ -125,6 +125,17 @@ class ReconstructTest(unittest.TestCase):
         b = json.dumps(model.reconstruct(synthetic()), sort_keys=True)
         self.assertEqual(a, b)
 
+    def test_route_end_from_the_guard_pass_is_on_the_timeline(self):
+        r = Run()
+        r.ev(0, "start")
+        r.ev(5000, "route_end_early", {"why": "member_bound", "state": "recovery", "since_ms": 181000, "held_ms": 0,
+                                       "waiting": "Rinor", "skipped": ""})
+        r.ev(5001, "route_complete", {"detail": "0 skipped"}, outcome="complete")
+        m = model.reconstruct(r.events)
+        texts = [t["text"] for t in m["timeline"] if t["text"].startswith("route_end_early")]
+        self.assertEqual(texts, ["route_end_early (member_bound) 181 s after the last mandatory step, "
+                                 "still on its way back: Rinor"])
+
 
 class AnalyzeTest(unittest.TestCase):
     def test_wipe_with_adds_is_classified_from_facts(self):
@@ -205,6 +216,40 @@ class AnalyzeTest(unittest.TestCase):
         svg = report.map_svg(m, planned=[])
         self.assertTrue(svg.startswith("<svg") and svg.rstrip().endswith("</svg>"))
         self.assertIn("F1", svg)
+
+    def test_a_route_ended_by_its_bounds_is_not_clean(self):
+        from tools.run_replay import status
+        for why, flagged in (("member_bound", True), ("held_bound", True), ("clear", False)):
+            r = Run()
+            r.ev(0, "start")
+            r.ev(5000, "route_end_early", {"why": why, "state": "recovery", "since_ms": 181000, "held_ms": 0})
+            r.ev(5001, "route_complete", {"detail": "0 skipped"}, outcome="complete")
+            v = analyze_run.verdict(model.reconstruct(r.events))
+            self.assertEqual(f"route_end_early_{why}" in v["unhealthy"], flagged, why)
+            self.assertEqual(v["health"] == "unhealthy", flagged, why)
+            row = {"run_id": "1", "build": "a", "profile": "p", "result": v["result"], "health": v["health"],
+                   "started_at": "t"}
+            self.assertEqual(status.verified([row, dict(row, run_id="2")]) is None, flagged, why)
+
+    def test_straggler_limit_is_not_a_missing_player(self):
+        r = Run()
+        r.ev(0, "start")
+        r.ev(5000, "recovery_failed", {"detail": "party_fragmented member=Gablo", "reason": "party_fragmented",
+                                       "member": "Gablo", "straggler_limit": "step", "brought_step": 3, "brought_run": 5})
+        r.events[-1]["outcome"] = {"outcome": "failed", "failure_domain": "recovery", "failure_reason": "straggler_limit"}
+        m = model.reconstruct(r.events)
+        self.assertEqual(m["result"]["failure_reason"], "straggler_limit")
+        (f,) = [x for x in analyze_run.failures(m)["findings"] if x["classification"] == "RECOVERY"]
+        self.assertIn("kept falling behind", f["title"])
+        self.assertIn("straggler_limit", f["probable_cause"])
+        self.assertIn("recovery_failed", analyze_run.verdict(m)["unhealthy"])
+        # any other reason keeps the plain finding
+        r2 = Run()
+        r2.ev(0, "start")
+        r2.ev(5000, "recovery_failed", {"detail": "master_unavailable member=-", "reason": "master_unavailable"})
+        r2.events[-1]["outcome"] = {"outcome": "failed", "failure_domain": "recovery", "failure_reason": "player_missing"}
+        (g,) = [x for x in analyze_run.failures(model.reconstruct(r2.events))["findings"] if x["classification"] == "RECOVERY"]
+        self.assertEqual(g["title"], "Recovery failed")
 
 
 class CompareTest(unittest.TestCase):
@@ -630,6 +675,23 @@ class TeleportTest(unittest.TestCase):
                                              "rejoined_walking", "fallbacks", "back_ms_max")},
                          {"held": 1, "resurrected": 1, "released": 1, "walked_to_portal": 1, "walk_orders": 1,
                           "rejoined_walking": 1, "fallbacks": 1, "back_ms_max": 89000})
+
+    def test_a_ghost_brought_to_the_leader(self):
+        r = Run()
+        r.ev(0, "start")
+        r.ev(1000, "run_back", {"phase": "released", "who": "Izl", "ms": 0})
+        r.ev(40000, "run_back", {"phase": "fallback", "who": "Izl", "reason": "time_limit", "to": "leader", "ms": 39000})
+        r.ev(40000, "member_teleport", {"who": "Izl", "context": "ghost", "reason": "time_limit"})
+        r.ev(41000, "run_back", {"phase": "fallback", "who": "Nob", "reason": "other_map", "to": "entrance", "ms": 3000})
+        r.ev(41000, "member_teleport", {"who": "Nob", "context": "run_back", "reason": "other_map"})
+        r.ev(50000, "run_back", {"phase": "fallback", "who": "Ogan", "straggler": True, "reason": "stuck", "ms": 3000})
+        m = model.reconstruct(r.events)
+        tp = m["metrics"]["teleports"]
+        self.assertEqual((tp["member_to_leader"], tp["wipe_recovery"]), (1, 1),
+                         "a ghost put beside the leader is a bring to the leader, one put at the entrance is not")
+        self.assertEqual(tp["fallback_reasons"], {"time_limit": 1, "other_map": 1})
+        rb = m["metrics"]["run_back"]
+        self.assertEqual((rb["fallbacks"], rb["fallbacks_to_leader"], rb["fallbacks_to_entrance"]), (3, 1, 1))
 
     def test_run_back_unknown_before_it_existed(self):
         self.assertIsNone(metrics_of_synthetic()["run_back"])

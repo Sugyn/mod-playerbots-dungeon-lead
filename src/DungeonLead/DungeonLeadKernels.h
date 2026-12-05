@@ -555,6 +555,15 @@ namespace DungeonLeadKernel
         return false;
     }
 
+    // A member other than the leader is dead (a ghost included), wherever it is.
+    inline bool AnyMemberDead(PartyFacts const& f)
+    {
+        for (PartyMemberFacts const& m : f.members)
+            if (!m.isSelf && !m.alive)
+                return true;
+        return false;
+    }
+
     // ---------------------------------------------------------------------------------------
     // Together for a fight: a member cut off from the leader near an enemy
     // ---------------------------------------------------------------------------------------
@@ -1765,6 +1774,146 @@ namespace DungeonLeadKernel
     }
 
     // ---------------------------------------------------------------------------------------
+    // Route end
+    // ---------------------------------------------------------------------------------------
+    //
+    // The route walk ends the route when no step is left (every one done or passed over). It only
+    // runs while the party is ready to walk, so a member that is dead or on its way back held the
+    // end for as long as that lasted - for ever when the way back kept failing. The guard pass asks
+    // as well: the route ends once its last mandatory step is done, the party is not in a fight and
+    // the leader is up, and
+    //  - nothing else is left to do, and no bot is on its way back (RunBackAny): at once;
+    //  - nothing else is left, a bot is still on its way back: when kRouteEndMemberWaitMs have
+    //    passed since the last mandatory step was done (the dead are given their run back first);
+    //  - optional steps are left to walk (a rare, an event): when the party has been held from
+    //    walking them (waiting, in a recovery, between two fights) for kRouteEndHeldMaxMs in all, the
+    //    time spent in fights and walking not counted. The steps left are skipped, as optional steps.
+    constexpr uint32_t kRouteEndMemberWaitMs = 180000;
+    constexpr uint32_t kRouteEndHeldMaxMs = 600000;
+    // A pass that finds the party held adds at most this much (a stalled guard pass adds no more).
+    constexpr uint32_t kRouteEndHeldPassMaxMs = 5000;
+
+    enum class RouteEndWhy : uint8_t
+    {
+        None,         // not yet
+        Clear,        // nothing left to do, nobody on the way back
+        MemberBound,  // nothing left to do; the wait for the bots on their way back is over
+        HeldBound,    // optional steps left, held from walking them for too long
+    };
+
+    inline char const* ToString(RouteEndWhy w)
+    {
+        switch (w)
+        {
+            case RouteEndWhy::None:        return "none";
+            case RouteEndWhy::Clear:       return "clear";
+            case RouteEndWhy::MemberBound: return "member_bound";
+            case RouteEndWhy::HeldBound:   return "held_bound";
+        }
+        return "?";
+    }
+
+    struct RouteEndFacts
+    {
+        bool mandatoryLeft = true;     // a mandatory step is not done yet
+        bool optionalLeft = false;     // a walkable optional step is not done yet
+        bool leaderAlive = true;
+        bool leaderLeading = true;     // the leader has the session's lead and the route is not paused
+        bool anyInCombat = false;
+        bool membersBack = false;      // a bot is dead or walking back to the party (still held for)
+        uint32_t msSinceMandatoryDone = 0;
+        uint32_t msHeld = 0;           // held from walking, summed (see kRouteEndHeldMaxMs)
+    };
+
+    inline RouteEndWhy DecideRouteEnd(RouteEndFacts const& f)
+    {
+        if (f.mandatoryLeft || !f.leaderAlive || !f.leaderLeading || f.anyInCombat)
+            return RouteEndWhy::None;
+        if (f.optionalLeft)
+            return f.msHeld >= kRouteEndHeldMaxMs ? RouteEndWhy::HeldBound : RouteEndWhy::None;
+        if (!f.membersBack)
+            return RouteEndWhy::Clear;
+        return f.msSinceMandatoryDone >= kRouteEndMemberWaitMs ? RouteEndWhy::MemberBound : RouteEndWhy::None;
+    }
+
+    // The states in which the party is held from walking on (and not fighting): the time the
+    // route-end bound counts.
+    inline bool RouteEndHeldState(LeadState s)
+    {
+        return s == LeadState::WaitingReady || s == LeadState::PostCombat || s == LeadState::Recovery;
+    }
+
+    // What is left of the route from the current step on: one entry per step, `passed` as the route
+    // walk passes a step without walking it. A mandatory step not passed keeps the route going; of the
+    // optional ones only those with content count (a path anchor is navigation, nothing to skip or
+    // to name).
+    struct RouteStepFacts
+    {
+        bool passed = false;
+        bool mandatory = false;
+        bool pathAnchor = false;
+    };
+
+    struct RouteTail
+    {
+        bool mandatoryLeft = false;
+        std::vector<size_t> optional;  // indexes of the optional steps with content still to walk
+    };
+
+    inline RouteTail ClassifyRouteTail(std::vector<RouteStepFacts> const& steps, size_t from)
+    {
+        RouteTail t;
+        for (size_t i = from; i < steps.size(); ++i)
+        {
+            RouteStepFacts const& s = steps[i];
+            if (s.passed)
+                continue;
+            if (s.mandatory)
+                t.mandatoryLeft = true;
+            else if (!s.pathAnchor)
+                t.optional.push_back(i);
+        }
+        return t;
+    }
+
+    // The clocks of the route end: since when no mandatory step is left (0 = one is), the time the
+    // party was held from walking since then, and the last pass. A mandatory step left (a wipe's
+    // checkpoint put one back) starts them over; a pass adds at most kRouteEndHeldPassMaxMs, and only
+    // in a held state, so a long gap between two passes is not ten minutes of waiting.
+    struct RouteEndClock
+    {
+        uint32_t since = 0;
+        uint32_t heldMs = 0;
+        uint32_t passTs = 0;
+    };
+
+    inline void ObserveRouteEnd(RouteEndClock& c, bool mandatoryLeft, bool heldState, uint32_t now)
+    {
+        if (mandatoryLeft)
+        {
+            c = RouteEndClock();
+            return;
+        }
+        if (!c.since)
+        {
+            c.since = now ? now : 1;
+            c.passTs = now;
+        }
+        uint32_t const passMs = std::min(uint32_t(now - c.passTs), kRouteEndHeldPassMaxMs);
+        c.passTs = now;
+        if (heldState)
+            c.heldMs += passMs;
+    }
+
+    // A bot is dead or on its way back, or the real player is missing: the end waits (a bounded time)
+    // for them. `runBackActive` alone is not enough: it is empty with the run back off and for a bot
+    // given up on, which is still dead.
+    inline bool RouteEndMembersBack(bool runBackActive, bool anyMemberDead, bool playerMissing)
+    {
+        return runBackActive || anyMemberDead || playerMissing;
+    }
+
+    // ---------------------------------------------------------------------------------------
     // Pack state (the enemy group a Pull/Boss/Interaction route node is about)
     // ---------------------------------------------------------------------------------------
     //
@@ -2649,8 +2798,8 @@ namespace DungeonLeadKernel
         }
         // A recovery that got as far as the escalation and cleared did its job (the straggler was
         // brought); the same problem again is a new one with fresh windows, not the old clocks run
-        // on - they would be long past the abort mark. Repeats are bounded by kMaxStragglerBrought
-        // instead.
+        // on - they would be long past the abort mark. Repeats are bounded by the straggler limits
+        // (StragglerLimitHit) instead.
         bool const relapse = RelapseContinuesEpisode(observed) && t.reason == RecoveryReason::None &&
                              t.clearedReason == observed && t.clearedStep != RecoveryStep::Escalate &&
                              t.clearedSubject == subject && uint32_t(now - t.clearedAt) < kRecoveryRelapseMs;
@@ -2675,8 +2824,62 @@ namespace DungeonLeadKernel
         return true;
     }
 
-    // How often one bot is brought to the leader before the run gives up on keeping the party together.
-    constexpr uint8_t kMaxStragglerBrought = 3;
+    // How often one bot is brought to the leader before the run gives up on keeping the party together:
+    // on one route step (a bot that cannot follow past one spot), and in the whole run (a hard bound
+    // that route progress does not reset, clearly above what the steps of a long dungeon add up to).
+    constexpr uint32_t kMaxStragglerBroughtPerStep = 3;
+    constexpr uint32_t kMaxStragglerBroughtPerRun = 12;
+
+    // One bot's bring-to-the-leader count: `step` is the route step `onStep` counts for, `inRun` all
+    // of them. Route progress (another step) starts the step's count over; the run's never restarts.
+    struct StragglerBrought
+    {
+        uint32_t step = 0;
+        uint32_t onStep = 0;
+        uint32_t inRun = 0;
+    };
+
+    inline void CountStragglerBrought(StragglerBrought& c, uint32_t currentStep)
+    {
+        if (c.onStep && c.step != currentStep)
+            c.onStep = 0;
+        c.step = currentStep;
+        ++c.onStep;
+        ++c.inRun;
+    }
+
+    // The count of the step the party is on now (a count made on another step is not this step's).
+    inline uint32_t StragglerBroughtOnStep(StragglerBrought const& c, uint32_t currentStep)
+    {
+        return c.step == currentStep ? c.onStep : 0;
+    }
+
+    enum class StragglerLimit : uint8_t
+    {
+        None,
+        Step,  // brought kMaxStragglerBroughtPerStep times on this step
+        Run,   // brought kMaxStragglerBroughtPerRun times in the run
+    };
+
+    inline char const* ToString(StragglerLimit l)
+    {
+        switch (l)
+        {
+            case StragglerLimit::None: return "none";
+            case StragglerLimit::Step: return "step";
+            case StragglerLimit::Run:  return "run";
+        }
+        return "?";
+    }
+
+    inline StragglerLimit StragglerLimitHit(StragglerBrought const& c, uint32_t currentStep)
+    {
+        if (c.inRun >= kMaxStragglerBroughtPerRun)
+            return StragglerLimit::Run;
+        if (StragglerBroughtOnStep(c, currentStep) >= kMaxStragglerBroughtPerStep)
+            return StragglerLimit::Step;
+        return StragglerLimit::None;
+    }
 
     // A straggler that has not moved for this long is stuck, not slow: walking back to it only
     // ends the recovery as soon as the leader is near, and the walk on makes it fall behind again.
@@ -3935,11 +4138,15 @@ namespace DungeonLeadKernel
     // Close enough to the portal to step in.
     constexpr float kPortalReachYd = 5.0f;
 
-    inline uint32_t WalkLimitMs(float distance, float speed, uint32_t maxMs)
+    // A ghost's way from an outdoor graveyard to a portal runs far round the straight line (down a
+    // ravine's ramp, along a cliff to its foot): a larger detour factor for it.
+    constexpr float kGhostDetourFactor = 3.0f;
+
+    inline uint32_t WalkLimitMs(float distance, float speed, uint32_t maxMs, float detourFactor = kWalkDetourFactor)
     {
         if (speed <= 0.1f)
             return maxMs;
-        double const ms = double(distance) * kWalkDetourFactor / speed * 1000.0 + kWalkSlackMs;
+        double const ms = double(distance) * detourFactor / speed * 1000.0 + kWalkSlackMs;
         if (ms < kRunBackMinMs)
             return kRunBackMinMs;
         return ms > maxMs ? maxMs : uint32_t(ms);
@@ -3989,6 +4196,75 @@ namespace DungeonLeadKernel
         if (f.limitMs && f.msWalking >= f.limitMs)
             return WalkFallback::TimeLimit;
         return WalkFallback::None;
+    }
+
+    // A ghost's walk to a portal outdoors is measured by the ground it covers as well as by the straight
+    // line to the portal: the way to a portal in a ravine or on a plateau first leads away from it
+    // (to a ramp, round a cliff), so a walk that is under way is no walk that makes no progress. The
+    // ground is counted in cells; a walk gets credit for entering a cell it has not been in, so a
+    // walker that stands, or goes back and forth over ground it has covered, still runs out of time
+    // after kWalkProgressMs.
+    constexpr float kWalkExploreCellYd = 16.0f;
+    constexpr float kWalkExploreBandYd = 24.0f;   // floors above one another count apart
+    constexpr size_t kWalkExploreMaxCells = 512;  // the memory of one walk is bounded
+
+    inline int64_t WalkCell(float x, float y, float z)
+    {
+        auto const index = [](float v, float size) { return int64_t(std::floor(v / size)) & 0xFFFFF; };
+        return (index(x, kWalkExploreCellYd) << 40) | (index(y, kWalkExploreCellYd) << 20) |
+               index(z, kWalkExploreBandYd);
+    }
+
+    // Records the cell `cells` (sorted) holds for this position; true when the walk has not been in it.
+    inline bool WalkExplores(std::vector<int64_t>& cells, float x, float y, float z)
+    {
+        int64_t const cell = WalkCell(x, y, z);
+        auto const at = std::lower_bound(cells.begin(), cells.end(), cell);
+        if (at != cells.end() && *at == cell)
+            return false;
+        if (cells.size() >= kWalkExploreMaxCells)
+            return false;
+        cells.insert(at, cell);
+        return true;
+    }
+
+    // Where a ghost whose walk to the portal failed goes: next to the leader (the instance revives a
+    // ghost whose corpse lies in it, wherever it enters), so that it does not walk the dungeon alone
+    // from the entrance; to the entrance when the leader is not there to be brought to (dead, on the
+    // way back after a wipe: the party gathers at the entrance then); and not while the party is in a
+    // fight or a pull is under way, which it would be dropped into (it waits where it is, a ghost is safe there).
+    enum class GhostFallback : uint8_t
+    {
+        Hold,
+        Leader,
+        Entrance,
+    };
+
+    inline char const* ToString(GhostFallback g)
+    {
+        switch (g)
+        {
+            case GhostFallback::Hold:     return "hold";
+            case GhostFallback::Leader:   return "leader";
+            case GhostFallback::Entrance: return "entrance";
+        }
+        return "?";
+    }
+
+    inline GhostFallback GhostFallbackTarget(bool leaderAlive, bool leaderOnDungeonMap, bool partyInCombat,
+                                             bool pullUnderWay)
+    {
+        if (!leaderAlive || !leaderOnDungeonMap)
+            return GhostFallback::Entrance;
+        return partyInCombat || pullUnderWay ? GhostFallback::Hold : GhostFallback::Leader;
+    }
+
+    // A pull is on its way (attack ordered, fight not established; the boss preparation): a bot put
+    // beside the leader now would be dropped into the fight about to start.
+    inline bool PullUnderWay(PullState pull, LeadState state)
+    {
+        return pull == PullState::Initiating || pull == PullState::Establishing || state == LeadState::Pulling ||
+               state == LeadState::BossPrep;
     }
 
     // A bot that dies on its way back to the party - walking alone from the entrance through mobs

@@ -456,7 +456,7 @@ class _Builder:
             p = e["payload"]
             out.append({"run_ms": e["run_ms"], "phase": p.get("phase"), "who": p.get("who"),
                         "straggler": bool(p.get("straggler")), "ms": p.get("ms"), "how": p.get("how"),
-                        "reason": p.get("reason")})
+                        "reason": p.get("reason"), "to": p.get("to")})
         return out
 
     def cc_marks(self):
@@ -664,6 +664,9 @@ class _Builder:
         for e in self.events:
             if e["event_type"] in kinds:
                 self.alert(e, e["event_type"], e["payload"].get("detail", ""))
+            elif e["event_type"] == "route_end_early" and e["payload"].get("why") != "clear":
+                # the route ended with a bot still on its way back, or optional steps skipped: text = why
+                self.alert(e, "route_end_early", str(e["payload"].get("why")))
 
     def result(self):
         last = self.events[-1]
@@ -696,6 +699,11 @@ class _Builder:
                 self.note(e, "route" if t != "stop" else "run", f"{t}: {p.get('detail', '')}")
             elif t == "objective_absent":
                 self.note(e, "route", f"objective_absent: {p.get('name')} is not in the instance - passed")
+            elif t == "route_end_early":
+                waiting = f", still on its way back: {p['waiting']}" if p.get("waiting") else ""
+                skipped = f", optional steps skipped: {p['skipped']}" if p.get("skipped") else ""
+                self.note(e, "route", f"route_end_early ({p.get('why')}) {(p.get('since_ms') or 0) // 1000} s after the "
+                                      f"last mandatory step{waiting}{skipped}")
             elif t == "leader_disconnected":
                 self.note(e, "run", f"Leader left the world ({p.get('how')}) in {p.get('last_state')} - run ended")
         for f in fights:

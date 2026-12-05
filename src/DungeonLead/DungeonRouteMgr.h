@@ -129,7 +129,10 @@ enum class DungeonFailureReason : uint8
     SessionStalled,
     // The leader bot left the world mid-run (logged out, or out of the world past the limit):
     // the session is closed out from the guard pass, with no AI left to stop it.
-    LeaderDisconnected
+    LeaderDisconnected,
+    // A party bot was brought to the leader again and again (DungeonLeadKernel::StragglerLimitHit):
+    // the party cannot be kept together.
+    StragglerLimit
 };
 
 char const* ToString(DungeonRunOutcome v);
@@ -218,6 +221,7 @@ struct DungeonRunBackEntry
     uint32 wayTs = 0;         // its way to the leader, measured for that test (without sight only), when
     float way = -1.f;
     bool teleported = false;  // the fallback brought it
+    bool toLeader = false;    // ... to the leader (not to the entrance)
     bool dead = false;        // the bot is dead (a ghost included); the time-since-death bound is for these
     bool gaveUp = false;      // dead past every bound of its own: no longer held for (until it is alive)
     uint32 diedTs = 0;        // death (or the straggler's walk order)
@@ -241,6 +245,7 @@ struct DungeonRunBackEntry
     uint32 legs = 0;          // legs walked
     uint32 pauseTs = 0;       // last pass the walk was held up by a combat flag no enemy backs (0 = not held)
     uint32 pausedMs = 0;      // how long it has been held up so (DungeonLeadKernel::kRunBackPauseCapMs)
+    std::vector<int64_t> explored;  // the ground a ghost's walk to the portal has covered (DungeonLeadKernel::WalkExplores)
 };
 
 // Deaths of one bot on its way back to the party (DungeonLeadKernel::CountRejoinDeath).
@@ -308,6 +313,9 @@ struct DungeonLeadState
                                 // visible, not just milestone events (reached/stuck/mark).
     bool noRouteTold = false;
     bool doneTold = false;
+    // The route's end asked from the guard pass (DungeonLead::CheckRouteEnd): since when no mandatory
+    // step is left (0 = one is), the time the party was held from walking since then, the last pass.
+    DungeonLeadKernel::RouteEndClock routeEnd;
     uint32 lastWaitLogTs = 0;
     // The session's player is dead within the leash and the party holds for it (HoldForPlayer): read
     // by the strategy's multiplier, which keeps the leader from following the corpse.
@@ -412,7 +420,7 @@ struct DungeonLeadState
     }
     uint32 walkBlockedSince = 0;    // Travelling, but the leader's combat flag keeps the walk idle
     uint32 walkBlockedReportTs = 0; // last walk_blocked event (0 = none in this episode)
-    std::map<uint64, uint8> stragglerBrought;  // times each bot was brought to the leader (recovery escalation)
+    std::map<uint64, DungeonLeadKernel::StragglerBrought> stragglerBrought;  // times each bot was brought to the leader
     std::map<uint64, DungeonRunBackEntry> runBack;  // party bots on their way back, by guid
     std::map<uint64, DungeonRejoinDeaths> rejoinDeaths;  // deaths on the way back, by guid
     uint32 partyOutOfCombatSince = 0;               // the party's last fight ended (0 = in a fight)
@@ -568,6 +576,7 @@ struct DungeonLeadState
         lastPathLogTs = 0;
         noRouteTold = false;
         doneTold = false;
+        routeEnd = DungeonLeadKernel::RouteEndClock();
         lastWaitLogTs = 0;
         farFromMasterTold = false;
         spreadOffenderTold.clear();

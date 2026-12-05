@@ -117,6 +117,16 @@ from it a requirement:
   advances past them silently.
 - **Optional**: skipped after its first failed round, and recorded as skipped.
 
+The route ends when no step is left. The leader's walk finds that only while the party is ready to
+walk, so the guard pass asks as well: once the last mandatory step is done, the party is not in a fight and
+the leader is up, the route ends at once when nothing else is left and nobody is on the way back, three
+minutes after the last mandatory step when a bot is still dead or on its way back (or a player is missing), and, with optional steps
+left to walk, when the party has been held from walking them for ten minutes in all (they are skipped).
+A session nobody holds for a player (a test, the canary, the dungeon queue) is then stopped and a bot
+that is still dead comes back on its own (mod-playerbots' release and corpse run, free inside the
+dungeon); a session a player started goes on holding and its run back goes on. No bot is moved by the
+end (`route_end_early`).
+
 A pack step advances only when its pack is observed cleared, never because the tank reached a
 coordinate. A trash row is satisfied by its own group. The group is known dead when a corpse that
 spawned at the row, or a remembered kill there, shows it and no unit of the entry that spawned at the
@@ -153,7 +163,12 @@ once the fight is over the leader orders the resurrecter to cast on it - only a 
 own target it is, that is in reach, standing still, out of combat, not casting and has the mana, every
 6 s until it is back or released; a dead real player is not part of this),
 otherwise the bot releases, walks as a ghost from the graveyard to the dungeon's portal, steps in
-and walks to the party; a straggler gets a walk order to the leader, who waits. A teleport is the
+and walks to the party; a straggler gets a walk order to the leader, who waits. The ghost's walk is
+judged by the ground it covers as well as by the straight line to the portal (the way to a portal in a
+ravine or on a plateau first leads away from it), with a larger time limit; when it fails anyway the
+ghost is put beside the leader, which revives it (the instance revives a ghost whose corpse lies in
+it, wherever it enters), not at the entrance to walk the dungeon alone - at the entrance only when
+the leader is dead or not in the dungeon, and not into a fight or a pull that is under way (it waits where it is). A teleport is the
 fallback of a walk that failed within its bound or was held up for a minute by a combat flag no
 enemy backs, the replacement of a walk that has already killed the bot twice (see below), or it
 takes a bot out of its fight with an enemy the session leaves out of its combat rule
@@ -166,7 +181,9 @@ it nor the party is in a fight, instead of walked a third time (`member_teleport
 back within that time is a bring as well, also after one. A dead bot that stays dead past all its
 bounds together is no longer waited for. And the fight of a bot walking back after a death
 farther from the leader than the hard range does not hold the party in combat (for up to 5 minutes
-from its first such fight): the party waits for the member in a recovery. The leader's
+from its first such fight): the party waits for the member in a recovery. Each bot is brought to the leader at most three times on one route step and twelve times in a run
+(route progress starts the step's count over, never the run's); past either the recovery runs its
+course and ends the run as `straggler_limit`, not as a missing player. The leader's
 own death is `WipeRecovery`. The route resumes after the last checkpoint confirmed
 safe, so nothing that was only passed over stays skipped because of a wipe.
 
@@ -265,7 +282,8 @@ after checking the facts again.
 
 A session is started in the world thread only (the chat requests, the automatic starts, the
 validation tools). It can still be ended from the leader's own AI tick: the route walk ends a session
-it finds finished or failed (route end, objective failure, wipe give-up, left the instance). That
+it finds finished or failed (route end, objective failure, wipe give-up, left the instance); the guard pass
+can end one at the route end too (the world thread, after the map updates). That
 tick is asked its verdict once per world tick.
 
 The guard pass, the controllers that act on several bots and

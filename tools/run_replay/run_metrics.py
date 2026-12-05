@@ -97,6 +97,9 @@ def run_back(m):
             "walk_orders": sum(1 for x in rb if x["phase"] == "walk_order"),
             "rejoined_walking": sum(1 for x in rejoined if x.get("how") == "walk"),
             "fallbacks": sum(1 for x in rb if x["phase"] == "fallback"),
+            # of a bot outside the dungeon whose walk to the portal failed: brought to the leader / to the entrance
+            "fallbacks_to_leader": sum(1 for x in rb if x["phase"] == "fallback" and x.get("to") == "leader"),
+            "fallbacks_to_entrance": sum(1 for x in rb if x["phase"] == "fallback" and x.get("to") == "entrance"),
             "back_ms_max": max((x["ms"] or 0 for x in rejoined if not x["straggler"]), default=None)}
 
 

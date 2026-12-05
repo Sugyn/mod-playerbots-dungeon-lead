@@ -170,6 +170,15 @@ namespace DungeonLead
     // touch it any more.
     bool WatchSessionLiveness(PlayerbotAI* botAI, DungeonLeadState& st, DungeonPartySnapshot const& party);
 
+    // The route is over: tells the party, writes the run's terminal summary and stops a session that
+    // nobody holds for a player. Only the first call of a run does anything.
+    void FinishRoute(PlayerbotAI* botAI, DungeonLeadState& st, DungeonRoute const& route);
+    // From GuardActiveSessions(), after the brain: ends the route once its last mandatory step is done
+    // (DungeonLeadKernel::DecideRouteEnd), also while a member is dead or walking back, a recovery
+    // or a wait for readiness holds the leader from walking on; "route_end_early" records why.
+    // Returns false if it ended the session - the caller must not touch it any more.
+    bool CheckRouteEnd(PlayerbotAI* botAI, DungeonLeadState& st, DungeonPartySnapshot const& party);
+
     // From GuardActiveSessions(): bot members still on the ledge the leader jumped down from follow
     // it down (DungeonLeadKernel::MemberFollowsDrop), once each per drop.
     void FollowDrop(PlayerbotAI* botAI, DungeonLeadState& st);
