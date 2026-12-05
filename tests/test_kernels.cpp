@@ -3071,6 +3071,137 @@ void TestDropDecision()
     Check(!MemberFollowsDrop(kDropMemberWindowMs + 1, 6.f, 4.f, 0.f), "an old drop is not followed");
 }
 
+    void TestSessionHygiene()
+    {
+        // a leader strategy without a session is taken off; a session's own strategies stay
+        Check(DecideOrphan(false, true) == OrphanStep::StripStrategies, "leader strategy, no session -> strip it");
+        Check(DecideOrphan(true, true) == OrphanStep::Keep, "leader strategy of a live session stays");
+        Check(DecideOrphan(false, false) == OrphanStep::Keep, "a bot without strategy or session is left alone");
+        Check(DecideOrphan(true, false) == OrphanStep::Keep, "a session whose strategy is missing is the guard's to repair");
+
+        // stopdungeon: nothing is written for a bot without a session
+        Check(DecideStopRequest(false, false) == StopRequest::Nothing, "stop of an idle bot -> nothing");
+        Check(DecideStopRequest(false, true) == StopRequest::CleanOrphan, "stop of a bot with only the strategy -> clean it");
+        Check(DecideStopRequest(true, true) == StopRequest::StopSession, "stop with a session -> stop it");
+        Check(DecideStopRequest(true, false) == StopRequest::StopSession,
+              "stop with a session whose strategy was reset -> still stop it");
+
+        // a leader that left the world
+        Check(DecideGoneLeader(false, LeadState::Travelling) == GoneLeaderStep::Nothing, "no session -> nothing to close");
+        Check(DecideGoneLeader(false, LeadState::Stopping) == GoneLeaderStep::Nothing, "no session, whatever the state");
+        Check(DecideGoneLeader(true, LeadState::Stopping) == GoneLeaderStep::DropOnly,
+              "a stopped session is only dropped (its result is written)");
+        for (LeadState s : {LeadState::Starting, LeadState::WaitingReady, LeadState::Travelling, LeadState::PrePull,
+                            LeadState::Pulling, LeadState::BossPrep, LeadState::Combat, LeadState::BossCombat,
+                            LeadState::PostCombat, LeadState::WipeRecovery, LeadState::Recovery, LeadState::Completing})
+            Check(DecideGoneLeader(true, s) == GoneLeaderStep::CloseOut, "every other state is closed out");
+
+        // a deferred start: the first failing fact decides, in the order the player is told
+        DeferredStartFacts f;
+        f.botPresent = f.masterPresent = f.hasGroup = f.inFiveMan = f.requesterMayLead = true;
+        Check(DecideDeferredStart(f) == DeferredStart::Start, "all facts hold -> start");
+        DeferredStartFacts g = f;
+        g.botPresent = false;
+        Check(DecideDeferredStart(g) == DeferredStart::BotGone, "bot gone -> dropped");
+        g = f;
+        g.masterPresent = false;
+        Check(DecideDeferredStart(g) == DeferredStart::MasterGone, "asker gone -> dropped");
+        g = f;
+        g.hasGroup = false;
+        Check(DecideDeferredStart(g) == DeferredStart::NoGroup, "no group -> not in a group");
+        g = f;
+        g.inFiveMan = false;
+        Check(DecideDeferredStart(g) == DeferredStart::NotInDungeon, "not in a 5-man -> refused");
+        g = f;
+        g.requesterMayLead = false;
+        Check(DecideDeferredStart(g) == DeferredStart::NotLeader, "asker is not the leader -> refused");
+        g = DeferredStartFacts();
+        Check(DecideDeferredStart(g) == DeferredStart::BotGone, "no facts -> the bot is the first thing missing");
+        g = f;
+        g.hasGroup = false;
+        g.inFiveMan = false;
+        g.requesterMayLead = false;
+        Check(DecideDeferredStart(g) == DeferredStart::NoGroup, "several missing -> the first in the player's order");
+
+        // the list of waiting requests
+        Check(DecideDeferredEnqueue(0, false) == DeferredEnqueue::Queue, "empty list -> queued");
+        Check(DecideDeferredEnqueue(kMaxDeferredRequests - 1, false) == DeferredEnqueue::Queue, "one place left -> queued");
+        Check(DecideDeferredEnqueue(kMaxDeferredRequests, false) == DeferredEnqueue::Full, "full list -> dropped");
+        Check(DecideDeferredEnqueue(1, true) == DeferredEnqueue::Duplicate, "the same request again -> duplicate");
+        Check(DecideDeferredEnqueue(kMaxDeferredRequests, true) == DeferredEnqueue::Duplicate,
+              "a duplicate is a duplicate on a full list too");
+
+        // duplicates: the last waiting request of the same bot decides
+        std::vector<DeferredKey> waiting;
+        DeferredKey const startA{0, 1}, stopA{1, 1}, startB{0, 2};
+        Check(!IsDuplicateRequest(waiting, startA), "nothing waiting -> not a duplicate");
+        waiting.push_back(startA);
+        Check(IsDuplicateRequest(waiting, startA), "start after start of the same bot -> duplicate");
+        Check(!IsDuplicateRequest(waiting, stopA), "stop after start -> a different request");
+        Check(!IsDuplicateRequest(waiting, startB), "start of another bot -> not a duplicate");
+        waiting.push_back(stopA);
+        Check(!IsDuplicateRequest(waiting, startA), "start, stop, start -> the last start is not swallowed");
+        Check(IsDuplicateRequest(waiting, stopA), "start, stop, stop -> the second stop is a duplicate");
+        waiting.push_back(startA);
+        Check(IsDuplicateRequest(waiting, startA), "start, stop, start, start -> the fourth is a duplicate");
+        waiting.push_back(startB);
+        Check(IsDuplicateRequest(waiting, startA), "another bot's request between does not matter");
+        Check(!IsDuplicateRequest(waiting, stopA), "stop after start (with another bot between) -> new");
+
+        // a request whose bot is out of the world waits, for a bounded time
+        DeliveryFacts d;
+        d.connected = d.inWorld = d.hasAi = true;
+        Check(DecideDelivery(d) == Delivery::Run, "bot in the world -> run");
+        d.inWorld = false;
+        d.waitedMs = 0;
+        Check(DecideDelivery(d) == Delivery::Retry, "bot mid-teleport -> try again");
+        d.waitedMs = kDeferredWaitMs - 1;
+        Check(DecideDelivery(d) == Delivery::Retry, "still inside the wait -> try again");
+        d.waitedMs = kDeferredWaitMs;
+        Check(DecideDelivery(d) == Delivery::GiveUp, "out of the world past the limit -> give up and tell");
+        d.connected = false;
+        Check(DecideDelivery(d) == Delivery::Gone, "logged out -> gone, whatever the wait");
+        d.connected = true;
+        d.inWorld = true;
+        d.hasAi = false;
+        Check(DecideDelivery(d) == Delivery::Gone, "not a bot -> gone");
+
+        // the orphan strips name only what a session adds, and each of it is on the session's own lists
+        auto onList = [](std::vector<OwnedStrategy> const& list, char const* name)
+        {
+            for (OwnedStrategy const& o : list)
+                if (o.on && std::string(o.name) == name)
+                    return true;
+            return false;
+        };
+        for (OwnedStrategy const& o : OrphanNonCombatStrips())
+            Check(!o.on && onList(LeaderNonCombatStrategies(), o.name), "non-combat strip is something the leader session adds");
+        for (OwnedStrategy const& o : OrphanCombatStrips())
+            Check(!o.on && onList(LeaderCombatStrategies(), o.name), "combat strip is something the leader session adds");
+        for (OwnedStrategy const& o : OrphanDeadStrips())
+            Check(!o.on && onList(DeadStrategies(), o.name), "dead strip is something the session adds");
+        auto hasOnly = [](std::vector<std::string> names)
+        {
+            return [names](char const* n) { return std::find(names.begin(), names.end(), n) != names.end(); };
+        };
+        Check(StrategyDelta(OrphanNonCombatStrips(), hasOnly({"dungeon lead", "grind", "loot"})) == "-dungeon lead,-grind",
+              "orphan non-combat: the leader strategy and grind go, the owner's others stay");
+        Check(StrategyDelta(OrphanCombatStrips(), hasOnly({"dungeon lead", "cc", "mark rti"})) == "-dungeon lead,-mark rti",
+              "orphan combat: cc (stock) stays");
+        Check(StrategyDelta(OrphanNonCombatStrips(), hasOnly({"follow"})).empty(), "nothing of the session -> nothing to remove");
+
+        // once per tick: the first answer of a tick is the answer of every later question in it
+        TickMemo memo;
+        Check(!MemoHolds(memo, 1000), "no answer yet -> evaluate");
+        MemoRemember(memo, 1000, true);
+        Check(MemoHolds(memo, 1000) && memo.verdict, "same tick -> the first (true) answer, no evaluation");
+        Check(!MemoHolds(memo, 1050), "next tick -> evaluate again");
+        MemoRemember(memo, 1050, false);
+        Check(MemoHolds(memo, 1050) && !memo.verdict, "a false answer is kept as well");
+        Check(!MemoHolds(memo, 1000), "an earlier tick is not the current one");
+        Check(!MemoHolds(TickMemo(), 0), "a fresh memo holds nothing, tick 0 included");
+    }
+
 int main()
 {
     TestDropDecision();
@@ -3120,6 +3251,7 @@ int main()
     TestValidationRefill();
     TestSpawnSpots();
     TestRouteWaypointFallback();
+    TestSessionHygiene();
     std::printf("%d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
 }

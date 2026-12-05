@@ -10,6 +10,12 @@ while the module is in alpha.
 
 - `tools/results_table.py` writes the per-dungeon results table of `README.md` and `docs/dungeons.md` from the `summary.json` of a validation campaign (`--check` fails when the files are out of date), and the run replay summary records each campaign's parallelism; `README.md` is rewritten for server owners (with new `docs/install.md`, `docs/playing.md`, `docs/configuration.md` and `docs/testing.md`) and the bug report form accepts reports without log files.
 
+### Fixed
+
+- `stopdungeon` whispered to a bot that has no session no longer writes a stop event and a run row, no longer resets the bot and no longer hands the party lead to its player; nothing but `startdungeon` and the automatic starts creates a session any more (a bot that carried the leader strategy without a session used to get a session entry from its own AI tick, which the guard then ran as a started session).
+- A leader bot that logs out ends its session at once (the run closes with `leader_disconnected`, the followers get their strategies back) instead of up to two seconds later; that includes a hand-started session whose player logs out cleanly, because mod-playerbots logs out the bots a player added himself with him. A member bot logging out does not end a session, nor does a player's dropped connection (the 15-minute wait covers it). A bot that comes back from a logout with the leader strategy the bot store kept and no session loses the strategies a session adds within five seconds, and the cleaned set is saved so they do not come back, instead of the bot acting on them.
+- `startdungeon` and `stopdungeon` start and stop the session in the world thread (they used to run in the leader's own map update thread, while the session code assumes the world thread); the answer of the bot reaches the player a moment later, and an already running or refused start is still told in the same words; a request for a bot that is mid-teleport waits up to ten seconds for it, then the player is told.
+
 ## [0.17.0-alpha] - 2026-12-03
 
 ### Added

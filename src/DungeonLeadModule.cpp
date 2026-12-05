@@ -306,8 +306,12 @@ namespace
                 ProbeRegistration();
             }
 
+            // Requests heard in bots' AI ticks and logouts of leaders first: a session changes in
+            // this thread only.
+            DungeonLead::RunDeferredRequests();
             // Per-tick session reconciliation from the module's own world hook.
             DungeonLead::GuardActiveSessions();
+            DungeonLead::SweepOrphanStrategies();
             DungeonLead::CanaryTick();
             DungeonLead::QueueStartTick();
             DungeonLead::SimPlayersTick();
@@ -325,7 +329,13 @@ namespace
     class DungeonLeadPlayerScript : public PlayerScript
     {
     public:
-        DungeonLeadPlayerScript() : PlayerScript("DungeonLeadPlayerScript", {PLAYERHOOK_ON_BEFORE_TELEPORT}) {}
+        DungeonLeadPlayerScript()
+            : PlayerScript("DungeonLeadPlayerScript", {PLAYERHOOK_ON_BEFORE_TELEPORT, PLAYERHOOK_ON_LOGOUT})
+        {
+        }
+
+        // A leader that logs out ends its session (any thread: the close-out runs in the world update).
+        void OnPlayerLogout(Player* player) override { DungeonLead::OnPlayerLogout(player); }
 
         bool OnPlayerBeforeTeleport(Player* player, uint32 mapid, float x, float y, float z, float /*orientation*/,
                                     uint32 options, Unit* /*target*/) override

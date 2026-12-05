@@ -2999,6 +2999,201 @@ namespace DungeonLeadKernel
             return QueueRunEnd::RouteEnded;
         return fullScope ? QueueRunEnd::RouteDone : QueueRunEnd::ModelDone;
     }
+
+    // ---- Session hygiene -------------------------------------------------------------------
+    // A session exists as one entry per leader, created by StartSession only; strategies are the
+    // session's marks on the bot. These decide what happens where the two disagree.
+
+    // A bot that carries the leader strategy ("dungeon lead") without a session of its own - it
+    // came back from a logout with the strategies the bot store kept, or a session ended without
+    // taking them off. It must not act on them: what a session adds is taken off (the Orphan*Strips
+    // lists) and the cleaned set is saved, so it does not come back. A follower's own mark
+    // ("dungeon lead run back") is inert without a session and is left alone on a follower.
+    enum class OrphanStep : uint8_t
+    {
+        Keep,
+        StripStrategies,
+    };
+
+    inline OrphanStep DecideOrphan(bool hasSession, bool leaderStrategyOn)
+    {
+        return !hasSession && leaderStrategyOn ? OrphanStep::StripStrategies : OrphanStep::Keep;
+    }
+
+    // What a session adds that a bot without a session has no use for, per engine: the leader
+    // strategy in the non-combat and combat engines, the pull strategy ("grind") and the mark
+    // strategy ("mark rti") it switches on, and the dead engine's run back. What a session switched
+    // off ("loot", "rpg", ...) cannot be told from what the bot had off before, and the combat
+    // strategy "cc" is a stock one: both stay as they are. Used with StrategyDelta, so only what the
+    // bot actually has is named.
+    inline std::vector<OwnedStrategy> const& OrphanNonCombatStrips()
+    {
+        static std::vector<OwnedStrategy> const v = {{"dungeon lead", false}, {"grind", false}};
+        return v;
+    }
+    inline std::vector<OwnedStrategy> const& OrphanCombatStrips()
+    {
+        static std::vector<OwnedStrategy> const v = {{"dungeon lead", false}, {"mark rti", false}};
+        return v;
+    }
+    inline std::vector<OwnedStrategy> const& OrphanDeadStrips()
+    {
+        static std::vector<OwnedStrategy> const v = {{"dungeon lead run back", false}};
+        return v;
+    }
+
+    // What "stopdungeon" does for the bot that heard it. Nothing may be written for a bot that has
+    // no session: no event, no run row, no reset.
+    enum class StopRequest : uint8_t
+    {
+        Nothing,      // no session, no leader strategy
+        CleanOrphan,  // no session, but the leader strategy is on
+        StopSession,
+    };
+
+    inline StopRequest DecideStopRequest(bool hasSession, bool leaderStrategyOn)
+    {
+        if (hasSession)
+            return StopRequest::StopSession;
+        return DecideOrphan(false, leaderStrategyOn) == OrphanStep::StripStrategies ? StopRequest::CleanOrphan
+                                                                                      : StopRequest::Nothing;
+    }
+
+    // A session whose leader has left the world (logged out, or gone from the object map): no AI is
+    // left to stop it, so its run is closed out from the state alone. A session that was already
+    // stopped (only the leader handback was pending) has its result written - it is just dropped.
+    // The leader's logout ends the session at once; the logout of a member bot or of the session's
+    // player does not (the party's own recovery and the wait for the player decide).
+    enum class GoneLeaderStep : uint8_t
+    {
+        Nothing,   // no session
+        DropOnly,  // Stopping: the result is written already
+        CloseOut,
+    };
+
+    inline GoneLeaderStep DecideGoneLeader(bool hasSession, LeadState state)
+    {
+        if (!hasSession)
+            return GoneLeaderStep::Nothing;
+        return state == LeadState::Stopping ? GoneLeaderStep::DropOnly : GoneLeaderStep::CloseOut;
+    }
+
+    // A "startdungeon" heard in the bot's map thread starts its session in the world thread. The
+    // same facts decide it when it is heard and again when it runs; the order is the order of the
+    // messages the player gets.
+    struct DeferredStartFacts
+    {
+        bool botPresent = false;       // online, in the world, with an AI
+        bool masterPresent = false;    // the player who asked is still online
+        bool hasGroup = false;
+        bool inFiveMan = false;
+        bool requesterMayLead = false; // the bot already leads the group, or the asker does
+    };
+
+    enum class DeferredStart : uint8_t
+    {
+        Start,
+        BotGone,
+        MasterGone,
+        NoGroup,
+        NotInDungeon,
+        NotLeader,
+    };
+
+    inline DeferredStart DecideDeferredStart(DeferredStartFacts const& f)
+    {
+        if (!f.botPresent)
+            return DeferredStart::BotGone;
+        if (!f.masterPresent)
+            return DeferredStart::MasterGone;
+        if (!f.hasGroup)
+            return DeferredStart::NoGroup;
+        if (!f.inFiveMan)
+            return DeferredStart::NotInDungeon;
+        return f.requesterMayLead ? DeferredStart::Start : DeferredStart::NotLeader;
+    }
+
+    // The list of requests waiting for the world thread is bounded. A request is a duplicate when the
+    // last request waiting for the same bot is of the same kind: a whisper repeated at once is the
+    // same request, but start, stop, start is three requests - the last one is not the first again.
+    constexpr uint32_t kMaxDeferredRequests = 64;
+
+    struct DeferredKey
+    {
+        uint8_t kind = 0;   // 0 start, 1 stop
+        uint64_t bot = 0;   // raw guid
+    };
+
+    inline bool IsDuplicateRequest(std::vector<DeferredKey> const& waiting, DeferredKey const& key)
+    {
+        for (auto it = waiting.rbegin(); it != waiting.rend(); ++it)
+            if (it->bot == key.bot)
+                return it->kind == key.kind;
+        return false;
+    }
+
+    enum class DeferredEnqueue : uint8_t
+    {
+        Queue,
+        Duplicate,
+        Full,
+    };
+
+    inline DeferredEnqueue DecideDeferredEnqueue(uint32_t pending, bool duplicate)
+    {
+        if (duplicate)
+            return DeferredEnqueue::Duplicate;
+        return pending >= kMaxDeferredRequests ? DeferredEnqueue::Full : DeferredEnqueue::Queue;
+    }
+
+    // A request waits for the bot it is for: one that is mid-teleport is out of the world for a moment
+    // and is tried again, for at most kDeferredWaitMs; then the asker is told.
+    constexpr uint32_t kDeferredWaitMs = 10000;
+
+    struct DeliveryFacts
+    {
+        bool connected = false;  // the bot is logged in
+        bool inWorld = false;
+        bool hasAi = false;
+        uint32_t waitedMs = 0;
+    };
+
+    enum class Delivery : uint8_t
+    {
+        Run,
+        Retry,
+        GiveUp,  // out of the world past the limit: tell the asker
+        Gone,    // logged out, or not a bot: nobody to run it for
+    };
+
+    inline Delivery DecideDelivery(DeliveryFacts const& f)
+    {
+        if (!f.connected)
+            return Delivery::Gone;
+        if (f.inWorld)
+            return f.hasAi ? Delivery::Run : Delivery::Gone;
+        return f.waitedMs < kDeferredWaitMs ? Delivery::Retry : Delivery::GiveUp;
+    }
+
+    // The next-step action is asked "useful?" on every AI tick and that answer drives the brain. It
+    // is evaluated once per world tick: a second question in the same tick gets the first answer and
+    // repeats nothing. `tickMs` is -1 until the first evaluation.
+    struct TickMemo
+    {
+        int64_t tickMs = -1;
+        bool verdict = false;
+    };
+
+    inline bool MemoHolds(TickMemo const& memo, int64_t tickMs)
+    {
+        return memo.tickMs == tickMs;
+    }
+
+    inline void MemoRemember(TickMemo& memo, int64_t tickMs, bool verdict)
+    {
+        memo.tickMs = tickMs;
+        memo.verdict = verdict;
+    }
 }
 
 #endif

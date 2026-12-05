@@ -46,6 +46,20 @@ startdungeon -> Starting -> (active states) -> Stopping -> gone
   a group change makes mod-playerbots reset bot AI asynchronously. Only components that actually
   differ are changed.
 - Exactly one terminal result is written per run (`DungeonLeadRuns.csv`), whatever ends it.
+- An entry in the session table is a session: `StartSession` creates it (`Begin()`) and nothing else
+  does. Reading the state of a bot that has no session answers an empty, discarded state and logs the
+  miss, so a bot that has no session writes no event and no run row, and `stopdungeon` for it does
+  nothing.
+- A leader's logout ends its session at once: the player hook notes it (any thread), the next world
+  update closes the run out (`leader_disconnected`) and puts the followers back by GUID. The logout of
+  a member bot ends nothing (a lost member is the party's recovery), nor does a dropped connection of
+  the session's player (waited for, as described below). A player's clean logout also logs out the bots
+  that player added himself, so a hand-started session whose leader is one of them ends with it. mod-playerbots keeps a bot's strategies in its bot store, so
+  a bot can log in again with the leader strategy and no session (the store takes the whole current
+  set whenever a strategy is changed in chat); a sweep every few seconds (world thread) takes off what
+  a session adds - the leader strategy, `grind`, `mark rti`, the run back - and saves the cleaned set,
+  and the strategy does nothing meanwhile. What a session switched off cannot be told from what the
+  owner had off, so that stays as it is.
 
 ## Components
 
@@ -157,7 +171,17 @@ when it starts.
 
 ## Threads
 
-Bot AI runs on the map update threads. The guard pass, the controllers that act on several bots and
+Bot AI runs on the map update threads. The chat shortcuts are heard there too, so `startdungeon` and
+`stopdungeon` only queue a request (bounded; a repeat of the request just before it is dropped, a
+request for a bot that is mid-teleport waits up to ten seconds); the world update carries it out
+after checking the facts again.
+
+A session is started in the world thread only (the chat requests, the automatic starts, the
+validation tools). It can still be ended from the leader's own AI tick: the route walk ends a session
+it finds finished or failed (route end, objective failure, wipe give-up, left the instance). That
+tick is asked its verdict once per world tick.
+
+The guard pass, the controllers that act on several bots and
 all file I/O run on the world thread after the map updates have joined, so they never race a bot's
 own AI tick. Telemetry producers only append to a bounded in-memory buffer; the world thread writes
 it to the files every ~2 s. No database access happens in an AI tick: the route table is loaded
