@@ -6,6 +6,10 @@ while the module is in alpha.
 
 ## [Unreleased]
 
+### Added
+
+- `tools/results_table.py` writes the per-dungeon results table of `README.md` and `docs/dungeons.md` from the `summary.json` of a validation campaign (`--check` fails when the files are out of date), and the run replay summary records each campaign's parallelism; `README.md` is rewritten for server owners (with new `docs/install.md`, `docs/playing.md`, `docs/configuration.md` and `docs/testing.md`) and the bug report form accepts reports without log files.
+
 ## [0.17.0-alpha] - 2026-12-03
 
 ### Added

@@ -1,0 +1,435 @@
+{
+ "campaigns": [
+  {
+   "build": "abc1234",
+   "campaign_id": "camp-a",
+   "finished": true,
+   "module_version": "0.17.0-alpha",
+   "parallelism": 12,
+   "validation_profile": "bot5-wtank-phealer-wmr-dps-lfg-target-level"
+  }
+ ],
+ "inputs": [
+  "campaigns/camp-a"
+ ],
+ "metrics_version": 2,
+ "runs": [
+  {
+   "campaign_id": "camp-a",
+   "cc": {
+    "landed": 5,
+    "landed_ratio": 0.625,
+    "moons": 8
+   },
+   "context": {
+    "core_sha": "0123456789ab",
+    "incomplete": false,
+    "module_sha": "abc1234",
+    "playerbots_sha": "ba9876543210"
+   },
+   "context_id": "ctx-a",
+   "deaths": 2,
+   "dungeon": "Ragefire Chasm",
+   "duration_ms": 1560000,
+   "lfg_id": 4,
+   "module_sha": "abc1234",
+   "profile": "bot5-wtank-phealer-wmr-dps-lfg-target-level",
+   "result": "FULL_ROUTE",
+   "run_id": "run-01",
+   "wipes": 0
+  },
+  {
+   "campaign_id": "camp-a",
+   "cc": {
+    "landed": 6,
+    "landed_ratio": 0.667,
+    "moons": 9
+   },
+   "context": {
+    "core_sha": "0123456789ab",
+    "incomplete": false,
+    "module_sha": "abc1234",
+    "playerbots_sha": "ba9876543210"
+   },
+   "context_id": "ctx-a",
+   "deaths": 3,
+   "dungeon": "Ragefire Chasm",
+   "duration_ms": 1710000,
+   "lfg_id": 4,
+   "module_sha": "abc1234",
+   "profile": "bot5-wtank-phealer-wmr-dps-lfg-target-level",
+   "result": "FULL_ROUTE",
+   "run_id": "run-02",
+   "wipes": 1
+  },
+  {
+   "campaign_id": "camp-a",
+   "cc": {
+    "landed": 4,
+    "landed_ratio": 0.571,
+    "moons": 7
+   },
+   "context": {
+    "core_sha": "0123456789ab",
+    "incomplete": false,
+    "module_sha": "abc1234",
+    "playerbots_sha": "ba9876543210"
+   },
+   "context_id": "ctx-a",
+   "deaths": 1,
+   "dungeon": "Ragefire Chasm",
+   "duration_ms": 1440000,
+   "lfg_id": 4,
+   "module_sha": "abc1234",
+   "profile": "bot5-wtank-phealer-wmr-dps-lfg-target-level",
+   "result": "FULL_ROUTE",
+   "run_id": "run-03",
+   "wipes": 0
+  },
+  {
+   "campaign_id": "camp-a",
+   "cc": {
+    "landed": 3,
+    "landed_ratio": 0.375,
+    "moons": 8
+   },
+   "context": {
+    "core_sha": "0123456789ab",
+    "incomplete": false,
+    "module_sha": "abc1234",
+    "playerbots_sha": "ba9876543210"
+   },
+   "context_id": "ctx-a",
+   "deaths": 9,
+   "dungeon": "Ragefire Chasm",
+   "duration_ms": 1860000,
+   "lfg_id": 4,
+   "module_sha": "abc1234",
+   "profile": "bot5-wtank-phealer-wmr-dps-lfg-target-level",
+   "result": "PARTIAL",
+   "run_id": "run-04",
+   "wipes": 3
+  },
+  {
+   "campaign_id": "camp-a",
+   "cc": {
+    "landed": 7,
+    "landed_ratio": 0.7,
+    "moons": 10
+   },
+   "context": {
+    "core_sha": "0123456789ab",
+    "incomplete": false,
+    "module_sha": "abc1234",
+    "playerbots_sha": "ba9876543210"
+   },
+   "context_id": "ctx-a",
+   "deaths": 2,
+   "dungeon": "Ragefire Chasm",
+   "duration_ms": 1650000,
+   "lfg_id": 4,
+   "module_sha": "abc1234",
+   "profile": "bot5-wtank-phealer-wmr-dps-lfg-target-level",
+   "result": "FULL_ROUTE",
+   "run_id": "run-05",
+   "wipes": 0
+  },
+  {
+   "campaign_id": "camp-a",
+   "cc": null,
+   "context": {
+    "core_sha": "0123456789ab",
+    "incomplete": false,
+    "module_sha": "abc1234",
+    "playerbots_sha": "ba9876543210"
+   },
+   "context_id": "ctx-a",
+   "deaths": 0,
+   "dungeon": "Ragefire Chasm",
+   "duration_ms": 720000,
+   "lfg_id": 4,
+   "module_sha": "abc1234",
+   "profile": "bot5-wtank-phealer-wmr-dps-lfg-target-level",
+   "result": "UNKNOWN",
+   "run_id": "run-06",
+   "wipes": 0
+  },
+  {
+   "campaign_id": "camp-a",
+   "cc": {
+    "landed": 6,
+    "landed_ratio": 0.6,
+    "moons": 10
+   },
+   "context": {
+    "core_sha": "0123456789ab",
+    "incomplete": false,
+    "module_sha": "abc1234",
+    "playerbots_sha": "ba9876543210"
+   },
+   "context_id": "ctx-a",
+   "deaths": 4,
+   "dungeon": "Deadmines",
+   "duration_ms": 2280000,
+   "lfg_id": 6,
+   "module_sha": "abc1234",
+   "profile": "bot5-wtank-phealer-wmr-dps-lfg-target-level",
+   "result": "FULL_ROUTE",
+   "run_id": "run-07",
+   "wipes": 1
+  },
+  {
+   "campaign_id": "camp-a",
+   "cc": {
+    "landed": 4,
+    "landed_ratio": 0.444,
+    "moons": 9
+   },
+   "context": {
+    "core_sha": "0123456789ab",
+    "incomplete": false,
+    "module_sha": "abc1234",
+    "playerbots_sha": "ba9876543210"
+   },
+   "context_id": "ctx-a",
+   "deaths": 11,
+   "dungeon": "Deadmines",
+   "duration_ms": 2700000,
+   "lfg_id": 6,
+   "module_sha": "abc1234",
+   "profile": "bot5-wtank-phealer-wmr-dps-lfg-target-level",
+   "result": "PARTIAL",
+   "run_id": "run-08",
+   "wipes": 3
+  },
+  {
+   "campaign_id": "camp-a",
+   "cc": {
+    "landed": 5,
+    "landed_ratio": 0.625,
+    "moons": 8
+   },
+   "context": {
+    "core_sha": "0123456789ab",
+    "incomplete": false,
+    "module_sha": "abc1234",
+    "playerbots_sha": "ba9876543210"
+   },
+   "context_id": "ctx-a",
+   "deaths": 3,
+   "dungeon": "Deadmines",
+   "duration_ms": 2100000,
+   "lfg_id": 6,
+   "module_sha": "abc1234",
+   "profile": "bot5-wtank-phealer-wmr-dps-lfg-target-level",
+   "result": "FULL_ROUTE",
+   "run_id": "run-09",
+   "wipes": 0
+  },
+  {
+   "campaign_id": "camp-a",
+   "cc": null,
+   "context": {
+    "core_sha": "0123456789ab",
+    "incomplete": false,
+    "module_sha": "abc1234",
+    "playerbots_sha": "ba9876543210"
+   },
+   "context_id": "ctx-a",
+   "deaths": 1,
+   "dungeon": "Deadmines",
+   "duration_ms": 540000,
+   "lfg_id": 6,
+   "module_sha": "abc1234",
+   "profile": "bot5-wtank-phealer-wmr-dps-lfg-target-level",
+   "result": "FAILED",
+   "run_id": "run-10",
+   "wipes": 0
+  },
+  {
+   "campaign_id": "camp-a",
+   "cc": {
+    "landed": 7,
+    "landed_ratio": 0.583,
+    "moons": 12
+   },
+   "context": {
+    "core_sha": "0123456789ab",
+    "incomplete": false,
+    "module_sha": "abc1234",
+    "playerbots_sha": "ba9876543210"
+   },
+   "context_id": "ctx-a",
+   "deaths": 6,
+   "dungeon": "Deadmines",
+   "duration_ms": 2490000,
+   "lfg_id": 6,
+   "module_sha": "abc1234",
+   "profile": "bot5-wtank-phealer-wmr-dps-lfg-target-level",
+   "result": "FULL_ROUTE",
+   "run_id": "run-11",
+   "wipes": 2
+  },
+  {
+   "campaign_id": "camp-a",
+   "cc": {
+    "landed": 6,
+    "landed_ratio": 0.667,
+    "moons": 9
+   },
+   "context": {
+    "core_sha": "0123456789ab",
+    "incomplete": false,
+    "module_sha": "abc1234",
+    "playerbots_sha": "ba9876543210"
+   },
+   "context_id": "ctx-a",
+   "deaths": 4,
+   "dungeon": "Deadmines",
+   "duration_ms": 2160000,
+   "lfg_id": 6,
+   "module_sha": "abc1234",
+   "profile": "bot5-wtank-phealer-wmr-dps-lfg-target-level",
+   "result": "FULL_ROUTE",
+   "run_id": "run-12",
+   "wipes": 1
+  },
+  {
+   "campaign_id": "camp-a",
+   "cc": {
+    "landed": 5,
+    "landed_ratio": 0.714,
+    "moons": 7
+   },
+   "context": {
+    "core_sha": "0123456789ab",
+    "incomplete": false,
+    "module_sha": "abc1234",
+    "playerbots_sha": "ba9876543210"
+   },
+   "context_id": "ctx-a",
+   "deaths": 3,
+   "dungeon": "Shadowfang Keep",
+   "duration_ms": 1800000,
+   "lfg_id": 8,
+   "module_sha": "abc1234",
+   "profile": "bot5-wtank-phealer-wmr-dps-lfg-target-level",
+   "result": "FULL_ROUTE",
+   "run_id": "run-13",
+   "wipes": 0
+  },
+  {
+   "campaign_id": "camp-a",
+   "cc": {
+    "landed": 4,
+    "landed_ratio": 0.5,
+    "moons": 8
+   },
+   "context": {
+    "core_sha": "0123456789ab",
+    "incomplete": false,
+    "module_sha": "abc1234",
+    "playerbots_sha": "ba9876543210"
+   },
+   "context_id": "ctx-a",
+   "deaths": 4,
+   "dungeon": "Shadowfang Keep",
+   "duration_ms": 1980000,
+   "lfg_id": 8,
+   "module_sha": "abc1234",
+   "profile": "bot5-wtank-phealer-wmr-dps-lfg-target-level",
+   "result": "FULL_ROUTE",
+   "run_id": "run-14",
+   "wipes": 1
+  },
+  {
+   "campaign_id": "camp-a",
+   "cc": null,
+   "context": {
+    "core_sha": "0123456789ab",
+    "incomplete": false,
+    "module_sha": "abc1234",
+    "playerbots_sha": "ba9876543210"
+   },
+   "context_id": "ctx-a",
+   "deaths": 0,
+   "dungeon": "Shadowfang Keep",
+   "duration_ms": 1200000,
+   "lfg_id": 8,
+   "module_sha": "abc1234",
+   "profile": "bot5-wtank-phealer-wmr-dps-lfg-target-level",
+   "result": "UNKNOWN",
+   "run_id": "run-15",
+   "wipes": 0
+  },
+  {
+   "campaign_id": "camp-a",
+   "cc": null,
+   "context": {
+    "core_sha": "0123456789ab",
+    "incomplete": false,
+    "module_sha": "abc1234",
+    "playerbots_sha": "ba9876543210"
+   },
+   "context_id": "ctx-a",
+   "deaths": 0,
+   "dungeon": "Shadowfang Keep",
+   "duration_ms": 300000,
+   "lfg_id": 8,
+   "module_sha": "abc1234",
+   "profile": "bot5-wtank-phealer-wmr-dps-lfg-target-level",
+   "result": "UNKNOWN",
+   "run_id": "run-16",
+   "wipes": 0
+  },
+  {
+   "campaign_id": "camp-a",
+   "cc": {
+    "landed": 3,
+    "landed_ratio": 0.333,
+    "moons": 9
+   },
+   "context": {
+    "core_sha": "0123456789ab",
+    "incomplete": false,
+    "module_sha": "abc1234",
+    "playerbots_sha": "ba9876543210"
+   },
+   "context_id": "ctx-a",
+   "deaths": 10,
+   "dungeon": "Shadowfang Keep",
+   "duration_ms": 2400000,
+   "lfg_id": 8,
+   "module_sha": "abc1234",
+   "profile": "bot5-wtank-phealer-wmr-dps-lfg-target-level",
+   "result": "PARTIAL",
+   "run_id": "run-17",
+   "wipes": 3
+  },
+  {
+   "campaign_id": "camp-a",
+   "cc": {
+    "landed": 6,
+    "landed_ratio": 0.75,
+    "moons": 8
+   },
+   "context": {
+    "core_sha": "0123456789ab",
+    "incomplete": false,
+    "module_sha": "abc1234",
+    "playerbots_sha": "ba9876543210"
+   },
+   "context_id": "ctx-a",
+   "deaths": 2,
+   "dungeon": "Shadowfang Keep",
+   "duration_ms": 1740000,
+   "lfg_id": 8,
+   "module_sha": "abc1234",
+   "profile": "bot5-wtank-phealer-wmr-dps-lfg-target-level",
+   "result": "FULL_ROUTE",
+   "run_id": "run-18",
+   "wipes": 0
+  }
+ ],
+ "summary_version": 1
+}

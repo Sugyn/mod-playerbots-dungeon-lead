@@ -1,0 +1,73 @@
+# Configuration
+
+Every setting of Dungeon Lead is optional. If you change nothing, the module uses the defaults
+below. The [README](../README.md#configuration) lists the few settings most owners change; this page
+lists all of them.
+
+## How to change a setting
+
+1. Open the file `mod-dungeon-lead.conf` in the folder `modules` inside the config folder of your
+   worldserver (Linux: `etc/modules` next to `worldserver.conf`, standard install `env/dist/etc/modules`;
+   Windows: `configs\modules` next to `worldserver.exe`). If it is not there, copy the example file
+   `mod-dungeon-lead.conf.dist` from that folder, or
+   [conf/mod-dungeon-lead.conf.dist](../conf/mod-dungeon-lead.conf.dist) from the module's folder (it
+   lists every setting with its description), to the name `mod-dungeon-lead.conf`. Edit the existing
+   lines; do not add a second line for a setting. Details, and Docker:
+   [install.md](install.md#the-config-file).
+2. The file starts with the line `[worldserver]` (leave it). Each setting has a line with its full
+   name, which always starts with `AiPlayerbot.DungeonLead.`. Change the value on that line, for
+   example:
+
+   ```
+   AiPlayerbot.DungeonLead.Leash = 80
+   ```
+
+3. Restart the worldserver. The module reads its settings once, when the server starts.
+
+A value outside its range is written to `Playerbots.log` and replaced by an allowed value (a value that
+is not a number takes the default; `PartyHardRange` and `CcAbsoluteTimeoutSeconds` have their own rule,
+shown in their rows). A setting that is not in your file keeps its default.
+
+## All settings
+
+Time settings are in seconds, distances in yards. A "real player" is a human player, as opposed to a
+bot.
+
+| Key | Default | Range | Meaning |
+|---|---|---|---|
+| `AiPlayerbot.DungeonLead.HealerManaPct` | 20 | 0-100 | below this healer mana %, the leader holds instead of walking on or pulling |
+| `AiPlayerbot.DungeonLead.Leash` | 60 | 10-300 | yards the real player may fall behind before the leader waits |
+| `AiPlayerbot.DungeonLead.ArriveDistance` | 8 | 1-30 | yards from a route step that count as arrived |
+| `AiPlayerbot.DungeonLead.PartySoftRange` | 40 | 10-150 | a party member farther than this from the leader holds the next pull |
+| `AiPlayerbot.DungeonLead.PartyHardRange` | 60 | 20-300 | a party member farther than this also stops the leader from walking on; must be above `PartySoftRange`, otherwise it becomes `PartySoftRange` + 10 (the real player is held to `Leash` instead) |
+| `AiPlayerbot.DungeonLead.PostCombatMinSeconds` | 3 | 0-30 | shortest pause after a fight before the leader checks the party and moves on |
+| `AiPlayerbot.DungeonLead.PostCombatMinHealthPct` | 50 | 0-100 | out of combat the leader waits while anyone in the party is below this health %; 0 = do not wait |
+| `AiPlayerbot.DungeonLead.PullRange` | 30 | 5-60 | yards from the pull target at which the leader starts a pull |
+| `AiPlayerbot.DungeonLead.RangedPull` | 1 | 0 / 1 | pull trash from range with mod-playerbots' ranged pull and hold the fight at that spot; 0 = run in; bosses are always pulled by attacking |
+| `AiPlayerbot.DungeonLead.PullInitiateTimeoutSeconds` | 10 | 1-30 | how long after the attack order the tank must be in combat before the pull counts as failed |
+| `AiPlayerbot.DungeonLead.PullEstablishTimeoutSeconds` | 8 | 1-60 | how long the tank may be fighting before the pack has to be engaged on it |
+| `AiPlayerbot.DungeonLead.PullMaxAttempts` | 2 | 1-5 | pulls tried on one pack before it is skipped and reported (a skipped boss makes the run partial) |
+| `AiPlayerbot.DungeonLead.CombatLeashRadius` | 30 | 10-80 | during a fight the tank does not chase a target farther than this from where the fight began |
+| `AiPlayerbot.DungeonLead.BossLeashRadius` | 25 | 10-80 | the same, anchored at the boss's own spot |
+| `AiPlayerbot.DungeonLead.MarkCc` | 1 | 0 / 1 | place the moon on a crowd-control target |
+| `AiPlayerbot.DungeonLead.CcTimeoutSeconds` | 10 | 1-120 | grace before a moon-marked target that nobody crowd-controls is released into normal targeting |
+| `AiPlayerbot.DungeonLead.CcAbsoluteTimeoutSeconds` | 45 | 1-600 | ceiling on the grace above, whether or not the target entered combat; not below `CcTimeoutSeconds`, otherwise it becomes `CcTimeoutSeconds` |
+| `AiPlayerbot.DungeonLead.SkipOptional` | 0 | 0 / 1 | 1 = skip optional trash pulls (never bosses, required trash, doors or events) |
+| `AiPlayerbot.DungeonLead.ObjectiveRetryRounds` | 2 | 1-5 | rounds of attempts a boss or required objective gets before the run ends partial |
+| `AiPlayerbot.DungeonLead.DoorWaitSeconds` | 120 | 10-900 | how long the leader waits for a closed door to open before the step counts as failed |
+| `AiPlayerbot.DungeonLead.EventWaitSeconds` | 600 | 60-1800 | how long a `use` or `talk` step waits for its event before it counts as failed |
+| `AiPlayerbot.DungeonLead.StuckSeconds` | 45 | 5-600 | seconds without progress toward a step before it counts as failed |
+| `AiPlayerbot.DungeonLead.StepWalkLimitSeconds` | 600 | 60-3600 | consecutive walking time one step may take before it counts as failed |
+| `AiPlayerbot.DungeonLead.RecoveryTimeoutSeconds` | 60 | 10-600 | how long the leader tries to fix a party problem itself before it escalates |
+| `AiPlayerbot.DungeonLead.RecoveryEscalationSeconds` | 60 | 10-600 | how long the escalation (a bot member brought to the leader, never a real player) gets before the run is stopped as failed; a session a player started waits up to 15 minutes for its player instead |
+| `AiPlayerbot.DungeonLead.WipeRecoverySeconds` | 300 | 30-3600 | the longest the recovery from a wipe may take before the run is given up |
+| `AiPlayerbot.DungeonLead.MaxWipesPerRun` | 3 | 0-20 | the run is given up when its wipes (the leading tank dying) exceed this number, so at the fourth with 3; 0 = unlimited |
+| `AiPlayerbot.DungeonLead.RunBackOnFoot` | 1 | 0 / 1 | dead and straggling party bots come back on foot; 0 = put back by teleport as before (read at server start) |
+| `AiPlayerbot.DungeonLead.LeadershipAcquireTimeoutSeconds` | 5 | 1-60 | how long a session waits to see the tank as group leader before it asks again |
+| `AiPlayerbot.DungeonLead.LeadershipReturnTimeoutSeconds` | 5 | 1-60 | the same when handing the lead back at the end |
+| `AiPlayerbot.DungeonLead.LeadershipMaxAttempts` | 3 | 1-10 | lead requests per transfer before giving up (a start is aborted, a hand-back is logged as failed) |
+| `AiPlayerbot.DungeonLead.QueueAutoStart` | 0 | 0 / 1 | 1 = the bot tank of a dungeon-finder group with a real player leads the run by itself (see [Start from the dungeon finder](../README.md#start-from-the-dungeon-finder)) |
+| `AiPlayerbot.DungeonLead.DebugDefault` | 0 | 0 / 1 | 1 = `startdungeon debug` on from the start |
+
+The settings for test servers and for developers (`Validation...`, `Canary...` and
+`MaxPartiesPerRun`) are in [testing.md](testing.md).

@@ -7,8 +7,13 @@ body:
       value: |
         **Reports without logs get closed.** "This dungeon doesn't work" or "the tank got
         stuck" with no `DungeonLeadSessions.csv` rows and no `DungeonLeadDebug.log` can't be
-        acted on. Reproduce with `startdungeon debug` on first (see README "Debugging"), then
-        come back and fill this in.
+        acted on. Reproduce with `startdungeon debug` on first (see README "Debugging and
+        reporting a bug"), then come back and fill this in.
+
+        If the module did not load, did not answer, or a run from the dungeon queue did not
+        start, no files were written. Then write "no files" in the two fields for them and
+        paste the lines of `Playerbots.log` that contain `DungeonLead` into the field for those
+        lines (the README shows how to find them).
 
         Have a general question instead (e.g. "how does this differ from X")? Use
         [Discussions → Q&A](../../discussions/categories/q-a) — this form is for concrete,
@@ -23,7 +28,7 @@ body:
   - type: input
     id: dungeon
     attributes:
-      label: Dungeon / LFD id
+      label: Dungeon (its name, or its dungeon finder number if you know it)
       placeholder: "e.g. Wailing Caverns"
     validations:
       required: true
@@ -31,7 +36,9 @@ body:
     id: sessions_csv
     attributes:
       label: Relevant rows from DungeonLeadSessions.csv
-      description: Filter by the run_id of your session - see README "Debugging"
+      description: >-
+        Filter by the run_id of your session (the last 100 rows before the problem are enough) - see
+        README "Debugging and reporting a bug". Write "no files" if none were written.
       render: csv
     validations:
       required: true
@@ -39,14 +46,39 @@ body:
     id: debug_log
     attributes:
       label: DungeonLeadDebug.log
-      description: Reproduce with `startdungeon debug` on first - paste the window around the problem
+      description: >-
+        Reproduce with `startdungeon debug` on first - paste the window around the problem. Write
+        "no files" if none were written.
       render: text
+    validations:
+      required: true
+  - type: textarea
+    id: playerbots_log_lines
+    attributes:
+      label: Lines of Playerbots.log that contain DungeonLead
+      description: Needed when no files were written (module did not load, did not answer, queue did not start). Otherwise optional.
+      render: text
+    validations:
+      required: false
+  - type: input
+    id: module_version
+    attributes:
+      label: Dungeon Lead version
+      description: The top dated entry of CHANGELOG.md in the module's folder, for example 0.17.0-alpha
+    validations:
+      required: true
+  - type: input
+    id: core_revision
+    attributes:
+      label: AzerothCore revision you run
+      description: The worldserver prints "AzerothCore rev. ..." at start; `server info` shows it again
     validations:
       required: true
   - type: input
     id: commit
     attributes:
-      label: Pinned mod-playerbots commit you're running against
+      label: mod-playerbots revision you run
+      description: Run `git -C modules/mod-playerbots log -1 --format=%h` in your AzerothCore folder
     validations:
       required: true
   - type: checkboxes
@@ -56,5 +88,6 @@ body:
       options:
         - label: >-
             I reproduced this with debug on and attached both the CSV rows and the debug log
-            above - not just a description of what I saw on screen.
+            above - or no files were written, and I pasted the DungeonLead lines of
+            Playerbots.log - not just a description of what I saw on screen.
           required: true

@@ -38,8 +38,9 @@ tools/summarize_runs.py DungeonLeadSessions.csv DungeonLeadRuns.csv --since "YYY
 ```
 
 prints one block per run (result, bosses cleared, objective failures, wipes, recoveries,
-interactions) and an `ALERT` line for anything that should never happen in a healthy run. Copy the
-results into `docs/dungeons.md`.
+interactions) and an `ALERT` line for anything that should never happen in a healthy run. The results
+table of `README.md` and `docs/dungeons.md` is refreshed with `tools/results_table.py` (see
+`tools/run_replay/README.md`).
 
 ## Maturity levels
 
