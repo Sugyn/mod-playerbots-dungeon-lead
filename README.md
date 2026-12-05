@@ -359,14 +359,23 @@ it). A result below 100% means that some runs ended early.
 
 Bot-only test parties: five bots of one faction (warrior tank, priest healer, and a warrior, a mage
 and a rogue for damage) at the level of the dungeon finder entry of the dungeon. Recorded on
-AzerothCore `012345678`, mod-playerbots `ba9876543` and Dungeon Lead 0.17.0-alpha. Up to 12 parties
+AzerothCore `45aabaa60`, mod-playerbots `86d1a19c7` and Dungeon Lead 0.17.0-alpha. Up to 50 parties
 ran at the same time.
 
 | Dungeon | Runs started | Full route | Full / started | Minutes (median) | Wipes / run | Deaths / run | Crowd control landed |
 |---|---|---|---|---|---|---|---|
-| Deadmines | 6 | 4 | 67% | 37.0 | 1.17 | 4.83 | 58% |
-| Ragefire Chasm | 6 | 4 | 67% | 27.5 | 0.80 | 3.40 | 60% |
-| Shadowfang Keep | 6 | 3 | 50% | 31.5 | 1.00 | 4.75 | 56% |
+| Deadmines | 13 | 11 | 85% | 45.2 | 1.31 | 6.46 | 65% |
+| Ragefire Chasm | 13 | 13 | 100% | 27.7 | 0.15 | 2.69 | 70% |
+| Razorfen Downs | 13 | 13 | 100% | 29.0 | 0.08 | 0.69 | 72% |
+| Razorfen Kraul | 13 | 8 | 62% | 46.6 | 0.69 | 5.08 | 60% |
+| Scarlet Monastery - Armory | 13 | 13 | 100% | 15.1 | 0.00 | 0.54 | 75% |
+| Scarlet Monastery - Cathedral | 13 | 12 | 92% | 23.7 | 1.15 | 5.31 | 57% |
+| Scarlet Monastery - Graveyard | 13 | 13 | 100% | 12.8 | 0.00 | 0.00 | 69% |
+| Scarlet Monastery - Library | 13 | 13 | 100% | 16.6 | 0.15 | 1.77 | 60% |
+| Shadowfang Keep | 13 | 9 | 69% | 30.5 | 0.54 | 2.23 | 66% |
+| Stormwind Stockade | 13 | 13 | 100% | 16.1 | 0.46 | 2.31 | 71% |
+| Wailing Caverns | 13 | 11 | 85% | 52.7 | 1.31 | 4.69 | 67% |
+| Zul'Farrak | 13 | 13 | 100% | 48.4 | 0.08 | 0.54 | 56% |
 
 Runs started counts every run, also one whose result is unknown. Full route: the party reached the
 end of the route with every boss and required step done (for a dungeon whose route leaves out parts,
