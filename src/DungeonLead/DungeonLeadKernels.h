@@ -349,6 +349,49 @@ namespace DungeonLeadKernel
         return f.master.away && afkMs < kPlayerWaitMaxMs;
     }
 
+    // The session's player is dead and still near: the party holds where it stands. Not the
+    // absence wait of a player who is far away, offline or running back from the graveyard - that is
+    // PlayerAbsence / DecidePlayerWait, which this does not change - but the minutes in which the
+    // corpse lies within the leash, with the party's own mod-playerbots follow strategy still
+    // walking the leader on towards it: into the next pack, or the boss that stands beside it.
+    // While it holds, the leader opens no pull and takes no step along the route (the readiness
+    // already says so, MasterUnavailable) and does not follow (the strategy's follow action is gated);
+    // a fight that is running goes on. Bounded by the player's absence clock: the hold ends when the
+    // player is up again, or at kPlayerWaitMaxMs of the absence, where the recovery gives up.
+    // Never in a session nobody asked for (validation without a simulated player, the AutoBot
+    // Canary): there is no master to wait for there. A validation party with a simulated player is a
+    // session a player asked for, and holds for it.
+    // A hold that is on lasts until the corpse is kHoldLeashMarginYd beyond the leash, so a distance
+    // that jitters at the edge does not start and end it every pass.
+    constexpr float kHoldLeashMarginYd = 5.0f;
+    inline bool HoldForDeadPlayer(bool sessionRequestedByPlayer, PartyFacts const& f, ReadinessPolicy const& p,
+                                  uint32_t absentMs, bool holding = false)
+    {
+        MasterFacts const& m = f.master;
+        if (!sessionRequestedByPlayer || !m.assigned || !m.inGroup || !m.online || m.alive)
+            return false;  // nobody to wait for, or not dead (offline, left, alive)
+        if (!LeaderIsReference(f) || !m.sameMap || m.distance > p.leash + (holding ? kHoldLeashMarginYd : 0.0f))
+            return false;  // too far to hold for: the absence wait's business
+        return absentMs < kPlayerWaitMaxMs;
+    }
+
+    // What a hold does to the leader: the follow action (mod-playerbots') does not run, and a leader
+    // already walking is stopped - both only out of combat (a fight that is running goes on) and not
+    // in the air (a jump is never cut short).
+    inline bool HoldBlocksFollow(bool holding, bool inCombat) { return holding && !inCombat; }
+    inline bool HoldStopsLeader(bool holding, bool inCombat, bool moving, bool jumping)
+    {
+        return HoldBlocksFollow(holding, inCombat) && moving && !jumping;
+    }
+
+    // The party says why it waits once per hold, and not again within this time after a hold that
+    // ended and began again (a player who dies repeatedly).
+    constexpr uint32_t kPlayerHoldTellMs = 60 * 1000;
+    inline bool TellPlayerHold(bool toldThisHold, uint32_t msSinceLastTell, bool everTold)
+    {
+        return !toldThisHold && (!everTold || msSinceLastTell >= kPlayerHoldTellMs);
+    }
+
     // ---------------------------------------------------------------------------------------
     // Party cohesion: how far apart the party is, as one semantic level
     // ---------------------------------------------------------------------------------------
@@ -637,6 +680,25 @@ namespace DungeonLeadKernel
     // Walk ticks of a step's event wait closer than this belong to one wait (a talk step asks every
     // 5 s); a longer gap was a fight or a recovery.
     constexpr uint32_t kEventWaitGapMs = 15000;
+    // Events a session writes over and over while it only waits, holds or flaps between two
+    // readings, whatever it is stuck on: the wait report (every 10 s while the party is not ready),
+    // a pack or pull that flips between two states, a hold, a target plan or a crowd control mark
+    // renewed for an enemy that keeps evading or reappearing, the guard repairing the strategies.
+    // None of them moves the route on, so none of them keeps a stuck session alive. The waits that
+    // are bounded on their own stay exempt from the watch by other means (LivenessBoundedWait,
+    // LivenessApplies), not by these events: a door (DoorWaitSeconds), a step's event
+    // (EventWaitSeconds), a bot's run back, a recovery. The pull's own timeouts (the initiate and
+    // establish timeouts of PullPolicy, kPullHoldStillMaxMs) are far shorter than the watch. A wait
+    // without a bound of its own - the party in combat as a member reports it, a party spread out, a
+    // healer out of reach - is watched like any other state.
+    inline bool LivenessRepeatEvent(std::string_view event)
+    {
+        return event == "waiting" || event == "pack_state" || event == "pack_resolution" || event == "pull_state" ||
+               event == "leash_hold" || event == "target_plan" || event == "mark_moon" ||
+               event == "combat_unit_joined" || event == "mob_fleeing" || event == "cc_outcome" ||
+               event == "cc_landed" || event == "cc_released" ||
+               event == "dead_member_state" || event == "strategy_restored";
+    }
     // Events that say nothing has moved on do not count as progress: diagnostics, position samples
     // and path decisions of a leader that stands (or re-paths) in place, the player's comings and
     // goings, and what the test tool's simulated player and the queue start write on their own
@@ -645,7 +707,8 @@ namespace DungeonLeadKernel
     {
         return event != "walk_blocked" && event != "position_sample" && event != "path_decision" &&
                event != "player_absence_start" && event != "player_absence_end" && event != "stuck_enemy" &&
-               event != "sim_player" && event != "queue_run_end" && event != "queue_breakup";
+               event != "sim_player" && event != "queue_run_end" && event != "queue_breakup" && event != "player_hold" &&
+               !LivenessRepeatEvent(event);
     }
     // A wait that is bounded on its own: an interaction in progress or issued, or a step's event
     // wait that ticked within kEventWaitGapMs.
@@ -2810,9 +2873,12 @@ namespace DungeonLeadKernel
 
     // A talk step whose NPC is not alive. What the step does depends on whether the NPC is known
     // dead and why the step existed:
-    //  - not known dead (never seen, not spawned yet, despawned): wait for it, bounded by the
-    //    event wait - an event may still spawn it;
-    //  - the step's effect already happened (the door it opens is open): done;
+    //  - the step's effect already happened (the door it opens is open - the route data names
+    //    that door, DoorOpenedBy): done, whether the NPC is dead or simply not there any more (an
+    //    NPC that walks off or despawns once its event is over);
+    //  - not known dead (never seen, not spawned yet, despawned) and the effect not done: wait for
+    //    it - an event may still spawn it - but only kTalkMissingMaxMs at its spot, then the step
+    //    fails through the objective policy;
     //  - hostile to the party: the talk was never the party's (the route lists both factions'
     //    NPCs; the party can only talk to its own) - skipped, as with a live hostile NPC;
     //  - friendly and due to respawn within the wait that is left: wait for it;
@@ -2822,7 +2888,8 @@ namespace DungeonLeadKernel
     enum class TalkTargetGone : uint8_t
     {
         Missing,      // not known dead: keep looking, bounded
-        EffectDone,   // dead, and the step's effect is in the world
+        Lost,         // not known dead and not there for kTalkMissingMaxMs at its spot: the step fails
+        EffectDone,   // the step's effect is in the world (the NPC dead or gone)
         NotOurs,      // dead, and hostile to the party: skip
         WaitRespawn,  // dead, will respawn within the wait left: wait
         Dead,         // dead for good: the objective fails
@@ -2833,6 +2900,7 @@ namespace DungeonLeadKernel
         switch (d)
         {
             case TalkTargetGone::Missing:     return "missing";
+            case TalkTargetGone::Lost:        return "lost";
             case TalkTargetGone::EffectDone:  return "effect_done";
             case TalkTargetGone::NotOurs:     return "not_ours";
             case TalkTargetGone::WaitRespawn: return "wait_respawn";
@@ -2845,22 +2913,128 @@ namespace DungeonLeadKernel
     {
         bool knownDead = false;     // a corpse is there, or the party killed it
         bool effectDone = false;    // the step's effect is observable and has happened
+        uint32_t msMissingAtSpot = 0;  // how long the leader has been at the NPC's spot without finding it
         bool hostileToUs = false;   // the NPC's faction is hostile to the leader
         int64_t respawnInMs = -1;   // time to its respawn, -1 = none or unknown
         uint32_t waitLeftMs = 0;    // what is left of the step's event wait
     };
 
+    // A talk NPC that is not found while the leader stands within kTalkSpotYd of the step's spot
+    // (an NPC stands near it, not on it: 250 yards of search around the leader cover the whole area)
+    // for this long is gone: it despawned or walked off with its event. A minute, since an event
+    // that spawns it does so within seconds; far below the event wait (EventWaitSeconds) that the
+    // wait for a gossip option rightly takes.
+    constexpr uint32_t kTalkMissingMaxMs = 60 * 1000;
+    constexpr float kTalkSpotYd = 60.0f;
+
+    // The creatures whose talk opens a door are named in the door row's note, as
+    // `opener=<entry>[/<entry>...]`. tools/validate_routes.py checks that each is a talk row of the
+    // same route.
+    inline bool DoorOpenedBy(std::string_view note, uint32_t entry)
+    {
+        std::string_view const key = "opener=";
+        for (size_t at = note.find(key); at != std::string_view::npos; at = note.find(key, at + 1))
+        {
+            size_t i = at + key.size();
+            while (i < note.size() && ((note[i] >= '0' && note[i] <= '9') || note[i] == '/'))
+            {
+                uint64_t value = 0;
+                size_t digits = 0;
+                for (; i < note.size() && note[i] >= '0' && note[i] <= '9'; ++i, ++digits)
+                    value = value * 10 + uint64_t(note[i] - '0');
+                if (digits && value == entry)
+                    return true;
+                if (i < note.size() && note[i] == '/')
+                    ++i;
+            }
+        }
+        return false;
+    }
+
     inline TalkTargetGone DecideTalkTargetGone(TalkTargetFacts const& f)
     {
-        if (!f.knownDead)
-            return TalkTargetGone::Missing;
         if (f.effectDone)
             return TalkTargetGone::EffectDone;
+        if (!f.knownDead)
+            return f.msMissingAtSpot >= kTalkMissingMaxMs ? TalkTargetGone::Lost : TalkTargetGone::Missing;
         if (f.hostileToUs)
             return TalkTargetGone::NotOurs;
         if (f.respawnInMs >= 0 && f.respawnInMs <= int64_t(f.waitLeftMs))
             return TalkTargetGone::WaitRespawn;
         return TalkTargetGone::Dead;
+    }
+
+    // ---- a use step on a chest ----
+    //
+    // Opening a chest hands the opener its loot window at once, or not at all: the world refuses
+    // unless the opener stands within the object's interaction distance (a box around its model,
+    // not a circle - the same distance the loot request checks), the chest is spawned, and it is not
+    // looted already. A refusal is not the end of the step: the opener may only stand at the edge of
+    // the box, another member may have taken what the step is for, and the chest may be mid-open. So
+    // the step looks at the chest and at the party before it gives up, and tries again after a real
+    // pause, from closer: a retry is made from within kChestRetryReachYd of the chest, well inside
+    // its interaction box.
+    enum class ChestState : uint8_t
+    {
+        Unopened,  // nobody has opened it
+        Opened,    // opened, with something left in it
+        Looted,    // opened and taken
+        Gone,      // not spawned (looted and despawned, or waiting to respawn)
+    };
+
+    inline char const* ToString(ChestState s)
+    {
+        switch (s)
+        {
+            case ChestState::Unopened: return "unopened";
+            case ChestState::Opened:   return "opened";
+            case ChestState::Looted:   return "looted";
+            case ChestState::Gone:     return "gone";
+        }
+        return "unknown";
+    }
+
+    constexpr uint8_t kChestAttemptsMax = 3;
+    constexpr uint32_t kChestRetryDelayMs = 3000;
+    constexpr float kChestRetryReachYd = 2.5f;
+
+    // Whether the opener has to walk up to the chest before the next attempt: always when it is
+    // outside the interaction reach, and for a retry (`attempts` made so far) until it stands
+    // within kChestRetryReachYd of the chest.
+    inline bool ChestApproachNeeded(bool inReach, uint8_t attempts, float distYd)
+    {
+        return !inReach || (attempts > 0 && distYd > kChestRetryReachYd);
+    }
+
+    enum class ChestUse : uint8_t
+    {
+        Done,   // the loot was taken, now or by a member before
+        Retry,  // look again after kChestRetryDelayMs, from closer (ChestApproachNeeded)
+        Fail,   // nothing to take any more, or the attempts are spent: the objective policy decides
+    };
+
+    inline char const* ToString(ChestUse u)
+    {
+        switch (u)
+        {
+            case ChestUse::Done:  return "done";
+            case ChestUse::Retry: return "retry";
+            case ChestUse::Fail:  return "fail";
+        }
+        return "unknown";
+    }
+
+    // `opened`: the loot window opened on this attempt. `memberHoldsItem`: a party member holds an
+    // item that was in the chest. `attempts`: attempts made so far, this one included.
+    inline ChestUse DecideChestUse(bool opened, ChestState state, bool memberHoldsItem, uint8_t attempts)
+    {
+        if (opened)
+            return ChestUse::Done;
+        if (state != ChestState::Unopened && memberHoldsItem)
+            return ChestUse::Done;  // somebody else took it: what the step is for is in the party's bags
+        if (state == ChestState::Looted || state == ChestState::Gone)
+            return ChestUse::Fail;  // taken, and nobody here holds it
+        return attempts >= kChestAttemptsMax ? ChestUse::Fail : ChestUse::Retry;
     }
 
     // ---------------------------------------------------------------------------------------

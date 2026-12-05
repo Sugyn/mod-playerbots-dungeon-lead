@@ -89,11 +89,27 @@ float DungeonLeadMultiplier::GetValue(Action* action)
     // gated here is "grind"'s own pull actions, which nothing else would stop: the tank could be
     // holding for the party yet open a fight the moment something wandered into range. They follow
     // the brain's state (no new fight while waiting, recovering, ...) and the pull readiness.
+    // The session's player lies dead within the leash (DungeonLead::HoldForPlayer): the leader does not
+    // follow it - to the corpse, into the next pack - and opens no pull. A fight that is running goes on.
+    // Seen as of now, not as of the last guard pass: evaluated like the pull gate below, and only
+    // when the master is dead, which keeps it cheap.
+    if (name == "follow")
+    {
+        Player* bot = botAI->GetBot();
+        if (!sDungeonRouteMgr.HasState(bot->GetGUID()))
+            return 1.0f;
+        DungeonLeadState const& st = sDungeonRouteMgr.State(bot->GetGUID());
+        Player* master = botAI->GetMaster();
+        bool const holding =
+            master && master != bot && !master->IsAlive() && DungeonLead::PlayerHoldNow(st, DungeonPartyState::Evaluate(botAI));
+        return DungeonLeadKernel::HoldBlocksFollow(holding, bot->IsInCombat()) ? 0.0f : 1.0f;
+    }
+
     if (!pullAction)
         return 1.0f;
 
     DungeonLeadState const& st = sDungeonRouteMgr.State(botAI->GetBot()->GetGUID());
-    if (st.paused || !DungeonLeadKernel::StateAllowsNewPull(st.state))
+    if (st.paused || st.playerHold || !DungeonLeadKernel::StateAllowsNewPull(st.state))
         return 0.0f;
     DungeonPartySnapshot const snap = DungeonPartyState::Evaluate(botAI);
     if (DungeonPartyState::Readiness(snap, DungeonLeadKernel::ReadyPurpose::Pull).status !=

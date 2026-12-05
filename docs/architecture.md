@@ -160,6 +160,25 @@ marked away, and only for the same 15 minutes of that absence or mark; a leader 
 state the recovery does not judge therefore still ends the session, 5 minutes after the bound. An
 absence starts and ends with `player_absence_start` / `player_absence_end` events.
 
+While the session's player lies dead within the leash the party also holds where it stands: mod-playerbots'
+follow strategy would otherwise walk the leader on towards the corpse (into the next pack, or the boss beside
+it). The leader keeps the follow action off and is stopped if it walks, opens no pull and takes no route step, and
+says why once in party chat (to the real players of the group, at most once a minute). A fight that is running goes
+on, and bots come back as they do. The hold is bounded by the same absence clock - it ends when the player is up,
+or with the 15 minutes - and a corpse that is five yards beyond the leash ends it (hysteresis, so a distance that
+jitters at the edge does not start and end it every pass). It applies to every session a player asked for,
+including a validation party with a simulated player, and never to a bot-only session. A dead player farther away,
+a ghost running back and an offline player stay the absence wait's business. `player_hold` events record start and
+end.
+
+What a session writes over and over while it only waits or flaps - the wait report, pack and pull state
+changes, holds, target plans and crowd control marks, the strategy repair of the guard - is no progress and
+does not keep the watch quiet; the waits that have their own bound (a door, a step's event, a bot's run back, a
+recovery) are exempt from the watch itself, not through these events, and the pull's own timeouts (seconds) are far
+shorter than the watch. A wait without a bound of its own - the party in combat as a member reports it, a party
+spread out, a healer out of reach - is watched like any other state: five minutes of it without progress or
+leader movement end the session as `session_stalled`.
+
 A fight has its own stall watch with a limit of 10 minutes, since nothing else bounds one: an enemy
 the party cannot reach or hurt keeps the combat flag, and with it the fight state, up for as long as
 it lives. Progress in a fight is a kill (`mob_died`, `boss_killed`) or damage - the health of the enemies
@@ -199,7 +218,11 @@ skipped when the NPC is hostile to the party (the route lists the NPCs of both f
 the party's own can be talked to), done when what the talk is for is already in the world, failed
 through the objective retry rounds when the party's own NPC is dead for good; only an NPC that is not
 known dead, or one due back within the wait that is left, is waited for, and the wait is reported
-when it starts.
+when it starts. What a talk is for is named by the route data: a door row lists the NPCs whose talk opens it
+as `opener=<entry>` in its note, and a talk NPC that is dead or simply gone (it walks off or despawns once
+its event is over) while such a door is open ends the step as done at once. An NPC that is not found while the
+leader stands at its spot, with no such door open, is waited for one minute, then the step fails through the
+objective retry rounds.
 
 ## Threads
 

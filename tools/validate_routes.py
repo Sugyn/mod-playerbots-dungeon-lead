@@ -24,6 +24,7 @@ mandatory-row position check to force a clean exit: fix the route data instead, 
 in-game/DB position, not a guess.
 """
 import csv
+import re
 import math
 import sys
 from pathlib import Path
@@ -172,6 +173,29 @@ def validate(data_dir=DATA):
 
         if r.get("source") == "script":
             warnings.append(f"{loc}: source=script - creature template exists but has no static spawn on this map")
+
+    # A door row names the NPCs whose talk opens it as `opener=<entry>[/<entry>]` in its note
+    # (DungeonLeadKernel::DoorOpenedBy): only a door row has one, and each must be a talk row of the
+    # same route.
+    talk_entries = {}
+    for r in rows:
+        if r["kind"] == "talk" and r["entry"].strip().isdigit():
+            talk_entries.setdefault(int(r["lfg_id"]), set()).add(int(r["entry"]))
+    for i, r in enumerate(rows, start=2):
+        if r["kind"] != "door":
+            if "opener=" in r["note"]:
+                errors.append(
+                    f"line {i} (lfg_id={r['lfg_id']} step={r['step']} '{r['boss']}'): opener= is for door rows, "
+                    f"this row is '{r['kind']}'"
+                )
+            continue
+        for token in re.findall(r"opener=([0-9/]*)", r["note"]):
+            for part in token.split("/"):
+                if not part.isdigit() or int(part) not in talk_entries.get(int(r["lfg_id"]), set()):
+                    errors.append(
+                        f"line {i} (lfg_id={r['lfg_id']} step={r['step']} '{r['boss']}'): opener={token!r} "
+                        f"does not name a talk row of this route"
+                    )
 
     for lfg_id, steps in steps_by_lfg.items():
         expected = set(range(1, len(steps) + 1))

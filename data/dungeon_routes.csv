@@ -41,7 +41,7 @@ lfg_id,lfg_name,map,difficulty,expansion,wing,step,kind,boss,entry,x,y,z,source,
 8,Shadowfang Keep,33,0,0,-,1,boss,Rethilgore,3914,-252.1,2123.1,81.2,spawn,
 8,Shadowfang Keep,33,0,0,-,2,talk,Deathstalker Adamant,3849,-243.712,2113.72,81.2629,spawn,Horde prisoner: 'Please unlock the courtyard door' after Rethilgore
 8,Shadowfang Keep,33,0,0,-,3,talk,Sorcerer Ashcrombe,3850,-240.904,2122.55,81.2629,spawn,Alliance prisoner: 'Please unlock the courtyard door' after Rethilgore
-8,Shadowfang Keep,33,0,0,-,4,door,Courtyard door,18895,-242.581,2159.05,90.6226,gameobject,opened by Deathstalker Adamant / Sorcerer Ashcrombe after Rethilgore
+8,Shadowfang Keep,33,0,0,-,4,door,Courtyard door,18895,-242.581,2159.05,90.6226,gameobject,opened by Deathstalker Adamant / Sorcerer Ashcrombe after Rethilgore (opener=3849/3850)
 8,Shadowfang Keep,33,0,0,-,5,optional,Slavering Worg,3862,-231.9,2165.9,79.8,spawn,courtyard: worg by the door - the courtyard packs are pulled one by one - not crossed
 8,Shadowfang Keep,33,0,0,-,6,optional,Shadowfang Moonwalker,3853,-223.4,2202.7,79.8,spawn,courtyard: pair west of the fountain
 8,Shadowfang Keep,33,0,0,-,7,optional,Slavering Worg,3862,-204,2184.1,79.8,spawn,courtyard: worg + moonwalkers east
@@ -120,7 +120,7 @@ lfg_id,lfg_name,map,difficulty,expansion,wing,step,kind,boss,entry,x,y,z,source,
 24,Zul'Farrak,209,0,0,-,8,required,Sergeant Bly,7604,1883.82,1200.83,8.87,derived,fought where the crew waits downstairs
 24,Zul'Farrak,209,0,0,-,9,event,Nekrum Gutchewer,7796,NULL,NULL,NULL,script,wave 3
 24,Zul'Farrak,209,0,0,-,10,event,Shadowpriest Sezz'ziz,7275,NULL,NULL,NULL,script,wave 3
-24,Zul'Farrak,209,0,0,-,11,door,End Door,146084,1854.53,1142.89,16.0846,gameobject,blown by Weegli; Ukorz is behind it
+24,Zul'Farrak,209,0,0,-,11,door,End Door,146084,1854.53,1142.89,16.0846,gameobject,blown by Weegli (opener=7607); Ukorz is behind it
 24,Zul'Farrak,209,0,0,-,12,boss,Chief Ukorz Sandscalp,7267,1727.5,1017.3,54.9,spawn,with Ruuzlu
 24,Zul'Farrak,209,0,0,-,13,optional,Hydromancer Velratha,7795,1698.2,1210.7,9.4,spawn,
 24,Zul'Farrak,209,0,0,-,14,optional,Gahz'rilla,,,,,unknown,Mallet summon

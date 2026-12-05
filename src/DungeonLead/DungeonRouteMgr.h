@@ -285,6 +285,10 @@ struct DungeonLeadState
     float talkNpcX = 0.f, talkNpcY = 0.f;
     uint32 talkNpcStillSince = 0;
     bool talkGoneTold = false;  // the talk step's wait for an NPC that is not alive was reported
+    uint8 useAttempts = 0;  // a chest use step: attempts made, and when the last one was
+    uint32 useAttemptTs = 0;
+    uint32 talkGoneAtSpotMs = 0;  // time at the spot of a talk NPC that is not there (DungeonLeadKernel::kTalkMissingMaxMs)
+    uint32 talkGoneLastTs = 0;
     // The use/talk action (cast/Use/gossip select) was issued for the current step and we
     // are now waiting for its real effect to be observed, not re-issuing it every tick. Cleared by
     // ResetStepState()/AdvanceStep() like every other per-step field.
@@ -298,6 +302,12 @@ struct DungeonLeadState
     bool noRouteTold = false;
     bool doneTold = false;
     uint32 lastWaitLogTs = 0;
+    // The session's player is dead within the leash and the party holds for it (HoldForPlayer): read
+    // by the strategy's multiplier, which keeps the leader from following the corpse.
+    bool playerHold = false;
+    uint32 playerHoldSince = 0;
+    uint32 playerHoldTellTs = 0;   // the last time the party said why it waits
+    bool playerHoldTold = false;   // ... and whether that was for this hold
     bool farFromMasterTold = false;  // one-shot "We're waiting for you!" until the player catches up
     std::string spreadOffenderTold;  // name of the last bot we pinged about for a too-spread group, "" if none
     int32 announcedStep = -1;        // one-shot "heading to X" per step, not spammed every tick
@@ -533,6 +543,9 @@ struct DungeonLeadState
         eventWaitMs = eventWaitLastTs = talkTriedTs = 0;
         talkNpcStillSince = 0;
         talkGoneTold = false;
+        talkGoneAtSpotMs = talkGoneLastTs = 0;
+        useAttempts = 0;
+        useAttemptTs = 0;
         interactionIssued = false;
         interactionAskedPlayer = false;
         pullNoSightSince = pullPatrolSince = pullStopSince = 0;
