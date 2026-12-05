@@ -30,12 +30,17 @@ namespace
     {
         bool const inCombat = member->IsInCombat();
         bool hasEnemy = false;
+        // an enemy the session left out (DungeonLeadKernel::StuckIgnored) is no enemy here
+        static std::vector<DungeonLeadKernel::StuckIgnoreEntry> const none;
+        std::vector<DungeonLeadKernel::StuckIgnoreEntry> const& ignored =
+            sDungeonRouteMgr.HasState(leader->GetGUID()) ? sDungeonRouteMgr.State(leader->GetGUID()).stuckIgnored : none;
         if (member->GetMap() == leader->GetMap())
         {
-            auto const near = [member](Unit* unit)
+            auto const near = [member, &ignored](Unit* unit)
             {
                 bool const sameMap = unit && unit->IsInWorld() && unit->GetMap() == member->GetMap();
-                return DungeonLeadKernel::EnemyCounts(sameMap, sameMap ? member->GetDistance(unit) : 0.0f);
+                return DungeonLeadKernel::EnemyCounts(sameMap, sameMap ? member->GetDistance(unit) : 0.0f) &&
+                       !DungeonLeadKernel::StuckIgnored(ignored, unit->GetGUID().GetRawValue());
             };
             hasEnemy = near(member->GetVictim()) ||
                        std::any_of(member->getAttackers().begin(), member->getAttackers().end(), near);
@@ -63,6 +68,28 @@ namespace
 bool DungeonPartyState::LeaderFightsEnemy(Player* leader)
 {
     return CombatWithEnemy(leader, leader);
+}
+
+bool DungeonPartyState::MemberFightsEnemy(Player* leader, Player* member)
+{
+    return CombatWithEnemy(leader, member);
+}
+
+bool DungeonPartyState::HeldOnlyByIgnored(Player* leader, Player* member)
+{
+    if (!member->IsInCombat() || !sDungeonRouteMgr.HasState(leader->GetGUID()))
+        return false;
+    auto const& ignored = sDungeonRouteMgr.State(leader->GetGUID()).stuckIgnored;
+    auto const& refs = member->GetCombatManager().GetPvECombatRefs();
+    if (ignored.empty() || refs.empty())
+        return false;
+    for (auto const& [guid, ref] : refs)
+    {
+        Unit* other = ref->GetOther(member);
+        if (!other || !DungeonLeadKernel::StuckIgnored(ignored, other->GetGUID().GetRawValue()))
+            return false;
+    }
+    return true;
 }
 
 DungeonPartySnapshot DungeonPartyState::Evaluate(PlayerbotAI* leaderAI)

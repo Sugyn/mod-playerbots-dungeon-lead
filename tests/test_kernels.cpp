@@ -3325,6 +3325,740 @@ void TestDropDecision()
         Check(!MemoHolds(TickMemo(), 0), "a fresh memo holds nothing, tick 0 included");
     }
 
+// ---- an enemy that holds a fight and cannot be hurt ----
+
+namespace
+{
+    constexpr uint32_t kMs = 1000;
+
+    StuckEnemySample Idle(bool unreachable)
+    {
+        StuckEnemySample s;
+        s.health = s.maxHealth = 3000;
+        s.unreachable = unreachable;
+        s.nearestPartyYd = 4.0f;
+        return s;
+    }
+
+    StuckUnitInput Unit(uint64_t id, StuckEnemySample const& s, bool required = false, bool belongs = false)
+    {
+        StuckUnitInput u;
+        u.id = id;
+        u.sample = s;
+        u.required = required;
+        u.belongsToStep = belongs;
+        return u;
+    }
+
+    // The session's passes over one fight: the trackers, and every decision with the time it was made.
+    struct StuckSim
+    {
+        std::vector<StuckEnemyTracker> trackers;
+        std::vector<std::pair<uint32_t, StuckDecision>> log;
+        std::vector<uint64_t> leftOut;  // units the session left out of its combat rule: no longer in the scan
+
+        std::vector<StuckDecision> Pass(uint32_t now, std::vector<StuckUnitInput> units, uint32_t msSinceKill,
+                                        uint32_t step = 0)
+        {
+            StuckPassInput in;
+            in.now = now;
+            in.fightWatched = true;
+            in.msSinceKill = msSinceKill;
+            in.stepIndex = step;
+            for (StuckUnitInput const& u : units)
+                if (std::find(leftOut.begin(), leftOut.end(), u.id) == leftOut.end())
+                    in.units.push_back(u);
+            std::vector<StuckDecision> d = StuckPass(trackers, in);
+            for (StuckDecision const& x : d)
+            {
+                log.emplace_back(now, x);
+                if (x.action == StuckAction::Quarantine)
+                    leftOut.push_back(x.id);
+            }
+            return d;
+        }
+        size_t Count(StuckAction a) const
+        {
+            size_t n = 0;
+            for (auto const& p : log)
+                if (p.second.action == a)
+                    ++n;
+            return n;
+        }
+        bool Has(StuckAction a) const { return Count(a) > 0; }
+        uint32_t When(StuckAction a, size_t nth = 0) const
+        {
+            for (auto const& p : log)
+                if (p.second.action == a && nth-- == 0)
+                    return p.first;
+            return 0;
+        }
+    };
+}
+
+void TestStuckEnemy()
+{
+    constexpr uint32_t k = kMs;
+
+    // the tracker: any drop in health is damage, an excuse holds the clock
+    {
+        StuckEnemyTracker t;
+        StuckEnemySample s = Idle(false);
+        ObserveStuckEnemy(t, 10 * k, s);
+        Check(StuckNoDamageMs(t, 10 * k) == 0, "a unit just seen has no idle time");
+        ObserveStuckEnemy(t, 40 * k, s);
+        Check(StuckNoDamageMs(t, 40 * k) == 30 * k, "untouched: the clock runs");
+        s.health = 2999;
+        ObserveStuckEnemy(t, 50 * k, s);
+        Check(StuckNoDamageMs(t, 50 * k) == 0, "a point of health is damage");
+        s.health = 3000;
+        ObserveStuckEnemy(t, 60 * k, s);
+        Check(StuckNoDamageMs(t, 60 * k) == 10 * k, "healing is none");
+        s.health = 2990;
+        ObserveStuckEnemy(t, 70 * k, s);
+        Check(StuckNoDamageMs(t, 70 * k) == 0, "a hit after a heal is damage, whatever its old low");
+        for (uint32_t i = 0; i < 20; ++i)
+        {
+            s.health = i % 2 ? 3000 : 2990;
+            ObserveStuckEnemy(t, 72 * k + i * 2 * k, s);
+        }
+        Check(StuckNoDamageMs(t, 72 * k + 38 * k) <= 2 * k, "health that goes up and down is damage on every pass it goes down");
+        struct Case { void (*set)(StuckEnemySample&); StuckExcuse why; char const* what; };
+        Case const cases[] = {
+            {[](StuckEnemySample& x) { x.crowdControlled = true; }, StuckExcuse::CrowdControlled, "crowd controlled"},
+            {[](StuckEnemySample& x) { x.fleeing = true; }, StuckExcuse::Fleeing, "running away"},
+            {[](StuckEnemySample& x) { x.evading = true; }, StuckExcuse::Evading, "evading"},
+            {[](StuckEnemySample& x) { x.immuneFlag = true; }, StuckExcuse::ImmuneFlag, "immune by flag"},
+            {[](StuckEnemySample& x) { x.attackable = false; }, StuckExcuse::NotAttackable, "not attackable"},
+            {[](StuckEnemySample& x) { x.damageImmune = true; }, StuckExcuse::DamageImmune, "immune to damage by aura"},
+            {[](StuckEnemySample& x) { x.shielded = true; }, StuckExcuse::Shielded, "shielded"},
+            {[](StuckEnemySample& x) { x.partyAttacking = true; }, StuckExcuse::PartyAttacking, "swung at by the party"},
+        };
+        for (Case const& c : cases)
+        {
+            StuckEnemyTracker e;
+            StuckEnemySample x = Idle(false);
+            ObserveStuckEnemy(e, 0, x);
+            c.set(x);
+            ObserveStuckEnemy(e, 50 * k, x);
+            Check(StuckNoDamageMs(e, 50 * k) == 0 && e.excuse == c.why, c.what);
+            x = Idle(false);
+            ObserveStuckEnemy(e, 62 * k, x);
+            Check(StuckNoDamageMs(e, 62 * k) == 12 * k && e.excuse == StuckExcuse::None,
+                  "excused time does not count, the clock starts over after it");
+        }
+        StuckEnemySample swung = Idle(true);
+        swung.partyAttacking = true;
+        Check(!StuckExcused(swung), "swinging at a unit the core lets no hit through is no excuse");
+    }
+
+    // the unreachable flag: the core drops it for a tick whenever it retries
+    {
+        StuckEnemyTracker t;
+        StuckEnemySample s = Idle(true);
+        ObserveStuckEnemy(t, 0, s);
+        ObserveStuckEnemy(t, 10 * k, s);
+        Check(StuckUnreachableFor(t, 10 * k) == 10 * k, "unreachable for ten seconds");
+        s.unreachable = false;
+        ObserveStuckEnemy(t, 12 * k, s);
+        Check(StuckUnreachableFor(t, 12 * k) == 12 * k, "a dropped flag for a tick does not end it");
+        s.unreachable = true;
+        ObserveStuckEnemy(t, 14 * k, s);
+        Check(StuckUnreachableFor(t, 14 * k) == 14 * k, "and when it is back the time went on");
+        s.unreachable = false;
+        ObserveStuckEnemy(t, 20 * k, s);
+        Check(StuckUnreachableFor(t, 20 * k) == 20 * k, "within the gap it still counts");
+        ObserveStuckEnemy(t, 40 * k, s);
+        Check(StuckUnreachableFor(t, 40 * k) == 0, "a flag gone for longer than the gap ends it");
+        s.unreachable = true;
+        ObserveStuckEnemy(t, 42 * k, s);
+        Check(StuckUnreachableFor(t, 42 * k) == 0, "and a new episode starts at zero");
+    }
+
+    // the party closing in
+    {
+        StuckEnemyTracker t;
+        StuckEnemySample s = Idle(false);
+        s.nearestPartyYd = 30.0f;
+        ObserveStuckEnemy(t, 0, s);
+        Check(!StuckPartyClosing(t, 0), "not closing at the first sight");
+        s.nearestPartyYd = 29.0f;
+        ObserveStuckEnemy(t, 2 * k, s);
+        Check(!StuckPartyClosing(t, 2 * k), "a yard is not closing in");
+        s.nearestPartyYd = 20.0f;
+        ObserveStuckEnemy(t, 4 * k, s);
+        Check(StuckPartyClosing(t, 4 * k), "nine yards closer is");
+        Check(StuckPartyClosing(t, 20 * k), "and it counts for a while");
+        Check(!StuckPartyClosing(t, 4 * k + kStuckClosingMs), "then it does not");
+    }
+
+    // the verdict
+    {
+        StuckEnemyFacts f;
+        f.fightWatched = f.partyInFight = true;
+        f.msSinceKill = 30 * k;
+        f.msNoDamage = 50 * k;
+        f.msUnreachable = 50 * k;
+        f.sample = Idle(true);
+        Check(EvaluateStuckEnemy(f) == StuckVerdict::Detected, "unreachable and untouched for 45 s: stuck");
+        f.msNoDamage = 44 * k;
+        Check(EvaluateStuckEnemy(f) == StuckVerdict::None, "a second short");
+        f.msNoDamage = 50 * k;
+        f.msUnreachable = 30 * k;
+        Check(EvaluateStuckEnemy(f) == StuckVerdict::None, "unreachable only for 30 s: not yet, and 50 s without damage alone is not enough");
+        f.msNoDamage = kStuckNoDamageMs;
+        Check(EvaluateStuckEnemy(f) == StuckVerdict::Detected, "two minutes without damage: stuck, reachable or not");
+        f.msNoDamage = kStuckNoDamageMs - 1;
+        Check(EvaluateStuckEnemy(f) == StuckVerdict::None, "a millisecond short");
+        f.msNoDamage = kStuckNoDamageMs;
+        f.fightWatched = false;
+        Check(EvaluateStuckEnemy(f) == StuckVerdict::None, "a fight that is not watched (pause, the player's wait) is none");
+        f.fightWatched = true;
+        f.partyInFight = false;
+        Check(EvaluateStuckEnemy(f) == StuckVerdict::None, "nobody of the party holds the fight");
+        f.partyInFight = true;
+        f.othersActive = 1;
+        Check(EvaluateStuckEnemy(f) == StuckVerdict::None, "another enemy is still being fought");
+        f.othersActive = 0;
+        f.msSinceKill = kStuckLoneMs - 1;
+        Check(EvaluateStuckEnemy(f) == StuckVerdict::None, "something died a moment ago");
+        f.msSinceKill = kStuckLoneMs;
+        Check(EvaluateStuckEnemy(f) == StuckVerdict::Detected, "alone for 20 s");
+        f.partyClosing = true;
+        Check(EvaluateStuckEnemy(f) == StuckVerdict::None, "the party is still on its way");
+        f.partyClosing = false;
+        f.sample.crowdControlled = true;
+        Check(EvaluateStuckEnemy(f) == StuckVerdict::None, "crowd controlled");
+        f.sample.crowdControlled = false;
+        f.sample.shielded = true;
+        Check(EvaluateStuckEnemy(f) == StuckVerdict::None, "shielded");
+        f.sample.shielded = false;
+        f.sample.damageImmune = true;
+        Check(EvaluateStuckEnemy(f) == StuckVerdict::None, "immune to damage by aura");
+        f.sample.damageImmune = false;
+        f.sample.partyAttacking = true;
+        f.sample.unreachable = false;
+        Check(EvaluateStuckEnemy(f) == StuckVerdict::None, "a reachable unit the party swings at that loses nothing is healed or shielded, not stuck");
+        f.sample.unreachable = true;
+        f.msUnreachable = kStuckUnreachableMs;
+        Check(EvaluateStuckEnemy(f) == StuckVerdict::Detected, "one the core lets no hit through is, however the party swings");
+        f.sample.partyAttacking = false;
+        f.sample.unreachable = false;
+        f.msUnreachable = 0;
+        f.sample.fleeing = true;
+        Check(EvaluateStuckEnemy(f) == StuckVerdict::None, "running away");
+        f.sample.fleeing = false;
+        f.sample.evading = true;
+        Check(EvaluateStuckEnemy(f) == StuckVerdict::None, "evading");
+        f.sample.evading = false;
+        f.sample.immuneFlag = true;
+        Check(EvaluateStuckEnemy(f) == StuckVerdict::None, "immune by flag");
+        f.sample.immuneFlag = false;
+        f.sample.attackable = false;
+        Check(EvaluateStuckEnemy(f) == StuckVerdict::None, "not attackable");
+        f.sample.attackable = true;
+
+        // a unit the route needs: only the core's own answer counts
+        f.required = true;
+        f.msNoDamage = 3600 * k;
+        Check(EvaluateStuckEnemy(f) == StuckVerdict::None, "a unit the route needs is never judged on its health, however long");
+        f.sample.unreachable = true;
+        f.msUnreachable = kStuckRequiredMs - 1;
+        f.msNoDamage = kStuckRequiredMs;
+        Check(EvaluateStuckEnemy(f) == StuckVerdict::None, "and not before three minutes of the core saying it cannot reach");
+        f.msUnreachable = kStuckRequiredMs;
+        Check(EvaluateStuckEnemy(f) == StuckVerdict::Detected, "then it is");
+        f.msNoDamage = kStuckRequiredMs - 1;
+        Check(EvaluateStuckEnemy(f) == StuckVerdict::None, "if it also took no damage that long");
+    }
+
+    // the ladder
+    {
+        StuckLadderFacts f;
+        f.verdict = StuckVerdict::Detected;
+        Check(DecideStuckLadder(f) == StuckAction::Detect, "stuck: the ladder starts");
+        f.rung = StuckRung::Detected;
+        Check(DecideStuckLadder(f) == StuckAction::Retarget, "then a new target for a unit that can be hurt");
+        f.attempts = 1;
+        f.rung = StuckRung::Retarget;
+        f.msInRung = kStuckRetargetWaitMs - 1;
+        Check(DecideStuckLadder(f) == StuckAction::None, "a try gets its 20 s");
+        f.msInRung = kStuckRetargetWaitMs;
+        Check(DecideStuckLadder(f) == StuckAction::Retarget, "then the second try");
+        f.attempts = kStuckRetargetAttempts;
+        Check(DecideStuckLadder(f) == StuckAction::Quarantine, "then the unit is left out");
+        f.victimIsRealPlayer = true;
+        Check(DecideStuckLadder(f) == StuckAction::None, "unless a real player is whom it fights: that is for the fight watch");
+        f.victimIsRealPlayer = false;
+        f.budgetLeft = false;
+        Check(DecideStuckLadder(f) == StuckAction::None, "or it has been left out and come back twice: that is for the fight watch too");
+        f.budgetLeft = true;
+        f.damagedSinceRung = true;
+        Check(DecideStuckLadder(f) == StuckAction::Clear, "a try that did damage ends it");
+        f.damagedSinceRung = false;
+        f.verdict = StuckVerdict::None;
+        Check(DecideStuckLadder(f) == StuckAction::Clear, "so does an excuse or another enemy");
+        StuckLadderFacts u;
+        u.verdict = StuckVerdict::Detected;
+        u.rung = StuckRung::Detected;
+        u.damageImmune = true;
+        Check(DecideStuckLadder(u) == StuckAction::Quarantine, "a unit the core lets no hit through is not given a new target");
+        StuckLadderFacts r;
+        r.verdict = StuckVerdict::Detected;
+        r.rung = StuckRung::Detected;
+        r.required = true;
+        r.damageImmune = true;
+        Check(DecideStuckLadder(r) == StuckAction::Quarantine, "a unit the route needs, of another step, that the core lets no hit through: left out");
+        r.victimIsRealPlayer = true;
+        Check(DecideStuckLadder(r) == StuckAction::None, "unless a real player is whom it fights");
+        r.victimIsRealPlayer = false;
+        r.budgetLeft = false;
+        Check(DecideStuckLadder(r) == StuckAction::None, "or it was left out twice already");
+        r.budgetLeft = true;
+        r.damageImmune = false;
+        Check(DecideStuckLadder(r) == StuckAction::None, "one that can be hurt stays with the fight watch");
+        r.damageImmune = true;
+        r.actOnStep = true;
+        Check(DecideStuckLadder(r) == StuckAction::FailObjective, "of this step: the objective policy at once");
+        r.rung = StuckRung::Failed;
+        r.msInRung = kStuckRequiredMs - 1;
+        Check(DecideStuckLadder(r) == StuckAction::None, "after the policy gave it another round the unit is left to it for a while");
+        r.msInRung = kStuckRequiredMs;
+        Check(DecideStuckLadder(r) == StuckAction::Clear, "and judged afresh after that");
+        r.msInRung = 0;
+        r.actOnStep = false;
+        Check(DecideStuckLadder(r) == StuckAction::Clear, "or at once when the step moved on");
+        StuckLadderFacts i;
+        i.rung = StuckRung::Ignored;
+        i.verdict = StuckVerdict::Detected;
+        Check(DecideStuckLadder(i) == StuckAction::None, "a unit that is left out stays out of the ladder");
+    }
+
+    // a unit left out: when it comes back
+    {
+        StuckIgnoreFacts f;
+        Check(DecideStuckRestore(f) == StuckRestore::None, "nothing happened");
+        f.msIgnored = 3 * k;
+        f.victimIsParty = true;
+        Check(DecideStuckRestore(f) == StuckRestore::None, "its victim is still the one it had while the bots are being taken out of the fight");
+        f.msIgnored = kStuckRestoreGraceMs;
+        Check(DecideStuckRestore(f) == StuckRestore::Victim, "after that a party member as its victim brings it back");
+        f.victimIsParty = false;
+        f.unitDamaged = true;
+        f.msIgnored = 0;
+        Check(DecideStuckRestore(f) == StuckRestore::Damaged, "the party hurting it brings it back at once");
+        f.unitDamaged = false;
+        f.victimHarmed = true;
+        Check(DecideStuckRestore(f) == StuckRestore::Harmed, "so does harm to the one it fought");
+        f.victimHarmed = false;
+        f.movedYd = 30.0f;
+        f.damageImmune = true;
+        Check(DecideStuckRestore(f) == StuckRestore::None, "a unit that cannot reach anybody stays out, wherever it stands");
+        f.damageImmune = false;
+        Check(DecideStuckRestore(f) == StuckRestore::Moved, "one that moves away from where it was left is after somebody");
+        f.movedYd = kStuckIgnoreChaseYd - 0.1f;
+        Check(DecideStuckRestore(f) == StuckRestore::None, "a few yards of shuffling is not");
+        f.msIgnored = kStuckIgnoreMaxMs;
+        Check(DecideStuckRestore(f) == StuckRestore::Time, "ten minutes");
+
+        std::vector<StuckIgnoreEntry> v;
+        Check(!StuckIgnored(v, 5), "nobody is left out at first");
+        v.emplace_back();
+        v.back().id = 5;
+        Check(!StuckIgnored(v, 5), "an entry that is not active does not count");
+        v.back().active = true;
+        Check(StuckIgnored(v, 5) && !StuckIgnored(v, 6), "only the unit itself");
+        Check(FindStuckIgnore(v, 5) == &v.back() && !FindStuckIgnore(v, 6), "found by id");
+        v.back().unreachableSeenTs = 100 * k;
+        Check(StuckIgnoreUnreachable(v.back(), 110 * k) && !StuckIgnoreUnreachable(v.back(), 100 * k + kStuckUnreachableGapMs + 1),
+              "the unreachable flag counts for the gap after it was seen");
+        v.back().unreachableSeenTs = 0;
+        Check(!StuckIgnoreUnreachable(v.back(), 5), "never seen is not seen");
+    }
+
+    // a lone unit at full health that nobody can hurt, after others were fought
+    {
+        // unreachable: two others are hurt until they die at 163 s, then nothing joins
+        StuckSim a;
+        for (uint32_t now = 113 * k; now < 600 * k; now += 2 * k)
+        {
+            std::vector<StuckUnitInput> units{Unit(1, Idle(true))};
+            if (now < 163 * k)
+            {
+                StuckEnemySample hurt = Idle(false);
+                hurt.health = 3000 - (now - 113 * k) / k * 20;
+                units.push_back(Unit(2, hurt));
+            }
+            a.Pass(now, units, now < 163 * k ? 0 : now - 163 * k);
+        }
+        Check(a.Has(StuckAction::Detect) && a.When(StuckAction::Detect) >= 207 * k && a.When(StuckAction::Detect) <= 212 * k,
+              "unreachable: found 45 s after the last other enemy stopped being fought");
+        Check(a.When(StuckAction::Quarantine) == a.When(StuckAction::Detect) + 2 * k && !a.Has(StuckAction::Retarget),
+              "it is left out at the next pass, without a new target (the core ignores every hit)");
+        Check(a.log.size() == 2, "and nothing else happens");
+
+        // the same, the core's flag dropping for one pass every ten seconds
+        StuckSim b;
+        for (uint32_t now = 113 * k; now < 600 * k; now += 2 * k)
+        {
+            std::vector<StuckUnitInput> units{Unit(1, Idle((now / k) % 10 != 0))};
+            if (now < 163 * k)
+            {
+                StuckEnemySample hurt = Idle(false);
+                hurt.health = 3000 - (now - 113 * k) / k * 20;
+                units.push_back(Unit(2, hurt));
+            }
+            b.Pass(now, units, now < 163 * k ? 0 : now - 163 * k);
+        }
+        Check(b.Has(StuckAction::Detect) && b.When(StuckAction::Detect) <= 212 * k, "a flag that drops for a tick does not delay it");
+
+        // reachable, polymorphed for a while, then nobody hurts it
+        StuckSim z;
+        for (uint32_t now = 810 * k; now < 1400 * k; now += 2 * k)
+        {
+            StuckEnemySample s = Idle(false);
+            s.nearestPartyYd = 8.0f;
+            s.crowdControlled = now >= 816 * k && now < 860 * k;
+            std::vector<StuckUnitInput> units{Unit(1, s)};
+            if (now < 887 * k)
+            {
+                StuckEnemySample hurt = Idle(false);
+                hurt.health = 3000 - (now - 810 * k) / k * 10;
+                units.push_back(Unit(2, hurt));
+            }
+            z.Pass(now, units, now < 887 * k ? 0 : now - 887 * k);
+        }
+        Check(z.Has(StuckAction::Detect) && z.When(StuckAction::Detect) >= 1006 * k && z.When(StuckAction::Detect) <= 1010 * k,
+              "attackable and reachable: two minutes after the last other enemy stopped being fought");
+        Check(z.Count(StuckAction::Retarget) == kStuckRetargetAttempts, "it gets its two new targets");
+        Check(z.When(StuckAction::Retarget) == z.When(StuckAction::Detect) + 2 * k, "the first at the next pass");
+        Check(z.Has(StuckAction::Quarantine) && z.When(StuckAction::Quarantine) >= z.When(StuckAction::Detect) + 2 * kStuckRetargetWaitMs &&
+                  z.When(StuckAction::Quarantine) <= z.When(StuckAction::Detect) + 2 * kStuckRetargetWaitMs + 8 * k,
+              "and is left out after the second 20 s");
+        Check(z.log.size() == 4, "no other step");
+    }
+
+    // what must not be taken for stuck
+    {
+        // a unit that is hurt all the time
+        StuckSim a;
+        for (uint32_t now = 0; now < 900 * k; now += 2 * k)
+        {
+            StuckEnemySample s = Idle(false);
+            s.health = 3000 - (now / k) * 3;
+            a.Pass(now, {Unit(1, s)}, 40 * k);
+        }
+        Check(a.log.empty(), "an enemy that is being hurt is never stuck");
+
+        // slow damage in steps (kiting, a caster at range)
+        StuckSim kite;
+        for (uint32_t now = 0; now < 1800 * k; now += 2 * k)
+        {
+            StuckEnemySample s = Idle(false);
+            s.health = 3000 - (now / (30 * k)) * 5;
+            kite.Pass(now, {Unit(1, s)}, 40 * k);
+        }
+        Check(kite.log.empty(), "slow damage in steps is damage");
+
+        // health that goes up and down
+        StuckSim osc;
+        for (uint32_t now = 0; now < 900 * k; now += 2 * k)
+        {
+            StuckEnemySample s = Idle(false);
+            s.health = (now / (2 * k)) % 2 ? 3000 : 2985;
+            osc.Pass(now, {Unit(1, s)}, 40 * k);
+        }
+        Check(osc.log.empty(), "health that oscillates between a hit and a heal is a fight");
+
+        // a heal and then a hit, over and over
+        StuckSim healhit;
+        for (uint32_t now = 0; now < 900 * k; now += 6 * k)
+        {
+            StuckEnemySample s = Idle(false);
+            s.health = (now / (6 * k)) % 3 == 0 ? 2800 : (now / (6 * k)) % 3 == 1 ? 3000 : 2990;
+            healhit.Pass(now, {Unit(1, s)}, 40 * k);
+        }
+        Check(healhit.log.empty(), "a heal followed by a hit is damage");
+
+        // an enemy healer and its patient: the patient is swung at, healed back, and now and then seen a point down
+        StuckSim pair;
+        for (uint32_t now = 0; now < 900 * k; now += 2 * k)
+        {
+            StuckEnemySample patient = Idle(false);
+            patient.partyAttacking = true;
+            patient.health = (now / (2 * k)) % 40 == 39 ? 2990 : 3000;
+            pair.Pass(now, {Unit(1, patient), Unit(2, Idle(false))}, 40 * k);
+        }
+        Check(pair.log.empty(), "an enemy healer and its patient hold each other: neither is stuck");
+
+        // swings with gaps (a caster's instant spells are never a current spell) are one run of swings
+        StuckSim gaps;
+        for (uint32_t now = 0; now < 400 * k; now += 2 * k)
+        {
+            StuckEnemySample patient = Idle(false);
+            patient.partyAttacking = (now / (2 * k)) % 3 == 0;  // a swing every sixth second
+            gaps.Pass(now, {Unit(1, patient)}, 40 * k);
+        }
+        Check(gaps.Has(StuckAction::Detect) && gaps.When(StuckAction::Detect) >= kStuckSwingExcuseMs &&
+                  gaps.When(StuckAction::Detect) <= kStuckSwingExcuseMs + 8 * k,
+              "swings with gaps under ten seconds are one excuse of three minutes at most");
+        // a pause longer than the grace starts a new one
+        StuckSim pause;
+        for (uint32_t now = 0; now < 500 * k; now += 2 * k)
+        {
+            StuckEnemySample patient = Idle(false);
+            patient.partyAttacking = now < 170 * k || now >= 190 * k;
+            pause.Pass(now, {Unit(1, patient)}, 40 * k);
+        }
+        Check(pause.When(StuckAction::Detect) >= 190 * k + kStuckSwingExcuseMs - 4 * k,
+              "a pause in the swings longer than the grace starts the excuse over");
+
+        // swung at for three minutes without losing a point: the swings excuse it no longer
+        StuckSim swung;
+        for (uint32_t now = 0; now < 600 * k; now += 2 * k)
+        {
+            StuckEnemySample patient = Idle(false);
+            patient.partyAttacking = true;
+            swung.Pass(now, {Unit(1, patient), Unit(2, Idle(false))}, 40 * k);
+        }
+        Check(swung.Has(StuckAction::Detect) && swung.When(StuckAction::Detect) >= kStuckSwingExcuseMs &&
+                  swung.When(StuckAction::Detect) <= kStuckSwingExcuseMs + 2 * k,
+              "a unit swung at for three minutes that loses nothing is judged then");
+        uint32_t other = 0;
+        for (auto const& p : swung.log)
+            if (p.second.id == 2 && p.second.action == StuckAction::Detect)
+                other = p.first;
+        Check(other >= kStuckSwingExcuseMs && other <= kStuckSwingExcuseMs + kStuckNoDamageMs + 4 * k,
+              "and the excused unit held the other one back no longer than that");
+
+        // a shielded unit
+        StuckSim shield;
+        for (uint32_t now = 0; now < 900 * k; now += 2 * k)
+        {
+            StuckEnemySample s = Idle(false);
+            s.shielded = true;
+            shield.Pass(now, {Unit(1, s)}, 40 * k);
+        }
+        Check(shield.log.empty(), "a unit behind an absorb shield is not stuck");
+
+        // immune to damage by aura or by flag
+        StuckSim imm;
+        for (uint32_t now = 0; now < 900 * k; now += 2 * k)
+        {
+            StuckEnemySample s = Idle(false);
+            s.damageImmune = (now / (100 * k)) % 2 == 0;
+            s.immuneFlag = !s.damageImmune;
+            imm.Pass(now, {Unit(1, s)}, 40 * k);
+        }
+        Check(imm.log.empty(), "an immune phase is left to the fight watch");
+
+        // running away at low health, stopping now and then
+        StuckSim run;
+        for (uint32_t now = 0; now < 600 * k; now += 2 * k)
+        {
+            StuckEnemySample s = Idle(false);
+            s.health = 300;
+            s.fleeing = (now / (50 * k)) % 2 == 0;
+            run.Pass(now, {Unit(1, s)}, 40 * k);
+        }
+        Check(run.log.empty(), "an enemy that runs away is not stuck");
+
+        // held in crowd control for five minutes
+        StuckSim cc;
+        for (uint32_t now = 0; now < 300 * k; now += 2 * k)
+        {
+            StuckEnemySample s = Idle(false);
+            s.crowdControlled = true;
+            cc.Pass(now, {Unit(1, s)}, 40 * k);
+        }
+        Check(cc.log.empty(), "crowd controlled: no verdict");
+
+        // the tank walks to it: thirty yards in forty seconds
+        StuckSim walk;
+        for (uint32_t now = 0; now < 40 * k; now += 2 * k)
+        {
+            StuckEnemySample s = Idle(false);
+            s.nearestPartyYd = 30.0f - float(now) / k * 0.75f;
+            walk.Pass(now, {Unit(1, s)}, 40 * k);
+        }
+        Check(walk.log.empty(), "a party on its way is not a party that cannot get there");
+
+        // a unit that waits for its turn while others are fought for ten minutes does not start with a clock
+        StuckSim turn;
+        for (uint32_t now = 0; now < 1200 * k; now += 2 * k)
+        {
+            std::vector<StuckUnitInput> units{Unit(1, Idle(false))};
+            if (now < 600 * k)
+            {
+                StuckEnemySample hurt = Idle(false);
+                hurt.health = 3000 - now / k * 4;
+                units.push_back(Unit(2, hurt));
+            }
+            turn.Pass(now, units, now < 600 * k ? 0 : now - 600 * k);
+        }
+        Check(turn.When(StuckAction::Detect) >= 600 * k + kStuckNoDamageMs - 2 * k,
+              "a unit that waited its turn is judged from the moment it is the last one, not from its first sight");
+
+        // a unit held by crowd control keeps the others from being judged
+        StuckSim held;
+        for (uint32_t now = 0; now < 600 * k; now += 2 * k)
+        {
+            StuckEnemySample sheep = Idle(false);
+            sheep.crowdControlled = true;
+            held.Pass(now, {Unit(1, Idle(true)), Unit(2, sheep)}, 40 * k);
+        }
+        Check(held.log.empty(), "while one enemy is held in crowd control nothing else of the fight is judged");
+
+        // a unit that walks up to the party and is hurt
+        StuckSim tail;
+        for (uint32_t now = 0; now < 134 * k; now += 2 * k)
+        {
+            StuckEnemySample s = Idle(false);
+            s.nearestPartyYd = now < 90 * k ? 5.0f : std::max(0.0f, 5.0f - float(now - 90 * k) / k * 0.5f);
+            if (now >= 100 * k)
+                s.health = 3000 - uint64_t(now - 100 * k) / k * 40;
+            tail.Pass(now, {Unit(1, s)}, now);
+        }
+        Check(tail.log.empty(), "a unit that walks up to the party and is hurt inside the window is never taken for stuck");
+        StuckSim idle;
+        for (uint32_t now = 0; now < 134 * k; now += 2 * k)
+            idle.Pass(now, {Unit(1, Idle(false))}, now);
+        Check(idle.Has(StuckAction::Detect) && idle.When(StuckAction::Detect) == kStuckNoDamageMs,
+              "a lone unit that stands unhurt for two minutes is found, however it would have ended");
+
+        // nine enemies: the ninth is not tracked and counts as active, so nobody is judged
+        StuckSim nine;
+        for (uint32_t now = 0; now < 400 * k; now += 2 * k)
+        {
+            std::vector<StuckUnitInput> units;
+            for (uint64_t id = 1; id <= kStuckMaxUnits + 1; ++id)
+                units.push_back(Unit(id, Idle(true)));
+            nine.Pass(now, units, 40 * k);
+        }
+        Check(nine.log.empty() && nine.trackers.size() == kStuckMaxUnits, "more units than the cap: none is judged");
+
+        // a fight that is no longer watched forgets everything
+        StuckSim gone;
+        gone.Pass(0, {Unit(1, Idle(false))}, 40 * k);
+        StuckPassInput off;
+        off.now = 10 * k;
+        off.fightWatched = false;
+        StuckPass(gone.trackers, off);
+        Check(gone.trackers.empty(), "a fight that is not watched has no trackers");
+
+        // a unit out of the scan for a while is forgotten
+        StuckSim away;
+        away.Pass(0, {Unit(1, Idle(false))}, 40 * k);
+        away.Pass(5 * k, {Unit(2, Idle(false))}, 40 * k);
+        Check(away.trackers.size() == 2, "a unit that is out of the scan for a moment is kept");
+        away.Pass(kStuckTrackerGraceMs + 6 * k, {Unit(2, Idle(false))}, 40 * k);
+        Check(away.trackers.size() == 1 && away.trackers[0].id == 2, "and forgotten after the grace");
+    }
+
+    // a unit the route needs
+    {
+        // a reachable one: never, however long it idles
+        StuckSim a;
+        for (uint32_t now = 0; now < 3600 * k; now += 6 * k)
+            a.Pass(now, {Unit(1, Idle(false), true, true)}, 100 * k);
+        Check(a.log.empty(), "a unit the route needs that the core lets be hurt is the fight watch's, not the ladder's");
+
+        // an unreachable one of the current step: the policy after three minutes
+        StuckSim b;
+        for (uint32_t now = 0; now < 400 * k; now += 2 * k)
+            b.Pass(now, {Unit(1, Idle(true), true, true)}, 100 * k, 4);
+        Check(b.Has(StuckAction::Detect) && b.When(StuckAction::Detect) >= kStuckRequiredMs && b.When(StuckAction::Detect) <= kStuckRequiredMs + 4 * k,
+              "an unreachable unit of the current step is found after three minutes");
+        Check(b.When(StuckAction::FailObjective) == b.When(StuckAction::Detect) + 2 * k && !b.Has(StuckAction::Retarget) &&
+                  !b.Has(StuckAction::Quarantine),
+              "and goes to the objective policy at the next pass, never left out");
+
+        // the step reset takes away what made it required: the tracker remembers
+        StuckSim c;
+        for (uint32_t now = 0; now < 400 * k; now += 2 * k)
+            c.Pass(now, {Unit(1, Idle(true), now < 50 * k, now < 50 * k)}, 100 * k, 4);
+        Check(c.Has(StuckAction::FailObjective), "a unit that was required keeps being so after the step state is reset");
+
+        // a boss of another step the core lets no hit through: left out, nobody's failure here
+        StuckSim d;
+        for (uint32_t now = 0; now < 400 * k; now += 2 * k)
+            d.Pass(now, {Unit(1, Idle(true), true, false)}, 100 * k, 4);
+        Check(d.Has(StuckAction::Detect) && !d.Has(StuckAction::FailObjective) && d.Has(StuckAction::Quarantine),
+              "an unreachable boss that is not this step's is left out, not failed");
+
+        // the policy skipped the step: the unit is no longer this step's and is left out
+        StuckSim e;
+        for (uint32_t now = 0; now < 1000 * k; now += 2 * k)
+            e.Pass(now, {Unit(1, Idle(true), true, true)}, 100 * k, now < 250 * k ? 4 : 5);
+        Check(e.Count(StuckAction::FailObjective) == 1 && e.Count(StuckAction::Quarantine) == 1 &&
+                  e.When(StuckAction::Quarantine) > e.When(StuckAction::FailObjective),
+              "after the step was skipped the unit is left out, and not failed again");
+
+        // the policy gave it another round: the step stays, the step state is reset, the unit is failed again later
+        StuckSim f;
+        for (uint32_t now = 0; now < 1000 * k; now += 2 * k)
+            f.Pass(now, {Unit(1, Idle(true), now < 250 * k, now < 250 * k)}, 100 * k, 4);
+        Check(f.Count(StuckAction::FailObjective) >= 2 && !f.Has(StuckAction::Quarantine) &&
+                  f.When(StuckAction::FailObjective, 1) >= f.When(StuckAction::FailObjective) + kStuckRequiredMs,
+              "after a retry round the unit is still this step's and goes to the policy again, three minutes on");
+    }
+
+    // who is left out
+    {
+        // a real player is whom it fights
+        StuckSim a;
+        for (uint32_t now = 0; now < 300 * k; now += 2 * k)
+        {
+            StuckUnitInput u = Unit(1, Idle(true));
+            u.victimIsRealPlayer = now < 200 * k;
+            a.Pass(now, {u}, 100 * k);
+        }
+        Check(a.Has(StuckAction::Detect) && a.When(StuckAction::Quarantine) >= 200 * k,
+              "a unit that fights a real player is not left out until it does not");
+
+        // it was left out and came back twice
+        StuckSim b;
+        for (uint32_t now = 0; now < 300 * k; now += 2 * k)
+        {
+            StuckUnitInput u = Unit(1, Idle(true));
+            u.restores = kStuckMaxRestores;
+            b.Pass(now, {u}, 100 * k);
+        }
+        Check(b.Has(StuckAction::Detect) && !b.Has(StuckAction::Quarantine), "after the second time it is not left out again");
+    }
+
+    // one unit at a time gets the skull
+    {
+        StuckSim a;
+        for (uint32_t now = 0; now < 400 * k; now += 2 * k)
+            a.Pass(now, {Unit(1, Idle(false)), Unit(2, Idle(false))}, 100 * k);
+        Check(a.Count(StuckAction::Retarget) == 2 * kStuckRetargetAttempts, "both units get their tries");
+        bool oneAtATime = true;
+        for (size_t i = 0; i < a.log.size(); ++i)
+            for (size_t j = i + 1; j < a.log.size(); ++j)
+                if (a.log[i].second.action == StuckAction::Retarget && a.log[j].second.action == StuckAction::Retarget &&
+                    a.log[i].first == a.log[j].first)
+                    oneAtATime = false;
+        Check(oneAtATime, "but never in the same pass");
+        Check(a.Count(StuckAction::Quarantine) == 2, "and both are left out in the end");
+    }
+
+    // the report is bounded, the ladder is not
+    {
+        StuckSim a;
+        uint32_t snapshots = 0;
+        for (uint32_t now = 0; now < 7200 * k; now += 2 * k)
+            for (StuckDecision const& d : a.Pass(now, {Unit(1, Idle(true), true, true)}, 100 * k, 4))
+                if (d.action == StuckAction::Detect && d.snapshot)
+                    ++snapshots;
+        Check(snapshots == kStuckMaxReports && a.Count(StuckAction::Detect) > kStuckMaxReports &&
+                  a.Count(StuckAction::FailObjective) == a.Count(StuckAction::Detect),
+              "a unit that comes round again is reported at most five times, and the ladder goes on past that");
+    }
+
+    Check(!LivenessCountsEvent("stuck_enemy"), "what the ladder writes is no progress of the session");
+}
+
 int main()
 {
     TestDropDecision();
@@ -3371,6 +4105,7 @@ int main()
     TestRejoinBounds();
     TestLivenessWaitsForPlayer();
     TestFightWatch();
+    TestStuckEnemy();
     TestTalkTargetGone();
     TestValidationRefill();
     TestSpawnSpots();

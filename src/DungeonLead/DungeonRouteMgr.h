@@ -232,6 +232,8 @@ struct DungeonRunBackEntry
     uint32 retryTs = 0;       // last release or teleport attempt (retried at most every few seconds)
     uint32 lastPathType = 0;  // PathGenerator type of the last leg searched (diagnostics)
     uint32 legs = 0;          // legs walked
+    uint32 pauseTs = 0;       // last pass the walk was held up by a combat flag no enemy backs (0 = not held)
+    uint32 pausedMs = 0;      // how long it has been held up so (DungeonLeadKernel::kRunBackPauseCapMs)
 };
 
 // Deaths of one bot on its way back to the party (DungeonLeadKernel::CountRejoinDeath).
@@ -374,6 +376,20 @@ struct DungeonLeadState
     uint32 fightEventTs = 0;
     uint32 fightDamageTs = 0;
     DungeonLeadKernel::FightHealthMark fightHealth;
+    // An enemy that holds a fight and cannot be hurt (DungeonLeadKernel::EvaluateStuckEnemy): each
+    // enemy's own clocks while a fight is watched, and the units the module's combat rule leaves out.
+    std::vector<DungeonLeadKernel::StuckEnemyTracker> stuckTrackers;
+    std::vector<DungeonLeadKernel::StuckIgnoreEntry> stuckIgnored;
+    uint32 stuckLeftOutTs = 0;     // a unit was left out at this time and the party has not walked on yet (0 = none)
+    bool stuckHeldTold = false;    // "still held" written for it
+    // forgets them all: a new route, a checkpoint, a wipe
+    void ForgetStuckEnemies()
+    {
+        stuckTrackers.clear();
+        stuckIgnored.clear();
+        stuckLeftOutTs = 0;
+        stuckHeldTold = false;
+    }
     uint32 walkBlockedSince = 0;    // Travelling, but the leader's combat flag keeps the walk idle
     uint32 walkBlockedReportTs = 0; // last walk_blocked event (0 = none in this episode)
     std::map<uint64, uint8> stragglerBrought;  // times each bot was brought to the leader (recovery escalation)
@@ -522,6 +538,7 @@ struct DungeonLeadState
         pullNoSightSince = pullPatrolSince = pullStopSince = 0;
         packResolutionKey = 0;
         ccFailed.clear();
+        ForgetStuckEnemies();
         packId = 0;
         packState = DungeonLeadKernel::PackState::Unknown;
         packLocked.clear();

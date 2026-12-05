@@ -152,6 +152,8 @@ bool DungeonTargetManager::Update(PlayerbotAI* botAI)
             Creature* c = botAI->GetCreature(guid);
             if (!c || !c->IsAlive() || !c->IsInWorld() || !bot->IsValidAttackTarget(c))
                 continue;
+            if (DungeonLeadKernel::StuckIgnored(st.stuckIgnored, guid.GetRawValue()))
+                continue;  // left out of the combat rule (DungeonStuckEnemy): no mark, no plan
             float const d = c->GetExactDist(ax, ay, az);
             bool const fleeing = inCombat && c->IsInCombat() && IsRunningForHelp(c);
             if (fleeing && std::find(st.fleeReported.begin(), st.fleeReported.end(), guid) == st.fleeReported.end())

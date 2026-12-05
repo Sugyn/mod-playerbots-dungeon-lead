@@ -18,6 +18,7 @@
 #include "DungeonLeadActions.h"
 #include "DungeonLeadConfig.h"
 #include "DungeonLeadKernels.h"
+#include "DungeonPartyState.h"
 #include "DungeonRouteMgr.h"
 #include "DungeonTelemetryV2.h"
 #include "Group.h"
@@ -667,13 +668,20 @@ void DungeonLead::RunBackMembers(PlayerbotAI* leaderAI, DungeonLeadState& st)
         return;
     }
 
-    // The party's fight: a resurrecter casts only after it, and walks inside wait for it.
+    // The party's fight: a resurrecter casts only after it, and walks inside wait for it. A flag held
+    // only by an enemy the session left out of its combat rule is no fight; `ruleInCombat` is the
+    // brain's own rule (a flag with no enemy behind it stops counting after a while).
     bool partyInCombat = false;
+    bool ruleInCombat = false;
     for (GroupReference* ref = group->GetFirstMember(); ref; ref = ref->next())
         if (Player* p = ref->GetSource())
-            if (p->IsInWorld() && p->IsAlive() && p->GetMapId() == st.mapId && p->IsInCombat() &&
-                !RunBackFightsApart(st, leader, p))
-                partyInCombat = true;
+            if (p->IsInWorld() && p->IsAlive() && p->GetMapId() == st.mapId && p->IsInCombat())
+            {
+                if (!DungeonPartyState::HeldOnlyByIgnored(leader, p) && !RunBackFightsApart(st, leader, p))
+                    partyInCombat = true;
+                if (DungeonPartyState::MemberFightsEnemy(leader, p))
+                    ruleInCombat = true;
+            }
     if (partyInCombat)
         st.partyOutOfCombatSince = 0;
     else if (!st.partyOutOfCombatSince)
@@ -917,9 +925,13 @@ void DungeonLead::RunBackMembers(PlayerbotAI* leaderAI, DungeonLeadState& st)
         gate.walkHasPath = e.pathFound;
         PublishGate(key, gate, now);
 
+        // A flag held only by an enemy the session left out of its combat rule is no fight of the
+        // member's (DungeonPartyState::HeldOnlyByIgnored): not for the apart-fight exemption below either.
+        bool const memberHeld = m->IsInCombat() && !DungeonPartyState::HeldOnlyByIgnored(leader, m);
+
         // The fight of a bot walking back after a death, far from the party, is not the party's
         // (DungeonPartyState::Evaluate) - for a bounded time; say when that starts and ends.
-        bool apart = !e.straggler && !e.apartSpent && m->IsInCombat() && leader->GetMap() == m->GetMap() &&
+        bool apart = !e.straggler && !e.apartSpent && memberHeld && leader->GetMap() == m->GetMap() &&
                      DungeonLeadKernel::RejoinerFightsApart(true, true, m->GetDistance(leader),
                                                             sDungeonLeadConfig.dungeonLeadPartyHardRange);
         if (apart && !e.apartTs)
@@ -938,12 +950,42 @@ void DungeonLead::RunBackMembers(PlayerbotAI* leaderAI, DungeonLeadState& st)
         else if (!apart)
             EndApart(leaderAI, m, e, e.apartSpent ? "time_limit" : "over");
 
-        // Rejoining: walk to the leader, who waits for the party. A fight pauses it.
-        if (!leader->IsAlive() || leader->GetMap() != m->GetMap() || partyInCombat || m->IsInCombat())
+        // Rejoining: walk to the leader, who waits for the party. A fight pauses it - a flag that no
+        // enemy backs only for so long: the walk is then given up and the fallback brings the bot.
+        if (!leader->IsAlive() || leader->GetMap() != m->GetMap() || partyInCombat || memberHeld)
         {
+            bool const flagOnly = leader->IsAlive() && leader->GetMap() == m->GetMap() && !ruleInCombat;
+            if (flagOnly)
+            {
+                if (e.pauseTs && getMSTimeDiff(e.pauseTs, now) < DungeonLeadKernel::kRunBackPauseGapMs)
+                    e.pausedMs += getMSTimeDiff(e.pauseTs, now);
+                e.pauseTs = now;
+            }
+            else
+                e.pauseTs = 0;
+            if (flagOnly && e.pausedMs >= DungeonLeadKernel::kRunBackPauseCapMs && RetryDue(e.retryTs, now))
+            {
+                RunBackEvent(leaderAI, m, e, "fallback",
+                             DungeonLeadKernel::JsonLine().Str("reason", "combat_flag").Num("paused_ms", e.pausedMs));
+                if (TeleportMember(leaderAI, m, leader->GetMapId(), leader->GetPositionX(), leader->GetPositionY(),
+                                   leader->GetPositionZ(), leader->GetOrientation(), "combat_flag",
+                                   e.straggler ? "straggler" : "rejoin"))
+                {
+                    if (e.straggler)
+                        ++st.stragglerBrought[key];
+                    EndApart(leaderAI, m, e, "brought");
+                    e.teleported = true;
+                    RunBackEvent(leaderAI, m, e, "rejoined", DungeonLeadKernel::JsonLine().Str("how", "teleport"));
+                    st.runBack.erase(it);
+                    gate.phase = RunBackPhase::None;
+                    PublishGate(key, gate, now);
+                }
+                continue;
+            }
             PauseWalk(e, now);
             continue;
         }
+        e.pauseTs = 0;
         float const dist = m->GetDistance(leader);
         if (DungeonLeadKernel::Rejoined(dist, sDungeonLeadConfig.dungeonLeadPartySoftRange))
         {

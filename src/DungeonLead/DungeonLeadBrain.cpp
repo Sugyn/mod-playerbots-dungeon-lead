@@ -141,6 +141,7 @@ bool DungeonLeadBrain::Update(PlayerbotAI* botAI, DungeonPartySnapshot const& pa
         if (t.next == LeadState::WipeRecovery)
         {
             ++st.wipeCount;
+            st.ForgetStuckEnemies();
             LOG_INFO("playerbots.dungeonlead", "[DungeonLead] {} died while leading (run={}, wipe #{}) - "
                      "recovering, {}s before giving up", bot->GetName(), st.runId, st.wipeCount,
                      sDungeonLeadConfig.dungeonLeadWipeRecoverySeconds);
