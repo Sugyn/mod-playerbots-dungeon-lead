@@ -112,6 +112,12 @@ def validate(data_dir=DATA):
         if not boss.strip():
             errors.append(f"{loc}: empty boss/step name")
 
+        # the route table's columns: name and boss varchar(64), note varchar(255) - a longer value makes
+        # the base SQL fail to load after it has already emptied the table
+        for col, limit in (("boss", 64), ("note", 255)):
+            if len((r.get(col) or "").encode("utf-8")) > limit:
+                errors.append(f"{loc}: {col} is {len((r.get(col) or '').encode('utf-8'))} bytes, the column holds {limit}")
+
         key = (lfg_id, step)
         if key in seen_steps:
             errors.append(f"{loc}: duplicate step {step} for lfg_id {lfg_id} (first seen at line {seen_steps[key]})")

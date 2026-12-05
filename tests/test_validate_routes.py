@@ -195,5 +195,24 @@ class RouteSqlTest(unittest.TestCase):
         from tools import check_route_sql as c
         self.assertEqual(c.csv_rows(), c.sql_rows())
 
+
+
+class TestColumnLengths(unittest.TestCase):
+    """A value longer than its column makes the base SQL fail after it has emptied the table."""
+
+    def test_note_over_255_bytes_errors(self):
+        long_row = "1,Test Dungeon,1,0,0,-,1,boss,Boss,100,1,2,3,spawn," + "n" * 256 + "\n"
+        _, errors, _, _, _ = run_validate([long_row])
+        self.assertTrue(any("note is 256 bytes" in e for e in errors), errors)
+
+    def test_note_of_255_bytes_is_clean(self):
+        ok_row = "1,Test Dungeon,1,0,0,-,1,boss,Boss,100,1,2,3,spawn," + "n" * 255 + "\n"
+        _, errors, _, _, _ = run_validate([ok_row])
+        self.assertEqual(errors, [])
+
+    def test_boss_name_over_64_bytes_errors(self):
+        _, errors, _, _, _ = run_validate([row(1, "boss", "B" * 65, entry=100, x=1, y=2, z=3)])
+        self.assertTrue(any("boss is 65 bytes" in e for e in errors), errors)
+
 if __name__ == "__main__":
     unittest.main()

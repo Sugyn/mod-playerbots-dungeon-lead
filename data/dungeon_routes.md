@@ -17,8 +17,8 @@ Legend: `spawn` = static spawn in `creature` table (entry + x/y/z resolved), `sc
 3. **Cobrahn approach (bridge)** *(optional)* `derived` — entry 1 @ (-104.533, 427.733, -99.2298) — path bridge: the direct Kresh->Cobrahn path ends here; Cobrahn is reachable from here (entry=1 waypoint template that never spawns)
 4. **Lord Cobrahn** — entry 3669 @ (-151.1, 414.4, -72.6) — Fanglord 1/4. Dead end: no direct path from here to Verdan/Serpentis/Pythas/Skum/Naralex - return via the step 3 bridge
 5. **Cobrahn return (bridge)** *(optional)* `derived` — entry 1 @ (-104.533, 427.733, -99.2298) — same point as step 3 (return leg) - no direct path Cobrahn->Verdan
-6. **Verdan approach (bridge)** *(optional)* `derived` — entry 1 @ (-55.7333, 67.4667, -85.9882) — path bridge hub (also reached from Kresh/Naralex directly); Verdan is reachable from here
-7. **Verdan the Everliving** *(optional)* — entry 5775 @ (-81.9, 32.3, -31) — Fanglord 2/4.
+6. **Verdan approach (bridge)** *(optional)* `derived` — entry 1 @ (-55.7333, 67.4667, -85.9882) — path bridge hub (also reached from Kresh/Naralex directly); Verdan's platform lies 55 yd above it and the navmesh does not link them - the way up is the steep slope straight ahead
+7. **Verdan the Everliving** *(optional)* — entry 5775 @ (-81.9, 32.3, -31) — Fanglord 2/4. The platform is not linked to the hub or to the entrance on the navmesh: a path from either ends at the hub
 8. **Lord Serpentis** — entry 3673 @ (-120.2, -24.6, -28.6) — Fanglord 3/4. Reachable directly from Verdan
 9. **Pythas approach (bridge)** *(optional)* `derived` — entry 1 @ (-101.333, -42.6667, -22.0857) — path bridge: the direct Serpentis->Pythas path ends here; Pythas is reachable from here
 10. **Pythas lower path (bridge)** *(optional)* — entry 1 @ (-38, -41, -65) — lower level path towards Lord Pythas
@@ -45,10 +45,13 @@ Legend: `spawn` = static spawn in `creature` table (entry + x/y/z resolved), `sc
 13. **Defias Gunpowder** `gameobject` — entry 17155 @ (-106.409, -617.284, 13.8495) — powder keg - opening it brings Defias Taskmasters
 14. **Defias Cannon** `gameobject` — entry 16398 @ (-107.562, -659.674, 7.21211) — loaded with the gunpowder - blows the Iron Clad Door
 15. **Iron door to Ironclad Cove** **[door]** `gameobject` — entry 16397 @ (-100.502, -668.771, 7.41049) — Defias Gunpowder on cannon / rogue lockpick
-16. **Mr. Smite** — entry 646 @ (-22.8, -797.3, 20.4) — stealthed elites first
-17. **Captain Greenskin** — entry 647 @ (-59.6, -820.1, 41.6) — on ship
-18. **Edwin VanCleef** — entry 639 @ (-87.4, -819.9, 39.3) — cabin; adds
-19. **Cookie** *(optional)* — entry 645 @ (-67.6, -853.7, 17.1) — after VanCleef
+16. **Defias Pirate** *(optional)* — entry 657 @ (-98, -716, 9) — ship deck: first group (a Pirate; a Squallshaper about 21 yd north joins as an add)
+17. **Defias Pirate** *(optional)* — entry 657 @ (-82, -727, 9) — ship deck: second group (a Pirate and its Companion)
+18. **Defias Squallshaper** *(optional)* — entry 1732 @ (-47, -729, 9) — ship deck: third group (two Squallshapers and a Pirate); the fourth deck group joins it
+19. **Mr. Smite** — entry 646 @ (-22.8, -797.3, 20.4) — stealthed elites first
+20. **Captain Greenskin** — entry 647 @ (-59.6, -820.1, 41.6) — on ship
+21. **Edwin VanCleef** — entry 639 @ (-87.4, -819.9, 39.3) — cabin; adds
+22. **Cookie** *(optional)* — entry 645 @ (-67.6, -853.7, 17.1) — after VanCleef
 ### Shadowfang Keep (LFD 8, map 33)
 
 1. **Rethilgore** — entry 3914 @ (-252.1, 2123.1, 81.2)
@@ -100,13 +103,20 @@ Legend: `spawn` = static spawn in `creature` table (entry + x/y/z resolved), `sc
 ### Razorfen Kraul (LFD 16, map 47)
 
 1. **Roogug** — entry 6168 @ (2143, 1581.6, 80.4)
-2. **Aggem Thorncurse** — entry 4424 @ (2082.3, 1463.5, 73.2)
-3. **Overlord Ramtusk** — entry 4420 @ (2203.1, 1640.1, 85.9)
-4. **Death Speaker Jargba** — entry 4428 @ (2146.4, 1411.2, 74)
-5. **Earthcaller Halmgar** *(optional)* — entry 4842 @ (2118.6, 1695.3, 80.3) — rare
-6. **Agathelos the Raging** — entry 4422 @ (1994.4, 1976.4, 63.3)
-7. **Blind Hunter** *(optional)* — entry 4425 @ (2200.8, 1978.2, 56.7) — rare
-8. **Charlga Razorflank** — entry 4421 @ (2190.4, 1864.3, 79.1)
+2. **Roogug plateau exit (bridge)** *(optional)* `derived` — entry 1 @ (2001, 1605, 82) — path bridge: Roogug's plateau reaches Aggem only by a long detour a single path query does not follow; the way runs to this junction at the west corridor and then south round the ramp (entry=1 waypoint template that never spawns)
+3. **Death's Head Adept** *(optional)* — entry 4516 @ (2064, 1460, 67) — ramp west end: first pack of the ramp below the west corridor
+4. **Razorfen Groundshaker** *(optional)* — entry 4523 @ (2075, 1447, 67) — ramp
+5. **Death's Head Adept** *(optional)* — entry 4516 @ (2100, 1437, 64) — ramp: a patrolling Rotting Agam'ar joins
+6. **Razorfen Defender** *(optional)* — entry 4442 @ (2118, 1436, 64) — ramp: three Defenders
+7. **Death's Head Adept** *(optional)* — entry 4516 @ (2133, 1461, 66) — ramp east end
+8. **Aggem approach (bridge)** *(optional)* `derived` — entry 1 @ (2159, 1502, 67) — path bridge: foot of the climb to the upper deck where Aggem Thorncurse stands (entry=1 waypoint template that never spawns)
+9. **Aggem Thorncurse** — entry 4424 @ (2082.3, 1463.5, 73.2)
+10. **Overlord Ramtusk** — entry 4420 @ (2203.1, 1640.1, 85.9)
+11. **Death Speaker Jargba** — entry 4428 @ (2146.4, 1411.2, 74)
+12. **Earthcaller Halmgar** *(optional)* — entry 4842 @ (2118.6, 1695.3, 80.3) — rare
+13. **Agathelos the Raging** — entry 4422 @ (1994.4, 1976.4, 63.3)
+14. **Blind Hunter** *(optional)* — entry 4425 @ (2200.8, 1978.2, 56.7) — rare
+15. **Charlga Razorflank** — entry 4421 @ (2190.4, 1864.3, 79.1)
 ### Scarlet Monastery - Graveyard (LFD 18, map 189)
 
 1. [Graveyard] **Interrogator Vishas** — entry 3983 @ (1786.6, 1124.4, 7.6)
@@ -123,9 +133,16 @@ Legend: `spawn` = static spawn in `creature` table (entry + x/y/z resolved), `sc
 1. [Armory] **Herod** — entry 3975 @ (1965.1, -431.6, 6.3) — Scarlet Key door
 ### Scarlet Monastery - Cathedral (LFD 164, map 189)
 
-1. [Cathedral] **High Inquisitor Fairbanks** *(optional)* — entry 4542 @ (1158.9, 1354.3, 30.4) — hidden room
-2. [Cathedral] **Scarlet Commander Mograine** — entry 3976 @ (1153.9, 1398.4, 32.6) — clear whole cathedral first
-3. [Cathedral] **High Inquisitor Whitemane** **[event]** — entry 3977 @ (1202.1, 1399.1, 29.1) — enters + resurrects Mograine (scripted)
+1. [Cathedral] **Scarlet Centurion** *(optional)* — entry 4301 @ (1061.5, 1386, 30) — nave entrance: south pair
+2. [Cathedral] **Scarlet Centurion** *(optional)* — entry 4301 @ (1061.5, 1410.5, 30) — nave entrance: north pair
+3. [Cathedral] **Scarlet Champion** *(optional)* — entry 4302 @ (1087, 1392, 30) — nave west: central group
+4. [Cathedral] **Scarlet Centurion** *(optional)* — entry 4301 @ (1100, 1422, 30) — nave: north lane
+5. [Cathedral] **Scarlet Champion** *(optional)* — entry 4302 @ (1103, 1380, 30) — nave: south lane
+6. [Cathedral] **Scarlet Champion** *(optional)* — entry 4302 @ (1127, 1393, 30) — nave east: central group
+7. [Cathedral] **Scarlet Champion** *(optional)* — entry 4302 @ (1124, 1415, 30) — nave east: north lane
+8. [Cathedral] **High Inquisitor Fairbanks** *(optional)* — entry 4542 @ (1158.9, 1354.3, 30.4) — hidden room
+9. [Cathedral] **Scarlet Commander Mograine** — entry 3976 @ (1153.9, 1398.4, 32.6) — clear whole cathedral first
+10. [Cathedral] **High Inquisitor Whitemane** **[event]** — entry 3977 @ (1202.1, 1399.1, 29.1) — enters + resurrects Mograine (scripted)
 ### Razorfen Downs (LFD 20, map 129)
 
 1. **Tuten'kash** **[event]** `unknown` — gong summons (script)
