@@ -371,6 +371,7 @@ struct DungeonLeadState
     // wipeCount is how many times the leader has died this run, reported in the run summary so a
     // "completed" result can never hide that it took several wipes to get there.
     uint32 wipeCount = 0;
+    uint32 lastWipeTs = 0;  // getMSTime() of the last wipe (valid when wipeCount > 0)
     std::vector<uint8> visited;
     std::vector<std::string> skippedSteps;  // bosses skipped (stuck/not-found) - reported at "route complete"
     bool mandatorySkipped = false;  // true if any of the above was IsMandatory() - run outcome PARTIAL, not COMPLETE
@@ -479,6 +480,14 @@ struct DungeonLeadState
     std::vector<ObjectGuid> fightUnits;
     std::vector<ObjectGuid> fightDead;
     std::vector<ObjectGuid> fleeReported;  // mob_fleeing written once per unit and fight
+    // Route bosses in this fight and the lowest health each has had (fight_ended reports them).
+    struct FightBoss
+    {
+        ObjectGuid guid;
+        uint32 entry = 0;
+        float lowPct = -1.0f;
+    };
+    std::vector<FightBoss> fightBosses;
     std::vector<std::pair<ObjectGuid, bool>> memberAlive;
     // The session's one authoritative state - only DungeonLeadBrain::TransitionTo changes it.
     // Starting: leadership requested, not observed yet. Stopping: strategies restored, handback

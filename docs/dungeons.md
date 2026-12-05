@@ -86,7 +86,7 @@ table above.
 | Classic | The Crown Chemical Co. | Route data only |  |
 | Classic | The Headless Horseman | Route data only |  |
 | Classic | Uldaman | Route data only |  |
-| Classic | Wailing Caverns | Partial |  |
+| Classic | Wailing Caverns | Partial | the route ends after Skum; the Naralex escort and Mutanus are not modeled |
 | Classic | Zul'Farrak | Verified (modeled route) | the route does not model every event of the dungeon |
 | TBC | Auchenai Crypts | Route data only |  |
 | TBC | Blood Furnace | Verified (earlier contract) |  |

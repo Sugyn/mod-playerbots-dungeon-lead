@@ -2179,6 +2179,64 @@ namespace DungeonLeadKernel
         return fightOpen ? fightId : 0;
     }
 
+    // What the party brings into a fight, for the fight's start record: the lowest health of the
+    // living members, the lowest mana of the living healers, and the lowest mana of the other
+    // living members that have a mana pool (-1 = nobody of that kind).
+    struct VitalsFact
+    {
+        bool alive = false;
+        bool healer = false;
+        bool usesMana = false;  // has a mana pool
+        float healthPct = 100.0f;
+        float manaPct = 100.0f;
+    };
+
+    struct FightVitals
+    {
+        int32_t lowestHealthPct = -1;
+        int32_t healerManaPct = -1;
+        int32_t otherManaPct = -1;
+    };
+
+    inline int32_t VitalsPct(float pct)
+    {
+        return int32_t(std::min(100.0f, std::max(0.0f, pct)));
+    }
+
+    inline FightVitals SummarizeFightVitals(std::vector<VitalsFact> const& members)
+    {
+        FightVitals v;
+        for (VitalsFact const& m : members)
+        {
+            if (!m.alive)
+                continue;
+            int32_t const hp = VitalsPct(m.healthPct);
+            if (v.lowestHealthPct < 0 || hp < v.lowestHealthPct)
+                v.lowestHealthPct = hp;
+            if (!m.usesMana)
+                continue;
+            int32_t& slot = m.healer ? v.healerManaPct : v.otherManaPct;
+            int32_t const mana = VitalsPct(m.manaPct);
+            if (slot < 0 || mana < slot)
+                slot = mana;
+        }
+        return v;
+    }
+
+    // Time since the session's leader last died (a wipe), -1 when it has not. `lastWipeTs` is the
+    // millisecond clock at that moment; the difference is wrap-safe.
+    inline int64_t SinceWipeMs(uint32_t wipes, uint32_t lastWipeTs, uint32_t nowTs)
+    {
+        return wipes ? int64_t(uint32_t(nowTs - lastWipeTs)) : -1;
+    }
+
+    // The lowest health a boss has had during a fight (-1 = not seen yet): its health at the end
+    // says little, an enemy that gives up the fight heals to full.
+    inline float BossLowWater(float lowest, float healthPct)
+    {
+        return lowest < 0.0f || healthPct < lowest ? healthPct : lowest;
+    }
+
     struct LeashFacts
     {
         bool anchorSet = false;

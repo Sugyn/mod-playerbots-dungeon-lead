@@ -8,10 +8,12 @@ while the module is in alpha.
 
 ### Added
 
+- `fight_started` records what the party brings into a fight (lowest health, the healer's mana, the lowest mana of the other mana users, time since the last wipe) and `fight_ended` of a fight with a route boss records each boss's health at the end and the lowest it had, so a wipe after a short rest can be told from a lost fight with a rested party; the run replay keeps both.
 - `tools/results_table.py` writes the per-dungeon results table of `README.md` and `docs/dungeons.md` from the `summary.json` of a validation campaign (`--check` fails when the files are out of date), and the run replay summary records each campaign's parallelism; `README.md` is rewritten for server owners (with new `docs/install.md`, `docs/playing.md`, `docs/configuration.md` and `docs/testing.md`) and the bug report form accepts reports without log files.
 
 ### Changed
 
+- Wailing Caverns: the route ends after Skum instead of walking back across the caverns to the Disciple of Naralex and waiting 45 seconds for an escort no step performs; the escort stays unmodeled, so the route is still reported as a partial model (update `0008_wc_naralex_escort_skip.sql`; restart the worldserver after applying it).
 - While the session's player is dead within the leash the party holds where it stands: the leader no longer follows the corpse (which walked it on into the next pack, once up to a boss, while the player lay dead nearby), opens no pull and takes no route step, a fight that is running goes on, and the party says once in party chat why it waits. The hold ends when the player is up or with the 15 minutes of the absence wait, and does not apply to bot-only sessions, but does to a validation party with a simulated player; `player_hold` events record it.
 - A dead party bot held for a resurrection is brought back sooner: once the fight is over, the leader tells the party's resurrecter to cast on it (every few seconds until it is back or released; not into a fight, over a cast, to a bot that is walking, out of reach or lacks the mana for the spell, and never for a real player), instead of waiting until the healer gets to it on its own; a `rez_order` event says what was ordered or why not, and `AiPlayerbot.DungeonLead.RezOrder` (default 1) switches it off.
 

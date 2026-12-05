@@ -4380,6 +4380,44 @@ namespace
     };
 }
 
+void TestFightVitals()
+{
+    std::printf("fight vitals\n");
+    {
+        FightVitals v = SummarizeFightVitals({});
+        Check(v.lowestHealthPct == -1 && v.healerManaPct == -1 && v.otherManaPct == -1, "nobody: all unknown");
+    }
+    {
+        // warrior tank, priest healer, mage, rogue (no mana pool), dead warrior
+        std::vector<VitalsFact> m = {{true, false, false, 100.0f, 0.0f},
+                                     {true, true, true, 88.7f, 52.4f},
+                                     {true, false, true, 64.0f, 13.9f},
+                                     {true, false, false, 91.0f, 0.0f},
+                                     {false, false, false, 0.0f, 0.0f}};
+        FightVitals v = SummarizeFightVitals(m);
+        Check(v.lowestHealthPct == 64, "lowest health of the living members (the dead do not count)");
+        Check(v.healerManaPct == 52, "the healer's mana");
+        Check(v.otherManaPct == 13, "the lowest mana among the other mana users, not the rogue's energy");
+    }
+    {
+        std::vector<VitalsFact> m = {{true, true, true, 100.0f, 80.0f}, {true, true, true, 90.0f, 30.0f},
+                                     {true, false, false, 100.0f, 0.0f}};
+        FightVitals v = SummarizeFightVitals(m);
+        Check(v.healerManaPct == 30, "two healers: the lower mana");
+        Check(v.otherManaPct == -1, "no other mana user: unknown");
+    }
+    {
+        std::vector<VitalsFact> m = {{true, false, true, 120.0f, -5.0f}};
+        FightVitals v = SummarizeFightVitals(m);
+        Check(v.lowestHealthPct == 100 && v.otherManaPct == 0 && v.healerManaPct == -1, "values are held to 0-100");
+    }
+    Check(SinceWipeMs(0, 0, 5000) == -1, "no wipe yet: -1");
+    Check(SinceWipeMs(2, 1000, 61000) == 60000, "ms since the last wipe");
+    Check(SinceWipeMs(1, 0xFFFFFF00u, 0x100u) == 0x200, "the clock wrapping does not turn it negative");
+    Check(BossLowWater(-1.0f, 80.0f) == 80.0f, "first sight is the low water");
+    Check(BossLowWater(80.0f, 55.0f) == 55.0f && BossLowWater(55.0f, 100.0f) == 55.0f, "the low water only goes down");
+}
+
 void TestStuckEnemy()
 {
     constexpr uint32_t k = kMs;
@@ -5097,6 +5135,7 @@ int main()
     TestChestUse();
     TestFightWatch();
     TestStuckEnemy();
+    TestFightVitals();
     TestTalkTargetGone();
     TestValidationRefill();
     TestSpawnSpots();
