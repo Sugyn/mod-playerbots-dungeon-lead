@@ -26,6 +26,22 @@ def num(v):
     return v if v not in ("", None) else "NULL"
 
 
+def tsv_block(lfg, route, old_lines):
+    """The dungeon's routes.tsv lines for `route` (CSV rows, new numbering). A row that was already in
+    the route keeps the note its TSV line had, found by its old step number and only when kind and
+    name still agree; a new row, or one the TSV did not have, takes the CSV note."""
+    old = {}
+    for l in old_lines:
+        p = l.split("\t")
+        old[p[2]] = (p[3], p[4], p[5] if len(p) > 5 else "")
+    out = []
+    for r in sorted(route, key=lambda r: int(r["step"])):
+        kept = old.get(r.get("old_step", ""))
+        note = kept[2] if kept and kept[:2] == (r["kind"], r["boss"]) else r["note"]
+        out.append(f"{lfg}\t{r['wing']}\t{r['step']}\t{r['kind']}\t{r['boss']}" + (f"\t{note}" if note else ""))
+    return out
+
+
 def main():
     lfg, before, rows_path, update, why = sys.argv[1], int(sys.argv[2]), sys.argv[3], sys.argv[4], sys.argv[5]
     new = []
@@ -48,11 +64,12 @@ def main():
             continue
         previous.append(dict(r))
         step = int(r["step"])
+        r["old_step"] = str(step)
         if step == before:
             tmpl = r
             for i, n in enumerate(new):
                 row = dict(tmpl, step=str(before + i), kind=n["kind"], boss=n["boss"], entry=n["entry"], x=n["x"], y=n["y"],
-                           z=n["z"], source="spawn", note=n["note"])
+                           z=n["z"], source="spawn", note=n["note"], old_step="")
                 out.append(",".join(row[f] for f in fields))
                 route.append(row)
         if step >= before:
@@ -94,15 +111,10 @@ def main():
     open(sql, "w").write("\n".join(lines))
 
     tsv = os.path.join(ROOT, "data", "routes.tsv")
-    t = open(tsv).read().split("\n")
-    ti = [i for i, l in enumerate(t) if l.startswith(f"{lfg}\t")]
-    old = {(l.split("\t")[3], l.split("\t")[4]): (l.split("\t")[5] if len(l.split("\t")) > 5 else "") for l in (t[i] for i in ti)}
-    tl = []
-    for r in sorted(route, key=lambda r: int(r["step"])):
-        note = old.get((r["kind"], r["boss"]), r["note"])
-        tl.append(f"{lfg}\t{r['wing']}\t{r['step']}\t{r['kind']}\t{r['boss']}" + (f"\t{note}" if note else ""))
-    t[ti[0]:ti[-1] + 1] = tl
-    open(tsv, "w").write("\n".join(t))
+    lines = open(tsv).read().split("\n")
+    ti = [i for i, l in enumerate(lines) if l.startswith(f"{lfg}\t")]
+    lines[ti[0]:ti[-1] + 1] = tsv_block(lfg, route, [lines[i] for i in ti])
+    open(tsv, "w").write("\n".join(lines))
     print(f"lfg {lfg}: {len(new)} steps inserted before step {before}; route has {len(route)} steps")
 
 

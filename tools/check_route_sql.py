@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Check that the route data agrees across its three places.
 
-  tools/check_route_sql.py                      CSV == sql/playerbots_dungeon_route.sql (offline)
+  tools/check_route_sql.py                      CSV == sql/playerbots_dungeon_route.sql, and the notes
+                                                 of routes.tsv == the CSV's (offline)
   tools/check_route_sql.py --upgrade-from REV --mysql "CMD"
                                                  also: fresh install == the base SQL of git REV
                                                  plus every sql/updates/NNNN_*.sql in name order,
@@ -40,6 +41,23 @@ def csv_rows(path=CSV):
     with open(path, newline="") as f:
         return {row_key(r["lfg_id"], r["map"], r["difficulty"], r["step"], r["kind"], r["boss"], r["entry"],
                         r["x"], r["y"], r["z"]) for r in csv.DictReader(f)}
+
+
+def tsv_note_mismatches(csv_path=CSV, tsv_path=os.path.join(ROOT, "data", "routes.tsv")):
+    """routes.tsv lines whose step exists in the CSV with the same kind and name but another note
+    (the CSV is the source of truth). TSV lines without such a CSV row are not compared."""
+    with open(csv_path, newline="") as f:
+        rows = {(r["lfg_id"], r["step"]): r for r in csv.DictReader(f)}
+    bad = []
+    with open(tsv_path) as f:
+        for line in f.read().split("\n"):
+            if not line.strip() or line.startswith("#"):
+                continue
+            p = line.split("\t")
+            r = rows.get((p[0], p[2]))
+            if r and (r["kind"], r["boss"]) == (p[3], p[4]) and r["note"] != (p[5] if len(p) > 5 else ""):
+                bad.append((p[0], p[2], p[4], p[5] if len(p) > 5 else "", r["note"]))
+    return bad
 
 
 def parse_values(sql):
@@ -139,6 +157,10 @@ def upgrade_check(rev, cmd):
 
 def main():
     ok = report("csv", csv_rows(), "base_sql", sql_rows())
+    bad = tsv_note_mismatches()
+    for lfg, step, boss, tsv_note, csv_note in bad[:20]:
+        print(f"  routes.tsv note differs from the CSV: lfg {lfg} step {step} {boss}: {tsv_note!r} != {csv_note!r}")
+    ok = ok and not bad
     if "--upgrade-from" in sys.argv:
         rev = sys.argv[sys.argv.index("--upgrade-from") + 1]
         cmd = sys.argv[sys.argv.index("--mysql") + 1]
