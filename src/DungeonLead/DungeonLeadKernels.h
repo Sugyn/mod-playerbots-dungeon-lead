@@ -3484,6 +3484,86 @@ namespace DungeonLeadKernel
         return f.partyInCombat || f.msOutOfCombat < kRezCastWindowMs;
     }
 
+    // Out of combat the leader orders the party's resurrecter to bring a held dead bot back now
+    // (instead of waiting for the healer's own idle logic, which often drinks first): at most every
+    // kRezOrderGapMs, never into a fight or over a cast already running.
+    constexpr uint32_t kRezOrderGapMs = 6000;
+    inline bool RezOrderDue(bool partyInCombat, bool resurrecterCasting, bool orderedBefore, uint32_t msSinceLastOrder)
+    {
+        if (partyInCombat || resurrecterCasting)
+            return false;
+        return !orderedBefore || msSinceLastOrder >= kRezOrderGapMs;
+    }
+
+    // Why a resurrecter is not ordered right now (None = order it); the last answer of a held bot is
+    // written when its hold ends without an order.
+    enum class RezOrderWhy : uint8_t
+    {
+        None,
+        PartyInCombat,  // the party is in a fight
+        NotItsTarget,   // the dead bot is not the resurrecter's own "party member to resurrect" (another dead
+                        // member comes first, someone else is casting on it, or it is out of the resurrecter's
+                        // sight or reach)
+        InCombat,       // the resurrecter itself is in combat (its spell cannot be cast)
+        Casting,        // a cast is running
+        Gap,            // ordered less than kRezOrderGapMs ago
+        Moving,         // walking: the cast is refused
+        OutOfRange,     // farther than the spell reaches; its own logic walks up to the corpse
+        NoMana,         // not enough mana for the cast: a bot that is drinking is not stood up for it
+    };
+
+    inline char const* ToString(RezOrderWhy w)
+    {
+        switch (w)
+        {
+            case RezOrderWhy::None:          return "none";
+            case RezOrderWhy::PartyInCombat: return "party_in_combat";
+            case RezOrderWhy::NotItsTarget:  return "not_its_target";
+            case RezOrderWhy::InCombat:      return "in_combat";
+            case RezOrderWhy::Casting:       return "casting";
+            case RezOrderWhy::Gap:           return "gap";
+            case RezOrderWhy::Moving:        return "moving";
+            case RezOrderWhy::OutOfRange:    return "out_of_range";
+            case RezOrderWhy::NoMana:        return "no_mana";
+        }
+        return "?";
+    }
+
+    struct RezOrderFacts
+    {
+        bool partyInCombat = false;
+        bool ownTarget = false;        // the dead bot is the resurrecter's own "party member to resurrect"
+        bool resurrecterInCombat = false;
+        bool casting = false;
+        bool moving = false;
+        bool orderedBefore = false;
+        uint32_t msSinceOrder = 0;
+        float dist = 0.f;              // resurrecter to the dead bot
+        float range = 0.f;             // reach of its resurrection
+        bool manaEnough = true;        // for one cast of it
+    };
+
+    inline RezOrderWhy RezOrderBlocked(RezOrderFacts const& f)
+    {
+        if (f.partyInCombat)
+            return RezOrderWhy::PartyInCombat;
+        if (!f.ownTarget)
+            return RezOrderWhy::NotItsTarget;
+        if (f.resurrecterInCombat)
+            return RezOrderWhy::InCombat;
+        if (f.casting)
+            return RezOrderWhy::Casting;
+        if (!RezOrderDue(f.partyInCombat, f.casting, f.orderedBefore, f.msSinceOrder))
+            return RezOrderWhy::Gap;
+        if (f.moving)
+            return RezOrderWhy::Moving;
+        if (f.dist > f.range)
+            return RezOrderWhy::OutOfRange;
+        if (!f.manaEnough)
+            return RezOrderWhy::NoMana;
+        return RezOrderWhy::None;
+    }
+
     // Progress: the walk counts as moving on when it gets this much closer to its target within
     // kWalkProgressMs; the time limit is the distance at the walker's speed with a detour factor,
     // plus slack, within [min, max].

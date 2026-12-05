@@ -2841,6 +2841,48 @@ namespace
         rez.partyInCombat = true;
         Check(!HoldRelease(rez), "nobody to resurrect: release at once");
 
+        Check(RezOrderDue(false, false, false, 0), "out of combat: order the resurrecter now");
+        Check(!RezOrderDue(true, false, false, 0), "not during a fight");
+        Check(!RezOrderDue(false, true, false, 0), "not over a cast already running");
+        Check(!RezOrderDue(false, false, true, kRezOrderGapMs - 1), "not again within the gap");
+        Check(RezOrderDue(false, false, true, kRezOrderGapMs), "again after the gap");
+
+        {
+            RezOrderFacts o;
+            o.ownTarget = true;
+            o.range = 30.f;
+            o.dist = 12.f;
+            Check(RezOrderBlocked(o) == RezOrderWhy::None, "a resurrecter in reach with its own target and mana is ordered");
+            o.partyInCombat = true;
+            Check(RezOrderBlocked(o) == RezOrderWhy::PartyInCombat, "not in a fight");
+            o.partyInCombat = false;
+            o.ownTarget = false;
+            Check(RezOrderBlocked(o) == RezOrderWhy::NotItsTarget, "only when the dead bot is the resurrecter's own target");
+            o.ownTarget = true;
+            o.resurrecterInCombat = true;
+            Check(RezOrderBlocked(o) == RezOrderWhy::InCombat, "not a resurrecter that is itself in combat");
+            o.resurrecterInCombat = false;
+            o.casting = true;
+            Check(RezOrderBlocked(o) == RezOrderWhy::Casting, "not over a running cast");
+            o.casting = false;
+            o.orderedBefore = true;
+            o.msSinceOrder = kRezOrderGapMs - 1;
+            Check(RezOrderBlocked(o) == RezOrderWhy::Gap, "not again within the gap, whatever else is wrong");
+            o.moving = true;
+            Check(RezOrderBlocked(o) == RezOrderWhy::Gap, "the gap comes before the rest");
+            o.msSinceOrder = kRezOrderGapMs;
+            Check(RezOrderBlocked(o) == RezOrderWhy::Moving, "not while it walks (the cast is refused)");
+            o.moving = false;
+            o.dist = 31.f;
+            Check(RezOrderBlocked(o) == RezOrderWhy::OutOfRange, "not beyond the reach of the spell");
+            o.dist = 30.f;
+            o.manaEnough = false;
+            Check(RezOrderBlocked(o) == RezOrderWhy::NoMana, "not a resurrecter that lacks the mana (it keeps drinking)");
+            o.manaEnough = true;
+            Check(RezOrderBlocked(o) == RezOrderWhy::None, "ordered again after the gap");
+            Check(RezOrderWhy::NoMana > RezOrderWhy::NotItsTarget, "the later the check, the nearer the order");
+        }
+
         Check(WalkLimitMs(10.0f, 7.0f, kRunBackMaxMs) == kRunBackMinMs, "a short walk gets the minimum limit");
         Check(WalkLimitMs(5000.0f, 7.0f, kRunBackMaxMs) == kRunBackMaxMs, "a long walk is capped");
         uint32_t const mid = WalkLimitMs(700.0f, 7.0f, kRunBackMaxMs);

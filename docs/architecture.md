@@ -119,7 +119,10 @@ is beating a party member is.
 Recovery reasons (fragmented party, lost member, dead member, lost leadership, unavailable master,
 persistent waits) each have an action, a timeout, an escalation and an abort. Escalation only ever
 moves bot members - a real player is never teleported. Dead bots come back like players: a
-resurrecter of the party brings a bot back in place when it can (its release is held for that),
+resurrecter of the party brings a bot back in place when it can (its release is held for that, and
+once the fight is over the leader orders the resurrecter to cast on it - only a bot resurrecter whose
+own target it is, that is in reach, standing still, out of combat, not casting and has the mana, every
+6 s until it is back or released; a dead real player is not part of this),
 otherwise the bot releases, walks as a ghost from the graveyard to the dungeon's portal, steps in
 and walks to the party; a straggler gets a walk order to the leader, who waits. A teleport is the
 fallback of a walk that failed within its bound or was held up for a minute by a combat flag no
