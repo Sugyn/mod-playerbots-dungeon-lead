@@ -42,6 +42,11 @@ namespace DungeonPartyState
     // flag that has had no enemy for kStaleCombatMs does not count. The route walk and its trigger
     // use this, not the raw flag, so they never disagree with the brain about whether to walk.
     bool LeaderFightsEnemy(Player* leader);
+    // The same for any member (the leader's session state holds the clocks).
+    bool MemberFightsEnemy(Player* leader, Player* member);
+    // The member's combat flag is held only by units the session left out of its combat rule
+    // (DungeonStuckEnemy): it fights nobody that counts.
+    bool HeldOnlyByIgnored(Player* leader, Player* member);
     DungeonLeadKernel::ReadinessPolicy Policy();  // from DungeonLeadConfig
     DungeonLeadKernel::Readiness Readiness(DungeonPartySnapshot const& snap, DungeonLeadKernel::ReadyPurpose purpose);
 }

@@ -644,7 +644,7 @@ namespace DungeonLeadKernel
     inline bool LivenessCountsEvent(std::string_view event)
     {
         return event != "walk_blocked" && event != "position_sample" && event != "path_decision" &&
-               event != "player_absence_start" && event != "player_absence_end" &&
+               event != "player_absence_start" && event != "player_absence_end" && event != "stuck_enemy" &&
                event != "sim_player" && event != "queue_run_end" && event != "queue_breakup";
     }
     // A wait that is bounded on its own: an interaction in progress or issued, or a step's event
@@ -746,6 +746,615 @@ namespace DungeonLeadKernel
     {
         return msSinceEvent >= limitMs && msSinceDamage >= limitMs;
     }
+
+    // ---- an enemy that holds a fight and cannot be hurt ----
+    //
+    // The fight watch above ends a session after ten minutes. Most of what holds a fight that long is
+    // one enemy the party cannot damage at all: a creature that cannot path to its target takes no
+    // damage from anything while it stays so (the core turns every hit into an evade), and a stranger
+    // case is an enemy that is plainly attackable and still loses no health. Such an enemy is found
+    // early, per unit, by its own health clock, and then either shaken (it is made the skull target
+    // again) or - when it is no part of what the route asks for - left out of the module's combat rule
+    // so the party walks on. A unit the route needs ends the objective through its failure policy, and
+    // only on the evidence that the core lets no damage through.
+    //
+    // A unit counts as stuck only when it is the last one standing: no kill for kStuckLoneMs, and
+    // every other enemy has gone as long without taking damage. The unit's own clock restarts for as
+    // long as another enemy is still being fought, so a unit that merely waited its turn never counts.
+    // An excused unit (crowd controlled, shielded, ...) counts as still active for the others: while
+    // one is held, nothing else in the fight is judged. Health that goes down between two passes is
+    // damage; excused time does not count.
+    constexpr uint32_t kStuckLoneMs = 20 * 1000;             // alone this long before a unit is judged
+    constexpr uint32_t kStuckUnreachableMs = 45 * 1000;      // cannot reach its target and takes no damage
+    constexpr uint32_t kStuckNoDamageMs = 120 * 1000;        // attackable, reachable, and takes no damage
+    constexpr uint32_t kStuckRequiredMs = 180 * 1000;        // the same, cannot reach, for a unit the route needs
+    constexpr uint32_t kStuckUnreachableGapMs = 15 * 1000;   // the flag may drop for a tick when the core retries
+    constexpr uint32_t kStuckTrackerGraceMs = 10 * 1000;     // a unit out of the scan this long is forgotten
+    constexpr float kStuckClosingYd = 3.0f;                  // the party got this much closer ...
+    constexpr uint32_t kStuckClosingMs = 20 * 1000;          // ... within this long: still approaching
+    constexpr uint32_t kStuckRetargetAttempts = 2;
+    constexpr uint32_t kStuckRetargetWaitMs = 20 * 1000;
+    constexpr uint32_t kStuckIgnoreMaxMs = 10 * 60 * 1000;   // a unit left out comes back after this
+    constexpr uint32_t kStuckRestoreGraceMs = 6 * 1000;      // the party is released from it for this long first
+    constexpr uint8_t kStuckMaxRestores = 2;                 // it is left out at most this often, then it is the watch's
+    constexpr float kStuckIgnoreChaseYd = 6.0f;              // it moved this far from where it was left: it chases
+    constexpr uint32_t kStuckSwingExcuseMs = 180 * 1000;     // a swing at a unit that loses nothing holds its clock this long
+    constexpr uint32_t kStuckSwingGapMs = 10 * 1000;         // swings this far apart are one run of swings (instant casts leave gaps)
+    constexpr float kStuckMeleeYd = 6.0f;                    // a member swings only from this close ...
+    constexpr float kStuckCastYd = 40.0f;                    // ... and casts from this far, in sight
+    constexpr size_t kStuckMaxUnits = 8;
+    constexpr uint8_t kStuckMaxReports = 5;                  // snapshots per unit, however often it flips
+
+    enum class StuckRung : uint8_t
+    {
+        None,
+        Detected,
+        Retarget,
+        Ignored,
+        Failed,
+    };
+
+    inline char const* ToString(StuckRung r)
+    {
+        switch (r)
+        {
+            case StuckRung::None:     return "none";
+            case StuckRung::Detected: return "detected";
+            case StuckRung::Retarget: return "retarget";
+            case StuckRung::Ignored:  return "ignored";
+            case StuckRung::Failed:   return "objective_failed";
+        }
+        return "unknown";
+    }
+
+    // What the game-facing code reads of one enemy of the fight in one pass.
+    struct StuckEnemySample
+    {
+        uint64_t health = 0;
+        uint64_t maxHealth = 0;
+        bool attackable = true;
+        bool evading = false;
+        bool unreachable = false;        // the core says it cannot path to its target
+        bool crowdControlled = false;
+        bool immuneFlag = false;
+        bool fleeing = false;            // running away or running for help
+        bool damageImmune = false;       // immune to physical and magic damage by aura
+        bool shielded = false;           // an absorb shield is up
+        bool partyAttacking = false;     // a party member that can reach it swings or casts at it
+        float nearestPartyYd = 0.0f;     // the closest living party member
+    };
+
+    // Why a unit's clock is held, for the report.
+    enum class StuckExcuse : uint8_t
+    {
+        None,
+        NotAttackable,
+        Evading,
+        CrowdControlled,
+        ImmuneFlag,
+        Fleeing,
+        DamageImmune,
+        Shielded,
+        PartyAttacking,
+    };
+
+    inline char const* ToString(StuckExcuse e)
+    {
+        switch (e)
+        {
+            case StuckExcuse::None:            return "";
+            case StuckExcuse::NotAttackable:   return "not_attackable";
+            case StuckExcuse::Evading:         return "evading";
+            case StuckExcuse::CrowdControlled: return "crowd_controlled";
+            case StuckExcuse::ImmuneFlag:      return "immune_flag";
+            case StuckExcuse::Fleeing:         return "fleeing";
+            case StuckExcuse::DamageImmune:    return "damage_immune";
+            case StuckExcuse::Shielded:        return "shielded";
+            case StuckExcuse::PartyAttacking:  return "party_attacking";
+        }
+        return "";
+    }
+
+    // Swinging at a unit that loses no health says nothing of a unit the core lets no hit through; for
+    // any other it says the unit is healed or shielded, which is a fight and not a stall.
+    inline StuckExcuse StuckExcuseOf(StuckEnemySample const& s)
+    {
+        if (!s.attackable)
+            return StuckExcuse::NotAttackable;
+        if (s.evading)
+            return StuckExcuse::Evading;
+        if (s.crowdControlled)
+            return StuckExcuse::CrowdControlled;
+        if (s.immuneFlag)
+            return StuckExcuse::ImmuneFlag;
+        if (s.fleeing)
+            return StuckExcuse::Fleeing;
+        if (s.damageImmune)
+            return StuckExcuse::DamageImmune;
+        if (s.shielded)
+            return StuckExcuse::Shielded;
+        if (s.partyAttacking && !s.unreachable)
+            return StuckExcuse::PartyAttacking;
+        return StuckExcuse::None;
+    }
+    inline bool StuckExcused(StuckEnemySample const& s) { return StuckExcuseOf(s) != StuckExcuse::None; }
+
+    // One enemy's own clocks, kept between passes.
+    struct StuckEnemyTracker
+    {
+        uint64_t id = 0;
+        bool set = false;
+        uint32_t seenTs = 0;             // first pass it was in the scan
+        uint32_t lastSeenTs = 0;
+        uint32_t damageTs = 0;           // last pass its health went down, or it was excused
+        uint32_t busyTs = 0;             // last pass another enemy was still being fought
+        uint64_t lastHealth = 0;
+        bool unreachableOn = false;
+        uint32_t unreachableSinceTs = 0;
+        uint32_t unreachableSeenTs = 0;
+        float bestYd = 0.0f;             // the closest the party has been
+        uint32_t closeTs = 0;            // last time the party got kStuckClosingYd closer
+        bool swinging = false;           // the party has swung at it since swingSinceTs, without it losing health
+        uint32_t swingSinceTs = 0;
+        uint32_t lastSwingTs = 0;        // the last pass a member swung at it
+        bool swingExpired = false;       // ... for longer than kStuckSwingExcuseMs: the swings no longer excuse it
+        StuckRung rung = StuckRung::None;
+        uint32_t rungTs = 0;
+        uint8_t attempts = 0;
+        uint8_t reports = 0;             // snapshots written for it
+        bool required = false;           // the route needed it at some pass (it stays so: a step reset must not undo it)
+        bool stepLatched = false;        // it belonged to a step ...
+        uint32_t latchedStep = 0;        // ... this one
+        StuckExcuse excuse = StuckExcuse::None;
+    };
+
+    // Records one pass of an enemy: any drop in health is damage, an excuse holds the clock. Swings of
+    // the party excuse a unit that loses nothing only for kStuckSwingExcuseMs; then it is judged from
+    // the start of the swings, and no longer counts as active for the others.
+    inline void ObserveStuckEnemy(StuckEnemyTracker& t, uint32_t now, StuckEnemySample const& s)
+    {
+        if (!t.set)
+        {
+            t.set = true;
+            t.seenTs = t.damageTs = t.swingSinceTs = now;
+            t.lastHealth = s.health;
+            t.bestYd = s.nearestPartyYd;
+            t.closeTs = 0;
+        }
+        else
+        {
+            if (s.health < t.lastHealth)
+                t.damageTs = t.swingSinceTs = now;
+            t.lastHealth = s.health;
+            if (s.nearestPartyYd + kStuckClosingYd < t.bestYd)
+            {
+                t.bestYd = s.nearestPartyYd;
+                t.closeTs = now;
+            }
+        }
+        t.lastSeenTs = now;
+        StuckEnemySample without = s;
+        without.partyAttacking = false;
+        t.excuse = StuckExcuseOf(without);
+        bool const swingNow = t.excuse == StuckExcuse::None && s.partyAttacking && !s.unreachable;
+        if (swingNow)
+        {
+            if (!t.swinging)
+            {
+                t.swinging = true;
+                t.swingSinceTs = now;
+            }
+            t.lastSwingTs = now;
+        }
+        // a pass without a swing does not end the run of swings: a caster has gaps between its casts
+        if (t.swinging && t.excuse == StuckExcuse::None && !s.unreachable && now - t.lastSwingTs <= kStuckSwingGapMs)
+        {
+            t.swingExpired = now - t.swingSinceTs >= kStuckSwingExcuseMs;
+            if (!t.swingExpired)
+                t.excuse = StuckExcuse::PartyAttacking;
+            else if (int32_t(t.damageTs - t.swingSinceTs) > 0)
+                t.damageTs = t.swingSinceTs;
+        }
+        else
+        {
+            t.swinging = false;
+            t.swingExpired = false;
+        }
+        if (t.excuse != StuckExcuse::None)
+            t.damageTs = now;
+        if (s.unreachable)
+        {
+            if (!t.unreachableOn || now - t.unreachableSeenTs > kStuckUnreachableGapMs)
+                t.unreachableSinceTs = now;
+            t.unreachableOn = true;
+            t.unreachableSeenTs = now;
+        }
+    }
+
+    // The clocks run from the last of: its own last damage or excuse, and the last pass another enemy
+    // was still being fought - a unit that waited its turn has not been waiting for damage.
+    inline uint32_t StuckNoDamageMs(StuckEnemyTracker const& t, uint32_t now)
+    {
+        if (!t.set)
+            return 0;
+        uint32_t const since = int32_t(t.busyTs - t.damageTs) > 0 ? t.busyTs : t.damageTs;
+        return now - since;
+    }
+    inline uint32_t StuckUnreachableFor(StuckEnemyTracker const& t, uint32_t now)
+    {
+        if (!t.unreachableOn || now - t.unreachableSeenTs > kStuckUnreachableGapMs)
+            return 0;
+        uint32_t const since = int32_t(t.busyTs - t.unreachableSinceTs) > 0 ? t.busyTs : t.unreachableSinceTs;
+        return now - since;
+    }
+    inline bool StuckPartyClosing(StuckEnemyTracker const& t, uint32_t now)
+    {
+        return t.closeTs && now - t.closeTs < kStuckClosingMs;
+    }
+
+    struct StuckEnemyFacts
+    {
+        bool fightWatched = false;       // FightWatchApplies
+        bool partyInFight = false;       // a living party member holds this fight
+        uint32_t msSinceKill = 0;        // no kill in the fight for this long (or the watch just began)
+        uint32_t othersActive = 0;       // other enemies that are still changing: new, held, or hurt in the last kStuckLoneMs
+        uint32_t msNoDamage = 0;
+        uint32_t msUnreachable = 0;
+        bool partyClosing = false;
+        bool required = false;           // the route needs this unit (boss, pack member, creature of the step)
+        StuckEnemySample sample;
+    };
+
+    enum class StuckVerdict : uint8_t { None, Detected };
+
+    // A unit the route needs is judged on one thing only: the core's own answer that it cannot reach its
+    // target (so it takes no damage), for as long as kStuckRequiredMs. Anything else about it - a long
+    // fight, a boss that heals - is the fight watch's.
+    inline StuckVerdict EvaluateStuckEnemy(StuckEnemyFacts const& f)
+    {
+        if (!f.fightWatched || !f.partyInFight || StuckExcused(f.sample) || f.partyClosing || f.othersActive > 0 ||
+            f.msSinceKill < kStuckLoneMs || f.msNoDamage < kStuckLoneMs)
+            return StuckVerdict::None;
+        if (f.required)
+            return f.sample.unreachable && f.msUnreachable >= kStuckRequiredMs && f.msNoDamage >= kStuckRequiredMs
+                       ? StuckVerdict::Detected
+                       : StuckVerdict::None;
+        if (f.sample.unreachable && f.msUnreachable >= kStuckUnreachableMs && f.msNoDamage >= kStuckUnreachableMs)
+            return StuckVerdict::Detected;
+        return f.msNoDamage >= kStuckNoDamageMs ? StuckVerdict::Detected : StuckVerdict::None;
+    }
+
+    enum class StuckAction : uint8_t
+    {
+        None,
+        Detect,        // the ladder starts (and, within the cap, the snapshot is written)
+        Retarget,      // skull on it, attack order
+        Quarantine,    // leave it out of the module's combat rule
+        FailObjective, // the objective failure policy
+        Clear,         // it is no longer stuck
+    };
+
+    struct StuckLadderFacts
+    {
+        StuckVerdict verdict = StuckVerdict::None;
+        StuckRung rung = StuckRung::None;
+        uint8_t attempts = 0;
+        uint32_t msInRung = 0;
+        bool required = false;
+        bool actOnStep = false;          // the unit belongs to the step that is current now
+        bool victimIsRealPlayer = false; // a real player is what it fights: not for the module to leave
+        bool budgetLeft = true;          // it has been left out and come back fewer than kStuckMaxRestores times
+        bool damageImmune = false;       // it cannot path to its target now: the core ignores every hit
+        bool damagedSinceRung = false;
+    };
+
+    inline StuckAction DecideStuckLadder(StuckLadderFacts const& f)
+    {
+        auto const terminal = [&f]() {
+            // a unit the route needs of this step goes to the objective policy; one it no longer needs (the
+            // step was skipped, or it is another step's) is left out when the core lets no hit through it -
+            // one that can be hurt stays with the fight watch
+            if (f.required && f.actOnStep)
+                return StuckAction::FailObjective;
+            if (f.required && !f.damageImmune)
+                return StuckAction::None;
+            return f.victimIsRealPlayer || !f.budgetLeft ? StuckAction::None : StuckAction::Quarantine;
+        };
+        auto const next = [&f, &terminal]() {
+            // a unit that takes no damage at all is not shaken by a new target
+            if (!f.damageImmune && !f.required && f.attempts < kStuckRetargetAttempts)
+                return StuckAction::Retarget;
+            return terminal();
+        };
+        switch (f.rung)
+        {
+            case StuckRung::None:
+                return f.verdict == StuckVerdict::Detected ? StuckAction::Detect : StuckAction::None;
+            case StuckRung::Detected:
+                return f.verdict == StuckVerdict::None ? StuckAction::Clear : next();
+            case StuckRung::Retarget:
+                if (f.damagedSinceRung || f.verdict == StuckVerdict::None)
+                    return StuckAction::Clear;
+                return f.msInRung >= kStuckRetargetWaitMs ? next() : StuckAction::None;
+            case StuckRung::Failed:
+                // the objective policy gave the unit another round (or the step is another now): judge it afresh
+                return !f.actOnStep || f.msInRung >= kStuckRequiredMs ? StuckAction::Clear : StuckAction::None;
+            case StuckRung::Ignored:
+                break;
+        }
+        return StuckAction::None;
+    }
+
+    // One enemy of the fight in one pass, as the game-facing code reads it.
+    struct StuckUnitInput
+    {
+        uint64_t id = 0;
+        StuckEnemySample sample;
+        bool required = false;
+        bool belongsToStep = false;      // a locked member of the current pack, or the creature the current step is about
+        bool victimIsRealPlayer = false;
+        uint8_t restores = 0;            // how often it was left out and came back
+    };
+
+    struct StuckPassInput
+    {
+        uint32_t now = 0;
+        bool fightWatched = false;
+        uint32_t msSinceKill = 0;
+        uint32_t stepIndex = 0;
+        std::vector<StuckUnitInput> units;
+    };
+
+    struct StuckDecision
+    {
+        uint64_t id = 0;
+        StuckAction action = StuckAction::None;
+        bool snapshot = false;           // Detect: within the cap of snapshots
+        uint8_t attempt = 0;             // Retarget: which one
+        char const* why = "";            // Clear: why
+        uint32_t msNoDamage = 0;
+        uint32_t msUnreachable = 0;
+        uint32_t othersActive = 0;
+        bool required = false;
+    };
+
+    // One pass over the enemies of a fight: the trackers, the verdicts, the ladder and its state. The
+    // caller carries out each decision; a unit left out (Quarantine) is dropped from the trackers. A
+    // pass that is not a watched fight forgets everything. At most one unit is given the skull per pass.
+    inline std::vector<StuckDecision> StuckPass(std::vector<StuckEnemyTracker>& trackers, StuckPassInput const& in)
+    {
+        std::vector<StuckDecision> out;
+        uint32_t const now = in.now;
+        if (!in.fightWatched)
+        {
+            trackers.clear();
+            return out;
+        }
+        trackers.erase(std::remove_if(trackers.begin(), trackers.end(),
+                                      [now](StuckEnemyTracker const& t) { return now - t.lastSeenTs > kStuckTrackerGraceMs; }),
+                       trackers.end());
+        trackers.reserve(kStuckMaxUnits);
+
+        // the trackers of this pass; a unit beyond the cap is not tracked and counts as still active
+        std::vector<StuckEnemyTracker*> mine(in.units.size(), nullptr);
+        uint32_t untracked = 0;
+        for (size_t i = 0; i < in.units.size(); ++i)
+        {
+            uint64_t const id = in.units[i].id;
+            auto it = std::find_if(trackers.begin(), trackers.end(), [id](StuckEnemyTracker const& t) { return t.id == id; });
+            if (it == trackers.end())
+            {
+                if (trackers.size() >= kStuckMaxUnits)
+                {
+                    ++untracked;
+                    continue;
+                }
+                trackers.emplace_back();
+                trackers.back().id = id;
+                it = trackers.end() - 1;
+            }
+            ObserveStuckEnemy(*it, now, in.units[i].sample);
+            if (in.units[i].required)
+                it->required = true;
+            if (in.units[i].belongsToStep && !it->stepLatched)
+            {
+                it->stepLatched = true;
+                it->latchedStep = in.stepIndex;
+            }
+            mine[i] = &*it;
+        }
+        // the pointers are stable: nothing is added or removed from here on until the end
+
+        // who else is still being fought, judged before any clock is restarted
+        std::vector<uint32_t> others(in.units.size(), 0);
+        for (size_t i = 0; i < in.units.size(); ++i)
+        {
+            if (!mine[i])
+                continue;
+            others[i] = untracked;
+            for (size_t j = 0; j < in.units.size(); ++j)
+                if (j != i && mine[j] && now - mine[j]->damageTs < kStuckLoneMs)
+                    ++others[i];
+        }
+        // a unit that waits while others are fought has not been waiting for damage: its clocks start over
+        for (size_t i = 0; i < in.units.size(); ++i)
+            if (mine[i] && others[i] > 0)
+                mine[i]->busyTs = now;
+
+        bool skullTaken = false;
+        std::vector<uint64_t> gone;
+        for (size_t i = 0; i < in.units.size(); ++i)
+        {
+            StuckEnemyTracker* t = mine[i];
+            if (!t)
+                continue;
+            StuckUnitInput const& u = in.units[i];
+            StuckEnemyFacts f;
+            f.fightWatched = true;
+            f.partyInFight = true;
+            f.msSinceKill = in.msSinceKill;
+            f.othersActive = others[i];
+            f.msNoDamage = StuckNoDamageMs(*t, now);
+            f.msUnreachable = StuckUnreachableFor(*t, now);
+            f.partyClosing = StuckPartyClosing(*t, now);
+            f.required = t->required;
+            f.sample = u.sample;
+            f.sample.partyAttacking = t->excuse == StuckExcuse::PartyAttacking;
+
+            StuckLadderFacts lf;
+            lf.verdict = EvaluateStuckEnemy(f);
+            lf.rung = t->rung;
+            lf.attempts = t->attempts;
+            lf.msInRung = now - t->rungTs;
+            lf.required = t->required;
+            lf.actOnStep = t->stepLatched && t->latchedStep == in.stepIndex;
+            lf.victimIsRealPlayer = u.victimIsRealPlayer;
+            lf.budgetLeft = u.restores < kStuckMaxRestores;
+            lf.damageImmune = u.sample.unreachable || f.msUnreachable > 0;
+            lf.damagedSinceRung = int32_t(t->damageTs - t->rungTs) > 0 && t->excuse == StuckExcuse::None;
+            StuckAction action = DecideStuckLadder(lf);
+            if (action == StuckAction::Retarget && skullTaken)
+                action = StuckAction::None;  // one unit at a time: the next pass gives it its turn
+
+            StuckDecision d;
+            d.id = u.id;
+            d.action = action;
+            d.msNoDamage = f.msNoDamage;
+            d.msUnreachable = f.msUnreachable;
+            d.othersActive = f.othersActive;
+            d.required = t->required;
+            switch (action)
+            {
+                case StuckAction::None:
+                    break;
+                case StuckAction::Detect:
+                    t->rung = StuckRung::Detected;
+                    t->rungTs = now;
+                    d.snapshot = t->reports < kStuckMaxReports;
+                    if (d.snapshot)
+                        ++t->reports;
+                    break;
+                case StuckAction::Retarget:
+                    skullTaken = true;
+                    ++t->attempts;
+                    t->rung = StuckRung::Retarget;
+                    t->rungTs = now;
+                    d.attempt = t->attempts;
+                    break;
+                case StuckAction::Quarantine:
+                    gone.push_back(u.id);
+                    break;
+                case StuckAction::FailObjective:
+                    t->rung = StuckRung::Failed;
+                    t->rungTs = now;
+                    break;
+                case StuckAction::Clear:
+                    d.why = t->rung == StuckRung::Failed ? "rearmed"
+                            : t->excuse != StuckExcuse::None ? "excused"
+                            : f.othersActive > 0 || in.msSinceKill < kStuckLoneMs ? "fight_changed"
+                            : lf.damagedSinceRung ? "damage"
+                                                  : "gone";
+                    t->rung = StuckRung::None;
+                    t->rungTs = now;
+                    t->attempts = 0;
+                    break;
+            }
+            if (action != StuckAction::None)
+                out.push_back(d);
+        }
+        if (!gone.empty())
+            trackers.erase(std::remove_if(trackers.begin(), trackers.end(),
+                                          [&gone](StuckEnemyTracker const& t) {
+                                              return std::find(gone.begin(), gone.end(), t.id) != gone.end();
+                                          }),
+                           trackers.end());
+        return out;
+    }
+
+    // A unit left out of the module's combat rule, where it was left and how long ago.
+    struct StuckIgnoreEntry
+    {
+        uint64_t id = 0;
+        bool active = false;
+        uint32_t sinceTs = 0;
+        float x = 0.0f, y = 0.0f, z = 0.0f;
+        uint8_t restores = 0;
+        uint32_t unreachableSeenTs = 0;  // last pass it could not path to its target
+        uint64_t lastHealth = 0;         // the lowest health it has had since it was left
+        uint64_t victimId = 0;           // whom it fought when it was left
+        uint64_t victimHealth = 0;       // and how much health that one had
+    };
+
+    inline StuckIgnoreEntry* FindStuckIgnore(std::vector<StuckIgnoreEntry>& v, uint64_t id)
+    {
+        for (StuckIgnoreEntry& e : v)
+            if (e.id == id)
+                return &e;
+        return nullptr;
+    }
+    inline bool StuckIgnored(std::vector<StuckIgnoreEntry> const& v, uint64_t id)
+    {
+        for (StuckIgnoreEntry const& e : v)
+            if (e.id == id)
+                return e.active;
+        return false;
+    }
+
+    // The flag that says a creature cannot path to its target drops for a tick whenever the core
+    // retries; it counts as set while it was seen within kStuckUnreachableGapMs.
+    inline bool StuckIgnoreUnreachable(StuckIgnoreEntry const& e, uint32_t now)
+    {
+        return e.unreachableSeenTs && now - e.unreachableSeenTs <= kStuckUnreachableGapMs;
+    }
+
+    struct StuckIgnoreFacts
+    {
+        uint32_t msIgnored = 0;
+        bool damageImmune = false;       // cannot path to its target: it hurts nobody and nobody hurts it
+        float movedYd = 0.0f;            // from where it was left
+        bool victimIsParty = false;      // it fights a member of the party again
+        bool unitDamaged = false;        // it lost health since it was left
+        bool victimHarmed = false;       // the one it fought when it was left lost health or died
+    };
+
+    enum class StuckRestore : uint8_t { None, Damaged, Harmed, Victim, Moved, Time };
+
+    inline char const* ToString(StuckRestore r)
+    {
+        switch (r)
+        {
+            case StuckRestore::None:    return "";
+            case StuckRestore::Damaged: return "damaged";
+            case StuckRestore::Harmed:  return "harmed";
+            case StuckRestore::Victim:  return "victim";
+            case StuckRestore::Moved:   return "moved";
+            case StuckRestore::Time:    return "time";
+        }
+        return "";
+    }
+
+    // Whether a unit left out comes back into the combat rule, and why: it hurt somebody or somebody hurt
+    // it, it fights the party again once the party was released from it, it moves, or after a long while.
+    // The party's own bots are taken out of its fight when it is left out, so a victim that reappears
+    // is a unit that is after the party.
+    inline StuckRestore DecideStuckRestore(StuckIgnoreFacts const& f)
+    {
+        if (f.unitDamaged)
+            return StuckRestore::Damaged;
+        if (f.victimHarmed)
+            return StuckRestore::Harmed;
+        if (f.victimIsParty && f.msIgnored >= kStuckRestoreGraceMs)
+            return StuckRestore::Victim;
+        if (!f.damageImmune && f.movedYd >= kStuckIgnoreChaseYd)
+            return StuckRestore::Moved;
+        if (f.msIgnored >= kStuckIgnoreMaxMs)
+            return StuckRestore::Time;
+        return StuckRestore::None;
+    }
+
+    // After a unit was left out: whether the party has walked on yet, and when to say it has not.
+    constexpr uint32_t kStuckHeldReportMs = 60 * 1000;
+    constexpr uint32_t kStuckWalkWatchMs = 10 * 60 * 1000;
 
     // Whether the brain's current state allows a fight to be opened (grind's opportunistic pulls
     // and the pull controller's own): only while working the route or already fighting - never
@@ -2712,6 +3321,10 @@ namespace DungeonLeadKernel
     constexpr uint32_t kRunBackMaxMs = 240000;   // a ghost run back to the portal
     constexpr uint32_t kRejoinMaxMs = 300000;    // a walk inside the dungeon to the party
     // A bot on its way back for longer than all of its bounds together is no longer held for.
+    // A walk held up by a bot's own combat flag while the party is in no fight (an enemy it cannot get rid
+    // of) this long in all is given up: the fallback brings the bot.
+    constexpr uint32_t kRunBackPauseCapMs = 60000;
+    constexpr uint32_t kRunBackPauseGapMs = 6000;  // passes further apart than this are not one hold-up
     constexpr uint32_t kRunBackEntryMaxMs = kRezHoldMaxMs + kRunBackMaxMs + kRejoinMaxMs + 60000;
     // Close enough to the portal to step in.
     constexpr float kPortalReachYd = 5.0f;

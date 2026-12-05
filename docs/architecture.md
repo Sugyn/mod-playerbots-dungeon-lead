@@ -121,9 +121,11 @@ persistent waits) each have an action, a timeout, an escalation and an abort. Es
 moves bot members - a real player is never teleported. Dead bots come back like players: a
 resurrecter of the party brings a bot back in place when it can (its release is held for that),
 otherwise the bot releases, walks as a ghost from the graveyard to the dungeon's portal, steps in
-and walks to the party; a straggler gets a walk order to the leader, who waits. A teleport is only
-the fallback of a walk that failed within its bound - or the replacement of a walk that has already
-killed the bot twice, see below - with a `member_teleport` event. A recovery
+and walks to the party; a straggler gets a walk order to the leader, who waits. A teleport is the
+fallback of a walk that failed within its bound or was held up for a minute by a combat flag no
+enemy backs, the replacement of a walk that has already killed the bot twice (see below), or it
+takes a bot out of its fight with an enemy the session leaves out of its combat rule
+(`DungeonStuckEnemy`) - each with a `member_teleport` event. A recovery
 waits for such a bot, a dead healer included, within the walk's own bounds instead of running its
 windows out. A bot that died twice alone on the walk back to the party (within 20 minutes, outside the
 party's fights, with no walk getting through in between) is brought to the leader, once neither
@@ -166,6 +168,26 @@ the leader's movement and everything an enemy that keeps evading, fleeing or rea
 over and over (target plans, crowd control marks, joins, member deaths) do not count. The same exemption for the session's real player
 applies, for the same bounded time. A stalled fight ends the session as `session_stalled`, with the
 enemies that hold it in the event.
+
+Most such fights are held by one enemy the core lets no hit through: a creature that cannot path to
+its target takes no damage from anything while it stays so, and the party's healing keeps it on the
+threat list. `DungeonStuckEnemy` finds it long before the watch does. Each enemy of a watched fight has
+its own clocks: any drop in its health is damage, and the clocks hold while it is crowd controlled,
+shielded, immune, evading, running away or not attackable, while the party is still closing in, while
+the party swings at it and it is not the core's unreachable case, and while another enemy is still
+being fought. A unit that is the last one for 45 s (it cannot reach its target) or 120 s (it can) without
+damage is reported with what each party member sees and does. One the core lets be hurt is first made
+the skull target again (two tries of 20 s); one that is not hurt, or is not hurt after that, is left
+out of the module's combat rule if the route does not need it: the brain, the readiness, the walk, the
+fight scan, the combat evidence, the pack tracking and the target plan no longer count it, and the
+party's bots it holds are taken out of its fight by a same-map teleport, which ends their combat and
+their threat with it. It comes back into the rule when it moves away, when anybody hurts it or is hurt
+by it, when it fights the party again, or after ten minutes - at most twice. A unit the route needs
+is judged only on the core's own answer that it cannot reach its target (three minutes) and then goes
+through the objective failure policy while it belongs to the current step, and is left out like any
+other once that step is skipped; everything else about it stays with the fight watch, as does a unit
+that fights a real player. A swing of the party at a unit that loses no health excuses it for three
+minutes at most.
 
 ### Doors and events
 

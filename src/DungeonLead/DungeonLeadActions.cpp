@@ -21,6 +21,7 @@
 #include "DungeonValidationCampaign.h"
 #include "Spell.h"
 #include "DungeonRecoveryController.h"
+#include "DungeonStuckEnemy.h"
 #include "DungeonTargetManager.h"
 #include "DungeonPartyState.h"
 #include "DungeonRunBack.h"
@@ -841,6 +842,10 @@ namespace
     FightScan ScanFight(Player* leader)
     {
         FightScan scan;
+        // units the session left out of its combat rule (DungeonStuckEnemy) hold no fight here either
+        static std::vector<DungeonLeadKernel::StuckIgnoreEntry> const none;
+        std::vector<DungeonLeadKernel::StuckIgnoreEntry> const& ignored =
+            sDungeonRouteMgr.HasState(leader->GetGUID()) ? sDungeonRouteMgr.State(leader->GetGUID()).stuckIgnored : none;
         auto const visit = [&](Player* member)
         {
             if (!member || !member->IsInWorld() || !member->IsAlive() || member->GetMap() != leader->GetMap() ||
@@ -850,7 +855,8 @@ namespace
             auto const add = [&](Unit* unit)
             {
                 if (!unit || !unit->IsInWorld() || !unit->IsAlive() || unit->GetTypeId() == TYPEID_PLAYER ||
-                    unit->GetMap() != member->GetMap() || !DungeonLeadKernel::EnemyCounts(true, member->GetDistance(unit)))
+                    unit->GetMap() != member->GetMap() || !DungeonLeadKernel::EnemyCounts(true, member->GetDistance(unit)) ||
+                    DungeonLeadKernel::StuckIgnored(ignored, unit->GetGUID().GetRawValue()))
                     return;
                 if (std::find(mine.begin(), mine.end(), unit) == mine.end())
                     mine.push_back(unit);
@@ -995,6 +1001,11 @@ bool DungeonLead::WatchSessionLiveness(PlayerbotAI* botAI, DungeonLeadState& st,
     uint32 const sinceFightEvent = getMSTimeDiff(st.fightEventTs, now);
     uint32 const sinceDamage = getMSTimeDiff(st.fightDamageTs, now);
 
+    // An enemy that holds the fight and takes no damage: shaken, then left out of the combat rule (or
+    // handed to the objective policy). The fight watch below stays the backstop.
+    if (!DungeonStuckEnemy::Update(botAI, st, fight.enemies, fightWatched, sinceFightEvent))
+        return false;  // the objective policy ended the session
+
     bool const fightStalled = fightWatched && DungeonLeadKernel::FightStalled(sinceFightEvent, sinceDamage);
     if ((watched && DungeonLeadKernel::SessionStalled(sinceEvent, sinceMove)) || fightStalled)
     {
@@ -1034,7 +1045,8 @@ bool DungeonLead::WatchSessionLiveness(PlayerbotAI* botAI, DungeonLeadState& st,
                 .Num("fight_killed", uint32_t(st.fightDead.size()))
                 .Raw("fight_members", "[" + fight.members + "]")
                 .Num("fight_enemy_count", uint32_t(fight.enemies.size()))
-                .Raw("fight_enemies", FightEnemiesJson(bot, fight.enemies));
+                .Raw("fight_enemies", FightEnemiesJson(bot, fight.enemies))
+                .Raw("stuck_enemy", DungeonStuckEnemy::LadderJson(st));
         }
         RecordEvent(botAI, "session_stalled",
                     fightStalled ? "no progress event and no damage in the fight" : "no progress event and no movement",
@@ -1111,7 +1123,8 @@ void DungeonLead::ObserveCombatEvidence(PlayerbotAI* botAI, DungeonLeadState& st
         Player* member = ref->GetSource();
         if (!member || member->GetMapId() != bot->GetMapId())
             continue;
-        partyInCombat = partyInCombat || (member->IsInCombat() && !DungeonLead::RunBackFightsApart(st, bot, member));
+        partyInCombat = partyInCombat || (member->IsInCombat() && !DungeonPartyState::HeldOnlyByIgnored(bot, member) &&
+                                          !DungeonLead::RunBackFightsApart(st, bot, member));
 
         // party deaths and revivals
         bool const alive = member->IsAlive();
@@ -1140,7 +1153,8 @@ void DungeonLead::ObserveCombatEvidence(PlayerbotAI* botAI, DungeonLeadState& st
 
         for (Unit* a : member->getAttackers())
             if (Creature* c = a ? a->ToCreature() : nullptr)
-                attackers.emplace_back(c, member);
+                if (!DungeonLeadKernel::StuckIgnored(st.stuckIgnored, c->GetGUID().GetRawValue()))
+                    attackers.emplace_back(c, member);
     }
 
     if (!attackers.empty() && st.fightUnits.empty())
@@ -3410,6 +3424,7 @@ bool DungeonLead::FailObjective(PlayerbotAI* botAI, DungeonLeadState& st, Dungeo
 
 void DungeonLead::RestoreCheckpoint(PlayerbotAI* botAI, DungeonLeadState& st)
 {
+    st.ForgetStuckEnemies();
     DungeonRoute const* route = st.lfgId ? sDungeonRouteMgr.GetByLfgId(st.lfgId) : nullptr;
     uint32 const from = st.stepIndex;
     uint32 const to = DungeonLeadKernel::ResumeStepAfterWipe(st.checkpointStep, st.stepIndex);

@@ -76,9 +76,14 @@ DungeonPackSighting DungeonPacks::Observe(Player* bot, DungeonPack const& pack, 
     // Candidate units: the expected entries around the bot (filtered to the pack's area), and
     // everything currently attacking a party member.
     std::vector<Creature*> units;
+    // an enemy the session left out of its combat rule is neither a member nor an add of any pack
+    static std::vector<DungeonLeadKernel::StuckIgnoreEntry> const none;
+    std::vector<DungeonLeadKernel::StuckIgnoreEntry> const& ignored =
+        sDungeonRouteMgr.HasState(bot->GetGUID()) ? sDungeonRouteMgr.State(bot->GetGUID()).stuckIgnored : none;
     auto addUnit = [&](Creature* c)
     {
-        if (c && std::find(units.begin(), units.end(), c) == units.end())
+        if (c && !DungeonLeadKernel::StuckIgnored(ignored, c->GetGUID().GetRawValue()) &&
+            std::find(units.begin(), units.end(), c) == units.end())
             units.push_back(c);
     };
     for (uint32_t entry : pack.expectedEntries)
