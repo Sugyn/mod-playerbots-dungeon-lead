@@ -118,6 +118,7 @@ def load(inputs):
                 campaigns.append({"campaign_id": cid, "build": index.get("build") or started.get("commit_sha"),
                                   "module_version": index.get("module_version") or started.get("module_version"),
                                   "validation_profile": profile,
+                                  "parallelism": index.get("parallelism") or started.get("parallelism"),
                                   "finished": any(r.get("record") == "campaign_finished" for r in records)
                                   if records else index.get("finished")})
                 for rdir in sorted(glob.glob(os.path.join(cdir, "runs", "*"))):

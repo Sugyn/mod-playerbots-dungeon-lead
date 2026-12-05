@@ -108,6 +108,25 @@ max wipe-to-resume, time and waiting shares of the pooled run time, backtrack ra
 "Per run" is per finished run: UNKNOWN runs (a cut record) are counted and left out of the rest.
 `summary.json` also lists every run (`runs`) with its context, so a comparison can regroup them.
 
+### Results table
+
+The results table in `README.md` and `docs/dungeons.md` is generated from `summary.json` files, so
+each release refreshes both with two commands (run from the repository root):
+
+```sh
+python3 -m tools.run_replay.cli summary validation_runs/campaigns/<id> [more campaigns] -d sum/
+python3 tools/results_table.py sum/summary.json [more summary.json files]
+```
+
+It rewrites the text between `<!-- results:begin -->` and `<!-- results:end -->` in both files and
+prints what it updated. `--check` changes nothing and exits 1 when a file is out of date. One row
+per dungeon over all runs of the given summaries; a run with an unknown result counts as started and
+not full, and minutes, wipes and deaths are over the runs with a known result. The text names the
+AzerothCore and mod-playerbots revisions, the module version, the party and the number of parties
+that ran at the same time, from the summary's run context and campaign records; summaries that
+differ in one of them, or in the module build, are refused. A summary that is not in the expected
+shape is an error (exit code 2), never a table. It names no campaign, run or host.
+
 ## Campaign comparison
 
 `compare-campaigns A B` compares B (new) with A (old) per dungeon: every metric old / new / delta
