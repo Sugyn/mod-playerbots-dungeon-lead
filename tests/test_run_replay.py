@@ -43,7 +43,8 @@ def synthetic():
     r.ev(1000, "position_sample", {"moving": True, "in_combat": False}, x=0, y=0)
     r.ev(3000, "position_sample", {"moving": True, "in_combat": False}, x=10, y=0)
     # pull of pack 2: two expected members, one add joins
-    r.ev(5000, "fight_started", {"fight_id": 1}, state="combat", pack_id=2)
+    r.ev(5000, "fight_started", {"fight_id": 1, "lowest_health_pct": 88, "healer_mana_pct": 41, "other_mana_pct": 17,
+                                 "since_wipe_ms": -1}, state="combat", pack_id=2)
     r.ev(5000, "combat_anchor_set", {"kind": "fight_start", "x": 10.0, "y": 0.0, "z": 0.0, "radius": 30}, state="combat")
     r.ev(5100, "pull_members_resolved", {"pack_id": 2, "objective": "Courtyard pack", "requirement": "optional",
                                          "boss": False, "core_members": [unit("a", "Worg"), unit("b", "Worg")]},
@@ -57,7 +58,9 @@ def synthetic():
          state="combat")
     r.ev(9500, "mob_died", {"fight_id": 1, "unit": unit("a", "Worg")}, state="combat")
     r.ev(12000, "wipe_detected", {"detail": "wipe #1"}, state="wipe_recovery")
-    r.ev(13000, "fight_ended", {"fight_id": 1, "units": 3, "killed": 1, "leader_alive": False}, state="wipe_recovery")
+    r.ev(13000, "fight_ended", {"fight_id": 1, "units": 3, "killed": 1, "leader_alive": False,
+                                "bosses": [{"name": "Boss", "alive": True, "health_pct": 100, "low_pct": 35}]},
+         state="wipe_recovery")
     r.ev(20000, "wipe_recovered", {"detail": "wipe #1"}, state="wipe_recovery")
     r.ev(20000, "checkpoint_restore", {"detail": "from=1 to=1 checkpoint=Rethilgore"})
     # recovery and a door
@@ -96,6 +99,12 @@ class ReconstructTest(unittest.TestCase):
         self.assertEqual(f["result"], "wiped")
         self.assertEqual(f["combat_anchor"]["x"], 10.0)
         self.assertEqual([d["name"] for d in f["deaths"]], ["Heal"])
+
+    def test_fight_vitals_and_bosses(self):
+        (f,) = self.m["pulls"]
+        self.assertEqual(f["brought"], {"lowest_health_pct": 88, "healer_mana_pct": 41, "other_mana_pct": 17,
+                                        "since_wipe_ms": -1})
+        self.assertEqual(f["bosses"], [{"name": "Boss", "alive": True, "health_pct": 100, "low_pct": 35}])
 
     def test_wipe(self):
         (w,) = self.m["wipes"]

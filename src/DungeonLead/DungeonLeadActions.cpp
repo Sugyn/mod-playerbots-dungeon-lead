@@ -1165,13 +1165,46 @@ void DungeonLead::ObserveCombatEvidence(PlayerbotAI* botAI, DungeonLeadState& st
         // the anchor taken just before the fight's units were seen belongs to this fight
         if (st.anchorSet && !st.anchorFightId)
             st.anchorFightId = st.fightId;
-        RecordEventV2(botAI, "fight_started", JsonLine().Num("fight_id", uint32_t(st.fightId)).Done());
+        st.fightBosses.clear();
+        // what the party brings into the fight
+        std::vector<DungeonLeadKernel::VitalsFact> vitals;
+        for (GroupReference* ref = group->GetFirstMember(); ref; ref = ref->next())
+            if (Player* member = ref->GetSource())
+                if (member->GetMapId() == bot->GetMapId())
+                {
+                    DungeonLeadKernel::VitalsFact fact;
+                    fact.alive = member->IsAlive();
+                    fact.healer = PlayerbotAI::IsHeal(member);
+                    fact.usesMana = member->GetMaxPower(POWER_MANA) > 0;
+                    fact.healthPct = member->GetHealthPct();
+                    fact.manaPct = member->GetPowerPct(POWER_MANA);
+                    vitals.push_back(fact);
+                }
+        DungeonLeadKernel::FightVitals const brought = DungeonLeadKernel::SummarizeFightVitals(vitals);
+        RecordEventV2(botAI, "fight_started",
+                      JsonLine()
+                          .Num("fight_id", uint32_t(st.fightId))
+                          .Num("lowest_health_pct", brought.lowestHealthPct)
+                          .Num("healer_mana_pct", brought.healerManaPct)
+                          .Num("other_mana_pct", brought.otherManaPct)
+                          .Num("since_wipe_ms", DungeonLeadKernel::SinceWipeMs(st.wipeCount, st.lastWipeTs, getMSTime()))
+                          .Done());
     }
+    DungeonRoute const* const fightRoute = st.lfgId ? sDungeonRouteMgr.GetByLfgId(st.lfgId) : nullptr;
     for (auto const& [c, victim] : attackers)
     {
         if (std::find(st.fightUnits.begin(), st.fightUnits.end(), c->GetGUID()) != st.fightUnits.end())
             continue;
         st.fightUnits.push_back(c->GetGUID());
+        uint32 const unitEntry = c->GetEntry();
+        if (fightRoute && std::any_of(fightRoute->steps.begin(), fightRoute->steps.end(), [unitEntry](DungeonRouteStep const& s)
+                                      { return s.NodeType() == DungeonRouteNodeType::Boss && s.entry == unitEntry; }))
+        {
+            DungeonLeadState::FightBoss boss;
+            boss.guid = c->GetGUID();
+            boss.entry = unitEntry;
+            st.fightBosses.push_back(boss);
+        }
         bool const inPack = std::find(st.packLocked.begin(), st.packLocked.end(), c->GetGUID()) != st.packLocked.end();
         RecordEventV2(botAI, "combat_unit_joined",
                       JsonLine()
@@ -1219,16 +1252,44 @@ void DungeonLead::ObserveCombatEvidence(PlayerbotAI* botAI, DungeonLeadState& st
             }
         }
     }
+    // the lowest health each boss of the fight has had
+    for (DungeonLeadState::FightBoss& boss : st.fightBosses)
+        if (Creature* c = ObjectAccessor::GetCreature(*bot, boss.guid))
+            if (c->IsAlive())
+                boss.lowPct = DungeonLeadKernel::BossLowWater(boss.lowPct, c->GetHealthPct());
     if (attackers.empty() && !partyInCombat && !st.fightUnits.empty())
     {
-        RecordEventV2(botAI, "fight_ended",
-                      JsonLine()
-                          .Num("fight_id", uint32_t(st.fightId))
-                          .Num("duration_ms", uint32_t(st.fightStartTs ? GetMSTimeDiffToNow(st.fightStartTs) : 0))
-                          .Num("units", uint32_t(st.fightUnits.size()))
-                          .Num("killed", uint32_t(st.fightDead.size()))
-                          .Bool("leader_alive", bot->IsAlive())
-                          .Done());
+        // route bosses of the fight: alive or not, the health at the end (alive ones only) and the lowest it had
+        std::string bosses;
+        for (DungeonLeadState::FightBoss const& boss : st.fightBosses)
+        {
+            Creature* c = ObjectAccessor::GetCreature(*bot, boss.guid);
+            bool const alive = c && c->IsAlive();
+            std::string name;
+            if (fightRoute)
+                for (DungeonRouteStep const& s : fightRoute->steps)
+                    if (s.NodeType() == DungeonRouteNodeType::Boss && s.entry == boss.entry)
+                    {
+                        name = s.boss;
+                        break;
+                    }
+            JsonLine one;
+            one.Str("name", name).Bool("alive", alive);
+            if (alive)
+                one.Num("health_pct", uint32_t(c->GetHealthPct()));
+            one.Num("low_pct", int32_t(boss.lowPct));
+            bosses += (bosses.empty() ? "" : ",") + one.Done();
+        }
+        JsonLine ended;
+        ended.Num("fight_id", uint32_t(st.fightId))
+            .Num("duration_ms", uint32_t(st.fightStartTs ? GetMSTimeDiffToNow(st.fightStartTs) : 0))
+            .Num("units", uint32_t(st.fightUnits.size()))
+            .Num("killed", uint32_t(st.fightDead.size()))
+            .Bool("leader_alive", bot->IsAlive());
+        if (!bosses.empty())
+            ended.Raw("bosses", "[" + bosses + "]");
+        RecordEventV2(botAI, "fight_ended", ended.Done());
+        st.fightBosses.clear();
         st.fightUnits.clear();
         st.fightDead.clear();
         st.fleeReported.clear();

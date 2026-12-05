@@ -1,0 +1,19 @@
+-- Wailing Caverns: the route ends after Skum. The Disciple of Naralex escort is not modeled (nothing here talks to him),
+-- so the walk back to him and his wait are dropped and the escort is a skip row; Mutanus stays an unmodeled event.
+-- Replaces the Wailing Caverns route.
+DELETE FROM `playerbots_dungeon_route` WHERE `lfg_id`=1;
+INSERT INTO `playerbots_dungeon_route` (`lfg_id`,`map_id`,`difficulty`,`name`,`wing`,`step`,`kind`,`boss`,`entry`,`x`,`y`,`z`,`note`) VALUES
+(1,43,0,'Wailing Caverns','-',1,'boss','Lady Anacondra',3671,-67.8,122.6,-92.8,'Screaming Gully'),
+(1,43,0,'Wailing Caverns','-',2,'optional','Kresh',3653,-64.4,319.1,-106.7,'river turtle'),
+(1,43,0,'Wailing Caverns','-',3,'optional','Cobrahn approach (bridge)',1,-104.533,427.733,-99.2298,'path bridge: the direct Kresh->Cobrahn path ends here; Cobrahn is reachable from here (entry=1 waypoint template that never spawns)'),
+(1,43,0,'Wailing Caverns','-',4,'boss','Lord Cobrahn',3669,-151.1,414.4,-72.6,'Fanglord 1/4. Dead end: no direct path from here to Verdan/Serpentis/Pythas/Skum/Naralex - return via the step 3 bridge'),
+(1,43,0,'Wailing Caverns','-',5,'optional','Cobrahn return (bridge)',1,-104.533,427.733,-99.2298,'same point as step 3 (return leg) - no direct path Cobrahn->Verdan'),
+(1,43,0,'Wailing Caverns','-',6,'optional','Verdan approach (bridge)',1,-55.7333,67.4667,-85.9882,'path bridge hub (also reached from Kresh/Naralex directly); Verdan\'s platform lies 55 yd above it and the navmesh does not link them - the way up is the steep slope straight ahead'),
+(1,43,0,'Wailing Caverns','-',7,'optional','Verdan the Everliving',5775,-81.9,32.3,-31,'Fanglord 2/4. The platform is not linked to the hub or to the entrance on the navmesh: a path from either ends at the hub'),
+(1,43,0,'Wailing Caverns','-',8,'boss','Lord Serpentis',3673,-120.2,-24.6,-28.6,'Fanglord 3/4. Reachable directly from Verdan'),
+(1,43,0,'Wailing Caverns','-',9,'optional','Pythas approach (bridge)',1,-101.333,-42.6667,-22.0857,'path bridge: the direct Serpentis->Pythas path ends here; Pythas is reachable from here'),
+(1,43,0,'Wailing Caverns','-',10,'optional','Pythas lower path (bridge)',1,-38,-41,-65,'lower level path towards Lord Pythas'),
+(1,43,0,'Wailing Caverns','-',11,'boss','Lord Pythas',3670,36.8,-241.1,-79.5,'Fanglord 4/4 - all 4 Fanglords dead after this Naralex escort can spawn.'),
+(1,43,0,'Wailing Caverns','-',12,'optional','Skum',3674,-285.6,-313,-69.2,'reachable directly from Pythas; dead end - the route ends here'),
+(1,43,0,'Wailing Caverns','-',13,'skip','Disciple of Naralex',NULL,NULL,NULL,NULL,'Naralex escort: the Disciple of Naralex starts it once the four Fanglords are dead and it spawns Mutanus; unsupported: no step talks to him or follows the escort'),
+(1,43,0,'Wailing Caverns','-',14,'event','Mutanus the Devourer',3654,NULL,NULL,NULL,'script-spawned by escort');

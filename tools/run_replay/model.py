@@ -218,7 +218,11 @@ class _Builder:
             elif t == "fight_started":
                 cur = {"fight_id": p["fight_id"], "start_ms": e["run_ms"], "start_position": _pos(e),
                        "state_at_start": e.get("state"), "step": e.get("step"), "pack_id": e.get("pack_id"),
-                       "anchor": None, "units": [], "killed": [], "deaths": [], "end_ms": None}
+                       "anchor": None, "units": [], "killed": [], "deaths": [], "end_ms": None,
+                       # what the party brought into the fight (absent in older records)
+                       "brought": {k: p[k] for k in ("lowest_health_pct", "healer_mana_pct", "other_mana_pct",
+                                                    "since_wipe_ms") if k in p},
+                       "bosses": []}
                 fights.append(cur)
             elif cur is None:
                 continue
@@ -238,6 +242,7 @@ class _Builder:
             elif t == "fight_ended" and p.get("fight_id") == cur["fight_id"]:
                 cur["end_ms"] = e["run_ms"]
                 cur["leader_alive_at_end"] = p.get("leader_alive")
+                cur["bosses"] = list(p.get("bosses") or [])
                 cur = None
 
         out = []
@@ -289,6 +294,11 @@ class _Builder:
                 "deaths": f["deaths"],
                 "result": result,
             })
+            # only when the record has them (older records do not): the golden models stay as they were
+            if f["brought"]:
+                out[-1]["brought"] = f["brought"]
+            if f["bosses"]:
+                out[-1]["bosses"] = f["bosses"]
         return out
 
     def bosses(self):
