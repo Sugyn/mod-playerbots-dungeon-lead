@@ -36,6 +36,7 @@ _READY_REASON = {
     "waiting for you, master too far": "party_range",
     "party member lost (other map or offline)": "party_range",
     "healer out of sight or range of the tank, holding the pull": "party_range",
+    "party cut off from the leader near an enemy, holding the walk": "party_range",
     "someone is eating/drinking": "eating_drinking",
     "party member dead": "dead_member",
     "healer dead or not in the instance": "dead_member",

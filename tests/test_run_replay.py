@@ -802,6 +802,17 @@ class TimeSplitTest(unittest.TestCase):
         ts = metrics_of(r)["time_split"]
         self.assertEqual(ts["recovery_by_reason_s"], {"unattributed": 5.0})
 
+    def test_a_walk_held_near_an_enemy_is_a_party_range_wait(self):
+        r = Run()
+        transition(r, 0, "none", "travelling", step=1)
+        transition(r, 4000, "travelling", "waiting_ready", reason="party_not_ready", step=1)
+        r.ev(4000, "waiting", {"detail": "party cut off from the leader near an enemy, holding the walk - Heal"},
+             state="waiting_ready", step=1)
+        transition(r, 9000, "waiting_ready", "travelling", reason="party_ready", step=1)
+        r.ev(10000, "position_sample", {}, step=1)
+        w = metrics_of(r)["time_split"]["waiting_by_reason_s"]
+        self.assertEqual((w["party_range"], w["other"]), (5.0, 0.0))
+
     def test_overlapping_hold_and_dead_target_count_once(self):
         r = Run()
         transition(r, 0, "none", "travelling", step=1)

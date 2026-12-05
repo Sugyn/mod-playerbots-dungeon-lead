@@ -133,6 +133,34 @@ bool DungeonLeadBrain::Update(PlayerbotAI* botAI, DungeonPartySnapshot const& pa
     f.pulling = st.pullState == DungeonLeadKernel::PullState::Initiating ||
                 st.pullState == DungeonLeadKernel::PullState::Establishing;
 
+    // An approach hold (a member cut off from the leader near an enemy, DungeonLeadKernel::
+    // ApproachOffender) is reported once, from whatever state it began in: who, and how far.
+    if (!st.paused && st.approachHold.since && st.approachHoldTold != st.approachHold.since)
+    {
+        DungeonLeadKernel::ReadinessPolicy const policy = DungeonPartyState::Policy();
+        int const who = DungeonLeadKernel::ApproachOffender(party.facts, policy, DungeonLeadKernel::ReadyPurpose::Walk);
+        if (who >= 0)
+        {
+            st.approachHoldTold = st.approachHold.since;
+            DungeonLeadKernel::PartyMemberFacts const& m = party.facts.members[who];
+            DungeonLeadKernel::JsonLine j;
+            j.Str("member", party.Member(who) ? party.Member(who)->GetName() : std::string())
+                .Bool("healer", m.isHealerBySpec)
+                .Str("state", DungeonLeadKernel::ToString(st.state))
+                .Num("dist", m.distance)
+                .Num("level_diff", m.levelDiff)
+                .Bool("sight", m.lineOfSight)
+                .Bool("closing", m.closing)
+                .Num("enemy_dist", party.facts.enemyNearYd);
+            // the way along the navmesh, when it was measured: absent, or "no_way" when there is none
+            if (m.pathDistance >= DungeonLeadKernel::kUnreachableYd)
+                j.Bool("no_way", true);
+            else if (m.pathDistance >= 0.0f)
+                j.Num("path", m.pathDistance);
+            DungeonLead::RecordEventV2(botAI, "approach_hold", j.Done());
+        }
+    }
+
     DungeonLeadKernel::Transition const t = DungeonLeadKernel::DecideActive(f);
     if (t.next != st.state)
     {

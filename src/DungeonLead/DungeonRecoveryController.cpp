@@ -230,6 +230,15 @@ bool DungeonRecoveryController::Update(PlayerbotAI* botAI, DungeonPartySnapshot 
                     DungeonLead::OrderStragglerWalk(botAI, st, m);
             }
     }
+    // Members cut off from the leader (another level, or a way much longer than the straight
+    // line) are ordered together: none of them comes by itself, and waiting one escalation window
+    // per member would leave the leader standing for minutes. The walk order searches its way over
+    // steep ground, which a bot's own path search leaves out, and ends when the member is no longer
+    // cut off (DungeonLeadKernel::CutOffWalkDone), not at the soft range.
+    if (sDungeonLeadConfig.dungeonLeadRunBackOnFoot && observed == RecoveryReason::PartyFragmented && !giveUpStraggler)
+        for (size_t i : DungeonLeadKernel::CutOffOrderTargets(party.facts, DungeonPartyState::Policy()))
+            if (Player* m = party.Member(int(i)); m && IsBotMember(m) && m->IsAlive())
+                DungeonLead::OrderStragglerWalk(botAI, st, m, /*cutOff*/ true);
     if ((observed == RecoveryReason::PartyFragmented || observed == RecoveryReason::MemberDead) && !giveUpStraggler &&
         DungeonLead::RunBackActive(st, who))
     {

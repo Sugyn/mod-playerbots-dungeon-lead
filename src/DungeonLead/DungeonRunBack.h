@@ -35,8 +35,10 @@ namespace DungeonLead
     void RunBackMembers(PlayerbotAI* leaderAI, DungeonLeadState& st);
 
     // A walk order for a living bot straggler (recovery, party_fragmented): it walks to the leader,
-    // who waits; RunBackMembers drives the walk and its fallback.
-    void OrderStragglerWalk(PlayerbotAI* leaderAI, DungeonLeadState& st, Player* who);
+    // who waits; RunBackMembers drives the walk and its fallback. `cutOff`: the member is cut off
+    // from the leader (another level, a long way round) - the walk then ends only when it is no
+    // longer cut off, not at the soft range, and an order already given is marked the same.
+    void OrderStragglerWalk(PlayerbotAI* leaderAI, DungeonLeadState& st, Player* who, bool cutOff = false);
 
     // A party bot moved to (mapId, x, y, z) with a member_teleport event and its reason - the only
     // way the module moves a party bot. False for a real player (never moved) or a failed teleport.

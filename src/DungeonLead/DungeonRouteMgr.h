@@ -214,6 +214,9 @@ struct DungeonRunBackEntry
 {
     DungeonLeadKernel::RunBackPhase phase = DungeonLeadKernel::RunBackPhase::None;
     bool straggler = false;   // a living straggler's walk order, not a death
+    bool cutOff = false;      // ... given for a member cut off from the leader (DungeonLeadKernel::CutOffWalkDone ends it)
+    uint32 wayTs = 0;         // its way to the leader, measured for that test (without sight only), when
+    float way = -1.f;
     bool teleported = false;  // the fallback brought it
     bool dead = false;        // the bot is dead (a ghost included); the time-since-death bound is for these
     bool gaveUp = false;      // dead past every bound of its own: no longer held for (until it is alive)
@@ -431,6 +434,32 @@ struct DungeonLeadState
                                                                 // guid never seen online defaults to
                                                                 // false (unknown = not a healer, not
                                                                 // a guess) - see DungeonPartyState.cpp
+    // Party togetherness near enemies (DungeonPartyState::Evaluate): the last look for an enemy near
+    // the leader, the approach hold's own clock (and the hold already reported), and what was
+    // measured of members that may be cut off (guid, getMSTime() of the measurement, the way along
+    // the navmesh to the leader, whether it has sight of the leader).
+    uint32 approachScanTs = 0;
+    float approachEnemyYd = DungeonLeadKernel::kNoEnemyNear;
+    DungeonLeadKernel::ApproachHoldClock approachHold;
+    uint32 approachHoldTold = 0;  // approachHold.since of the hold that was reported
+    struct ApproachPath
+    {
+        ObjectGuid guid;
+        uint32 ts;
+        float length;
+        uint32 sightTs;
+        bool sight;
+    };
+    std::vector<ApproachPath> approachPaths;
+    // the distance of each member to the leader at its last look (guid, getMSTime(), yards, coming)
+    struct ApproachTrack
+    {
+        ObjectGuid guid;
+        uint32 ts;
+        float dist;
+        bool closing;
+    };
+    std::vector<ApproachTrack> approachTracks;
     uint32 routeWaypointTs = 0;             // last search for a route stop to walk to (MoveRouteTo)
     uint32 lastPathDecisionTs = 0;          // path_decision throttle (MoveRouteTo)
     char const* lastPathDecisionKind = "";

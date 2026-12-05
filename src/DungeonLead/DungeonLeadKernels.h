@@ -170,6 +170,7 @@ namespace DungeonLeadKernel
     {
         bool isSelf = false;          // the leader itself
         bool isMaster = false;        // the real player the leader belongs to
+        bool isBot = true;            // a party bot (false: a real player, whether the master or not)
         bool isHealerBySpec = false;  // talent spec says healer (availability check)
         bool isHealerRole = false;    // mod-playerbots' default healer test (mana check)
         bool gameMaster = false;
@@ -184,11 +185,22 @@ namespace DungeonLeadKernel
         // (kRejoinFightApartMaxMs); `returningFar` goes on after that.
         bool rejoiningFar = false;
         bool sitting = false;         // sitting with a food/drink regeneration aura
-        bool lineOfSight = true;      // healers only: line of sight to the leader
+        bool lineOfSight = true;      // line of sight to the leader: healers always, the others while an enemy is near
         float manaPct = 100.0f;
         float healthPct = 100.0f;
-        float distance = 0.0f;        // to the leader, only meaningful when sameMap
+        float distance = 0.0f;        // to the leader (straight line), only meaningful when sameMap
+        // The way to the leader along the navmesh, measured only for a member inside the soft range
+        // that has no line of sight to the leader (another level, behind a wall) while an enemy is
+        // near: < 0 = not measured, kUnreachableYd = no way there.
+        float pathDistance = -1.0f;
+        float levelDiff = 0.0f;   // height difference to the leader (absolute), only meaningful when sameMap
+        // Coming closer to the leader (measured while an enemy is near): false for a member that
+        // stands still or moves away. Unknown counts as coming.
+        bool closing = true;
     };
+
+    constexpr float kUnreachableYd = 1.0e9f;
+    constexpr float kNoEnemyNear = 1.0e9f;
 
     struct MasterFacts
     {
@@ -212,6 +224,13 @@ namespace DungeonLeadKernel
         bool leaderAlive = true;
         bool leaderInWorld = true;
         bool leaderOnDungeonMap = true;
+        // Distance to the nearest enemy the walk could run into (an unengaged hostile creature, seen
+        // or not), kNoEnemyNear when none is within the approach range or it was not looked for.
+        float enemyNearYd = kNoEnemyNear;
+        // How long the approach hold has lasted (StepApproachHold) - bounds it - and whether a new
+        // one is not started yet, because the last one has only just ended.
+        uint32_t heldMs = 0;
+        bool approachSuppressed = false;
         std::vector<PartyMemberFacts> members;  // whole group, leader included
     };
 
@@ -231,6 +250,7 @@ namespace DungeonLeadKernel
         float hardRange = 90.0f;      // a member farther than this -> stop walking too (PartyHardRange)
         float minHealthPct = 50.0f;   // out of combat, anyone below this -> wait (0 = off)
         float healReach = 40.0f;      // a healer farther than this from the leader can't heal it
+        float approachRange = 40.0f;  // an enemy this close: the walk needs the party together as a pull does
     };
 
     enum class ReadyPurpose : uint8_t
@@ -255,6 +275,7 @@ namespace DungeonLeadKernel
         Fragmented,         // a member beyond PartyHardRange
         PartySpread,        // a member beyond PartySoftRange - pulls only
         HealerOutOfReach,   // pulls only: no living healer in sight of the leader within healReach
+        PartyApart,         // walk only, an enemy near: a member beyond the soft range and cut off (another level)
     };
 
     inline char const* ToString(ReadyStatus s)
@@ -274,6 +295,7 @@ namespace DungeonLeadKernel
             case ReadyStatus::Fragmented:        return "group too spread";
             case ReadyStatus::PartySpread:       return "group spread out, holding the pull";
             case ReadyStatus::HealerOutOfReach:  return "healer out of sight or range of the tank, holding the pull";
+            case ReadyStatus::PartyApart:        return "party cut off from the leader near an enemy, holding the walk";
         }
         return "unknown";
     }
@@ -281,7 +303,7 @@ namespace DungeonLeadKernel
     struct Readiness
     {
         ReadyStatus status = ReadyStatus::Ready;
-        int offender = -1;  // index into PartyFacts::members for MemberDead/MemberLost/Fragmented/PartySpread
+        int offender = -1;  // index into PartyFacts::members for MemberDead/MemberLost/Fragmented/PartySpread/PartyApart
     };
 
     // Whether the leader's master is someone the party waits for: a real player (or a player's
@@ -533,6 +555,200 @@ namespace DungeonLeadKernel
         return false;
     }
 
+    // ---------------------------------------------------------------------------------------
+    // Together for a fight: a member cut off from the leader near an enemy
+    // ---------------------------------------------------------------------------------------
+    //
+    // Some ways only the leader takes: a two-point path up a steep slope is walked by the leader's
+    // spline, while the followers' own path search finds no way up (or a very long one) and they
+    // stay where they are. A fight there is lost at the tank - the healer cannot reach it - and
+    // enemies aggro by proximity, so the walk has to stop before the leader is in their reach.
+    // Near an enemy, a member that is beyond the soft range AND cut off from the leader - on
+    // another level (a drop or rise of kSplitLevelYd or more), or with a way along the navmesh
+    // much longer than the straight line - holds the walk. A member that merely lags, in sight on
+    // the leader's level, does not: it catches up on its own. The real player is not held by this
+    // (the leash is theirs), and members that are dead, offline or on another map have their own
+    // readiness statuses.
+
+    // The height difference from which a member beyond the soft range counts as on another level.
+    // Ordinary followers beyond the soft range are within 20 yd of the leader's height in all but
+    // a few hundredths of the samples; the split places have followers 22-55 yd below.
+    constexpr float kSplitLevelYd = 20.0f;
+    // A way along the navmesh this many times the straight line is no way for a party to follow.
+    constexpr float kSplitWayRatio = 2.0f;
+    // A cut-off member this much closer than a second ago is coming; anything else (standing, or
+    // moving away) is not going to come by itself.
+    constexpr float kClosingYd = 2.0f;
+
+    // How long the walk is held for this at most before the wait is handed to the regroup
+    // recovery (the same bound as a pull's wait for the party, kPullHoldStillMaxMs) - and how long
+    // when a cut-off member is not coming: the recovery's walk order (steep ground included) is
+    // what brings it, so it goes out before the leader is in aggro range.
+    constexpr uint32_t kApproachHoldMaxMs = 20u * 1000u;
+    constexpr uint32_t kSplitHandoffMs = 3u * 1000u;
+
+    // The approach range: the pull range plus the yards the leader covers before a hold takes
+    // effect (a tick of the walk and the stop itself).
+    constexpr float kApproachMarginYd = 10.0f;
+    inline float ApproachRange(float pullRange)
+    {
+        return pullRange + kApproachMarginYd;
+    }
+
+    inline bool EnemyNear(PartyFacts const& f, ReadinessPolicy const& p)
+    {
+        return f.enemyNearYd <= p.approachRange;
+    }
+
+    // A member's reach to the leader as a fight needs it: the straight line, or the way along the
+    // navmesh when that is longer.
+    inline float ApproachReach(PartyMemberFacts const& m)
+    {
+        return m.pathDistance > m.distance ? m.pathDistance : m.distance;
+    }
+
+    // The members a fight counts on: alive, here, and a bot - not the leader, a real player (the
+    // master or any other: the leash and the player's own judgement are theirs) or a GM.
+    inline bool CountsForApproach(PartyMemberFacts const& m)
+    {
+        return !m.isSelf && !m.isMaster && m.isBot && !m.gameMaster && m.alive && m.online && m.sameMap;
+    }
+
+    // Whether the way along the navmesh is worth measuring for this member: inside the soft range
+    // (outside it the straight line already says apart) but without sight of the leader.
+    inline bool NeedsPathProbe(PartyMemberFacts const& m, ReadinessPolicy const& p)
+    {
+        return CountsForApproach(m) && !m.lineOfSight && m.distance <= p.softRange;
+    }
+
+    // Beyond the soft range and cut off from the leader: on another level, or by a way much longer
+    // than the straight line (a measured one - kUnreachableYd counts).
+    inline bool CutOff(PartyMemberFacts const& m, ReadinessPolicy const& p)
+    {
+        if (!CountsForApproach(m) || ApproachReach(m) <= p.softRange)
+            return false;
+        bool const otherLevel = m.levelDiff >= kSplitLevelYd;
+        bool const longWay = m.pathDistance >= 0.0f && m.pathDistance >= kSplitWayRatio * std::max(m.distance, 10.0f);
+        return otherLevel || longWay;
+    }
+
+    // The farthest cut-off member, or -1. A walk is only judged with an enemy near; a pull always
+    // is (facts that were not measured fall back to the straight line and the height).
+    inline int ApproachOffender(PartyFacts const& f, ReadinessPolicy const& p, ReadyPurpose purpose)
+    {
+        if (!f.hasGroup || (purpose == ReadyPurpose::Walk && (f.approachSuppressed || !EnemyNear(f, p))))
+            return -1;
+        int offender = -1;
+        float worst = 0.0f;
+        for (size_t i = 0; i < f.members.size(); ++i)
+            if (CutOff(f.members[i], p) && ApproachReach(f.members[i]) > worst)
+            {
+                worst = ApproachReach(f.members[i]);
+                offender = int(i);
+            }
+        return offender;
+    }
+
+    // The hold becomes the regroup recovery's when it has gone on for the bound, or - much sooner
+    // - when a cut-off member stands still or moves away: the party will not come by itself.
+    inline bool ApproachHandoffDue(PartyFacts const& f, ReadinessPolicy const& p)
+    {
+        if (f.heldMs >= kApproachHoldMaxMs)
+            return true;
+        if (f.heldMs < kSplitHandoffMs)
+            return false;
+        for (PartyMemberFacts const& m : f.members)
+            if (CutOff(m, p) && !m.closing)
+                return true;
+        return false;
+    }
+
+    // The members the regroup recovery orders to walk to the leader: every cut-off bot, at once -
+    // none of them comes by itself, and an order per escalation window would leave the leader
+    // standing for minutes.
+    inline std::vector<size_t> CutOffOrderTargets(PartyFacts const& f, ReadinessPolicy const& p)
+    {
+        std::vector<size_t> out;
+        for (size_t i = 0; i < f.members.size(); ++i)
+            if (CutOff(f.members[i], p))
+                out.push_back(i);
+        return out;
+    }
+
+    // A walk order given for a cut-off member ends when it is no longer cut off, with room to
+    // spare: back on the leader's level (under half the split height) and within half the soft
+    // range. The way along the navmesh counts only where it was the reason for the cut-off - a
+    // member without sight of the leader - and only when measured (`way`: -1 not measured). In
+    // sight the way is not looked at: the member's own search leaves out steep ground, so standing
+    // beside the leader on the slope it climbed it finds none. Out of sight with no way found the
+    // member stays cut off, as in CutOff, and its walk goes on to the walk's own fallback. The ordinary rejoin (within the
+    // soft range) would end the walk where it started for a member that is near by the straight
+    // line, or still a level below. Done implies not cut off.
+    inline bool CutOffWalkDone(float distance, float levelDiff, float way, bool sight, ReadinessPolicy const& p)
+    {
+        if (levelDiff >= kSplitLevelYd / 2.0f || distance > p.softRange / 2.0f)
+            return false;
+        if (!sight && way >= 0.0f && way >= kSplitWayRatio * std::max(distance, 10.0f))
+            return false;
+        return true;
+    }
+
+    // The hold's own clock (the state a session keeps): when the approach offender first held, when
+    // it was last there, when the last hold ended. It is counted from the first offender whatever
+    // state the session is in (a fight just over, a drink), cleared after kHoldClearMs without
+    // one, and no new hold starts within kReholdGapMs of an end (a member hovering at the edge does
+    // not stop and start the walk).
+    constexpr uint32_t kHoldClearMs = 1000;
+    constexpr uint32_t kReholdGapMs = 2000;
+
+    struct ApproachHoldClock
+    {
+        uint32_t since = 0;  // 0 = no hold
+        uint32_t seen = 0;
+        uint32_t ended = 0;
+    };
+
+    struct ApproachHoldStep
+    {
+        uint32_t heldMs = 0;
+        bool suppressed = false;  // the offender is not held for now
+        bool started = false;     // this step began a hold
+    };
+
+    // `now` is never 0. A paused session holds for nothing.
+    inline ApproachHoldStep StepApproachHold(ApproachHoldClock& c, bool offender, bool paused, uint32_t now)
+    {
+        ApproachHoldStep r;
+        if (paused)
+        {
+            c = ApproachHoldClock();
+            return r;
+        }
+        r.suppressed = !c.since && c.ended && uint32_t(now - c.ended) < kReholdGapMs;
+        if (offender && !r.suppressed)
+        {
+            if (!c.since)
+            {
+                c.since = now;
+                r.started = true;
+            }
+            c.seen = now;
+        }
+        else if (c.since && uint32_t(now - c.seen) >= kHoldClearMs)
+        {
+            c.since = 0;
+            c.ended = c.seen;
+        }
+        r.heldMs = c.since ? uint32_t(now - c.since) : 0;
+        return r;
+    }
+
+    // Enemies this far above or below the leader are on another floor: they do not aggro it, and
+    // do not count as near. Not less than a climb's top: the enemy at the head of a ramp is 15 yd
+    // above the leader only a few yards from it, too late to hold in front of it.
+    constexpr float kEnemyFloorYd = 25.0f;
+    inline bool EnemyOnLeaderFloor(float heightDiff) { return std::fabs(heightDiff) <= kEnemyFloorYd; }
+
     inline Readiness EvaluateReadiness(PartyFacts const& f, ReadinessPolicy const& p, ReadyPurpose purpose)
     {
         if (MasterUnavailable(f))
@@ -619,6 +835,15 @@ namespace DungeonLeadKernel
             }
             if (anyHealer && !healerInReach)
                 return {ReadyStatus::HealerOutOfReach, offender};
+        }
+        // Together, as a fight needs it (see above). A pull keeps its own statuses; the walk's hold
+        // turns into the regroup recovery's "too spread" once it is due (ApproachHandoffDue).
+        int const apart = ApproachOffender(f, p, purpose);
+        if (apart >= 0)
+        {
+            if (purpose == ReadyPurpose::Pull)
+                return {ReadyStatus::PartySpread, apart};
+            return {ApproachHandoffDue(f, p) ? ReadyStatus::Fragmented : ReadyStatus::PartyApart, apart};
         }
         return {};
     }

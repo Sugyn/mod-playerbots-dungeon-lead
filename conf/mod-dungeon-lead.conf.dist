@@ -200,7 +200,10 @@ AiPlayerbot.DungeonLead.PickupRadius = 40
 
 #    AiPlayerbot.DungeonLead.PartySoftRange
 #        Description: A party member farther than this many yards from the leader holds the next
-#                      pull (the leader may still walk). Range 10-150.
+#                      pull. The leader may still walk, except within PullRange + 10 yards of an
+#                      enemy that has not engaged: there a member beyond this range that is
+#                      also 20 yards or more above or below it (or by a way twice the straight
+#                      line) holds it, and the regroup recovery brings that member. Range 10-150.
 #        Default:     40
 
 AiPlayerbot.DungeonLead.PartySoftRange = 40

@@ -8,17 +8,25 @@
 
 #include "DungeonPartyState.h"
 
+#include "CellImpl.h"
+#include "Creature.h"
 #include "DungeonLeadActions.h"
 #include "DungeonLeadConfig.h"
 #include "DungeonRouteMgr.h"
 #include "DungeonRunBack.h"
 #include "Timer.h"
+#include "GridNotifiers.h"
+#include "GridNotifiersImpl.h"
 #include "Group.h"
 #include "ObjectAccessor.h"
+#include "PathGenerator.h"
 #include "Player.h"
 #include "Playerbots.h"
 
 #include <algorithm>
+#include <cmath>
+#include <iterator>
+#include <list>
 
 namespace
 {
@@ -63,6 +71,59 @@ namespace
         }
         return DungeonLeadKernel::CombatCounts(inCombat, hasEnemy, GetMSTimeDiffToNow(it->second));
     }
+
+    // How often the leader looks for an enemy near it, and how long a measured way to a member
+    // holds: the party moves a few yards in that time, the walk reads the facts every tick.
+    constexpr uint32 kEnemyScanMs = 500;
+    constexpr uint32 kWayMemoMs = 1000;
+    constexpr uint32 kTrackMs = 1000;
+
+    // The distance to the nearest enemy the walk could run into: an unengaged creature hostile to
+    // the leader that a pull or a proximity aggro can start a fight with, whether or not the
+    // leader sees it yet (the point is to hold before it does).
+    float NearestEnemy(Player* leader, float range)
+    {
+        std::list<Unit*> units;
+        Acore::AnyUnfriendlyUnitInObjectRangeCheck check(leader, leader, range);
+        Acore::UnitListSearcher<Acore::AnyUnfriendlyUnitInObjectRangeCheck> searcher(leader, units, check);
+        Cell::VisitObjects(leader, searcher, range);
+        float nearest = DungeonLeadKernel::kNoEnemyNear;
+        for (Unit* unit : units)
+        {
+            Creature* c = unit->ToCreature();
+            if (!c || !c->IsInWorld() || c->IsInCombat() || c->IsPet() || c->IsTotem() || c->IsTrigger() ||
+                c->IsCivilian() || c->GetReactState() == REACT_PASSIVE || !c->IsHostileTo(leader) ||
+                !leader->IsValidAttackTarget(c))
+                continue;
+            if (!DungeonLeadKernel::EnemyOnLeaderFloor(c->GetPositionZ() - leader->GetPositionZ()))
+                continue;  // another floor: it does not aggro the leader
+            nearest = std::min(nearest, leader->GetExactDist(c));
+        }
+        return nearest;
+    }
+}
+
+// The way from a member to the leader along the navmesh, by the member's own path search:
+// -1 when it cannot be measured (no navmesh, an end off the mesh), kUnreachableYd when there is
+// no way, the path's length otherwise (a partial path plus what is left to the leader).
+float DungeonPartyState::WayToLeader(Player* member, Player* leader)
+{
+    PathGenerator path(member);
+    path.CalculatePath(leader->GetPositionX(), leader->GetPositionY(), leader->GetPositionZ());
+    PathType const type = path.GetPathType();
+    if (type & (PATHFIND_NOT_USING_PATH | PATHFIND_FARFROMPOLY))
+        return -1.0f;
+    if (type & PATHFIND_NOPATH)
+        return DungeonLeadKernel::kUnreachableYd;
+    if (type & PATHFIND_SHORTCUT)
+        return -1.0f;
+    float length = path.getPathLength();
+    if (type & PATHFIND_INCOMPLETE)
+    {
+        G3D::Vector3 const& end = path.GetActualEndPosition();
+        length += leader->GetExactDist(end.x, end.y, end.z);
+    }
+    return length;
 }
 
 bool DungeonPartyState::LeaderFightsEnemy(Player* leader)
@@ -111,6 +172,22 @@ DungeonPartySnapshot DungeonPartyState::Evaluate(PlayerbotAI* leaderAI)
     f.leaderAlive = bot->IsAlive();
     f.leaderInWorld = bot->IsInWorld();
     f.leaderOnDungeonMap = !st || !st->mapId || bot->GetMapId() == st->mapId;
+
+    // Near an enemy the walk is held for a member that is cut off from the leader
+    // (DungeonLeadKernel::ApproachOffender): look for the enemy; the hold's clock is below.
+    DungeonLeadKernel::ReadinessPolicy const policy = Policy();
+    if (st && f.leaderAlive && f.leaderInWorld && !f.selfInCombat)
+    {
+        uint32 const clock = getMSTime();
+        uint32 const now = clock ? clock : 1;  // 0 means "never" in the session state
+        if (!st->approachScanTs || getMSTimeDiff(st->approachScanTs, now) >= kEnemyScanMs)
+        {
+            st->approachScanTs = now;
+            st->approachEnemyYd = NearestEnemy(bot, policy.approachRange);
+        }
+        f.enemyNearYd = st->approachEnemyYd;
+    }
+    bool const enemyNear = DungeonLeadKernel::EnemyNear(f, policy);
 
     Player* master = leaderAI->GetMaster();
     bool const requestedByPlayer =
@@ -171,6 +248,7 @@ DungeonPartySnapshot DungeonPartyState::Evaluate(PlayerbotAI* leaderAI)
             m.isHealerBySpec = PlayerbotAI::IsHeal(member, /*bySpec*/ true);
             m.isHealerRole = PlayerbotAI::IsHeal(member);
             m.gameMaster = member->IsGameMaster();
+            m.isBot = DungeonLead::IsBotActor(member);
             m.alive = member->IsAlive();  // a ghost is DeathState::Dead too
             m.online = member->IsInWorld() && member->GetSession();
             m.sameMap = member->GetMap() == bot->GetMap();
@@ -182,7 +260,10 @@ DungeonPartySnapshot DungeonPartyState::Evaluate(PlayerbotAI* leaderAI)
             m.manaPct = member->GetPowerPct(POWER_MANA);
             m.healthPct = member->GetHealthPct();
             if (m.sameMap)
+            {
                 m.distance = bot->GetDistance(member);
+                m.levelDiff = std::fabs(member->GetPositionZ() - bot->GetPositionZ());
+            }
             // A bot walking back after its death, far from the party, is judged by its distance
             // alone (returningFar), and its fight there is not the party's to wait in combat for
             // (rejoiningFar, for a bounded time): the recovery waits for the member instead.
@@ -192,7 +273,8 @@ DungeonPartySnapshot DungeonPartyState::Evaluate(PlayerbotAI* leaderAI)
             m.rejoiningFar = st && DungeonLeadKernel::RejoinerFightsApart(DungeonLead::RunBackFightExempt(*st, member),
                                                                           m.sameMap, m.distance,
                                                                           sDungeonLeadConfig.dungeonLeadPartyHardRange);
-            // healers only (a sight check per member and tick is not free)
+            // healers only (a sight check per member and tick is not free); the others' sight is
+            // looked at below, with the way along the navmesh it is about
             if (m.sameMap && m.isHealerBySpec && !m.isSelf)
                 m.lineOfSight = member->IsWithinLOSInMap(bot);
             if (st)
@@ -228,6 +310,77 @@ DungeonPartySnapshot DungeonPartyState::Evaluate(PlayerbotAI* leaderAI)
         f.members.push_back(m);
         snap.members.push_back(member);
     }
+
+    // Near an enemy: whether each member is coming closer, and the way along the navmesh to a
+    // member that is near by the straight line but cannot see the leader (another level, behind a
+    // wall).
+    if (enemyNear)
+    {
+        uint32 const now = getMSTime();
+        for (size_t i = 0; i < f.members.size(); ++i)
+        {
+            Player* member = snap.members[i];
+            if (member && DungeonLeadKernel::CountsForApproach(f.members[i]))
+            {
+                auto track = std::find_if(st->approachTracks.begin(), st->approachTracks.end(),
+                                          [&](auto const& t) { return t.guid == member->GetGUID(); });
+                if (track == st->approachTracks.end())
+                {
+                    st->approachTracks.push_back({member->GetGUID(), now ? now : 1, f.members[i].distance, true});
+                    track = std::prev(st->approachTracks.end());
+                }
+                else if (getMSTimeDiff(track->ts, now) >= kTrackMs)
+                {
+                    // a look much older than the interval says nothing about the way it moves now
+                    track->closing = getMSTimeDiff(track->ts, now) > 3 * kTrackMs ||
+                                     track->dist - f.members[i].distance >= DungeonLeadKernel::kClosingYd;
+                    track->dist = f.members[i].distance;
+                    track->ts = now ? now : 1;
+                }
+                f.members[i].closing = track->closing;
+            }
+            if (!member || !DungeonLeadKernel::CountsForApproach(f.members[i]) || f.members[i].distance > policy.softRange)
+                continue;
+            // inside the soft range: sight of the leader and, without it, the way along the navmesh -
+            // both remembered for a second
+            auto memo = std::find_if(st->approachPaths.begin(), st->approachPaths.end(),
+                                     [&](auto const& p) { return p.guid == member->GetGUID(); });
+            if (memo == st->approachPaths.end())
+            {
+                st->approachPaths.push_back({member->GetGUID(), 0, -1.0f, 0, true});
+                memo = std::prev(st->approachPaths.end());
+            }
+            if (!f.members[i].isHealerBySpec)
+            {
+                if (!memo->sightTs || getMSTimeDiff(memo->sightTs, now) >= kWayMemoMs)
+                {
+                    memo->sightTs = now ? now : 1;
+                    memo->sight = member->IsWithinLOSInMap(bot);
+                }
+                f.members[i].lineOfSight = memo->sight;
+            }
+            if (!DungeonLeadKernel::NeedsPathProbe(f.members[i], policy))
+                continue;
+            if (!memo->ts || getMSTimeDiff(memo->ts, now) >= kWayMemoMs)
+            {
+                memo->ts = now ? now : 1;
+                memo->length = WayToLeader(member, bot);
+            }
+            f.members[i].pathDistance = memo->length;
+        }
+    }
+
+    // The approach hold's own clock: from the first member that holds the walk, whatever state the
+    // session is in, to a second after the last (DungeonLeadKernel::StepApproachHold).
+    if (st)
+    {
+        uint32 const clock = getMSTime();
+        DungeonLeadKernel::ApproachHoldStep const step = DungeonLeadKernel::StepApproachHold(
+            st->approachHold, DungeonLeadKernel::ApproachOffender(f, policy, DungeonLeadKernel::ReadyPurpose::Walk) >= 0,
+            st->paused, clock ? clock : 1);
+        f.heldMs = step.heldMs;
+        f.approachSuppressed = step.suppressed;
+    }
     return snap;
 }
 
@@ -239,6 +392,7 @@ DungeonLeadKernel::ReadinessPolicy DungeonPartyState::Policy()
     p.softRange = sDungeonLeadConfig.dungeonLeadPartySoftRange;
     p.hardRange = sDungeonLeadConfig.dungeonLeadPartyHardRange;
     p.minHealthPct = float(sDungeonLeadConfig.dungeonLeadPostCombatMinHealthPct);
+    p.approachRange = DungeonLeadKernel::ApproachRange(sDungeonLeadConfig.dungeonLeadPullRange);
     return p;
 }
 
