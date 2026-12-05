@@ -92,8 +92,20 @@ target plan, wipe checkpoint). The components gather facts from the game and app
 
 The leader walks on only when the party is ready: master and healer alive and in reach, nobody
 dead, eating, drinking or below the health threshold after a fight, the party within the soft and
-hard ranges. A new pull additionally needs a healer in sight of the tank. A pull waits for patrols
-to pass and for the party to stand still, each wait bounded. A fight that does not start, or a pack
+hard ranges. A new pull additionally needs a healer in sight of the tank. Walking is held near an enemy
+too, for a party bot that is cut off from the leader: within the pull range plus 10 yards of an enemy
+that has not engaged (on the leader's floor, within 25 yards of its height), a bot beyond the soft
+range and on another level (20 yards or more), or with a navmesh way twice the straight line, holds
+the leader - some ways, a steep two-point climb, only the leader's spline takes, and a pack aggros by
+proximity, so the leader must not arrive at it alone. A bot that merely lags in sight on the leader's
+level does not hold it, nor does a real player (the leash is theirs). The hold has its own clock, from
+the first hold in any state: the regroup recovery takes it after 3 seconds when a cut-off bot is not
+coming closer, and after 20 seconds at most. The recovery orders every cut-off bot to walk to the
+leader at once (its walk searches steep ground), and such a walk ends only when the bot is back on
+the leader's level (half the split height) and within half the soft range (and, for a bot without sight
+of the leader, by a short way), not at the soft range, so it is bounded by the walk's own limit and its fallback teleport. A hold that has just
+ended is not started again for 2 seconds. A pull waits for patrols to pass and for the party to stand still, each
+wait bounded. A fight that does not start, or a pack
 that resets too often, is a failed attempt; when attempts run out the objective policy decides.
 
 ### Objectives and route progress

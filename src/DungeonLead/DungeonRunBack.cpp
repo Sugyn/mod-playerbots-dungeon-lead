@@ -711,17 +711,22 @@ bool DungeonLead::RunBackFightsApart(DungeonLeadState const& st, Player* leader,
                                                   sDungeonLeadConfig.dungeonLeadPartyHardRange);
 }
 
-void DungeonLead::OrderStragglerWalk(PlayerbotAI* leaderAI, DungeonLeadState& st, Player* who)
+void DungeonLead::OrderStragglerWalk(PlayerbotAI* leaderAI, DungeonLeadState& st, Player* who, bool cutOff)
 {
     Player* leader = leaderAI->GetBot();
     if (!IsSessionBot(who) || !who->IsAlive() || who == leader || who->GetMap() != leader->GetMap())
         return;
     uint64 const key = who->GetGUID().GetRawValue();
-    if (st.runBack.count(key))
+    if (auto const given = st.runBack.find(key); given != st.runBack.end())
+    {
+        if (cutOff && given->second.straggler)
+            given->second.cutOff = true;
         return;
+    }
     uint32 const now = getMSTime();
     DungeonRunBackEntry& e = st.runBack[key];
     e.straggler = true;
+    e.cutOff = cutOff;
     e.phase = RunBackPhase::Rejoining;
     e.diedTs = now;
     StartWalk(e, who, who->GetDistance(leader), DungeonLeadKernel::kRejoinMaxMs, now);
@@ -1094,7 +1099,25 @@ void DungeonLead::RunBackMembers(PlayerbotAI* leaderAI, DungeonLeadState& st)
         }
         e.pauseTs = 0;
         float const dist = m->GetDistance(leader);
-        if (DungeonLeadKernel::Rejoined(dist, sDungeonLeadConfig.dungeonLeadPartySoftRange))
+        // a walk order for a cut-off member ends when it is no longer cut off (back on the leader's
+        // level, near it, by a short way); the soft range alone would end it where it started
+        bool rejoined = false;
+        if (e.cutOff)
+        {
+            // the way only for a member without sight of the leader (that is when it was the reason),
+            // remembered for a second
+            bool const sight = m->IsWithinLOSInMap(leader);
+            if (!sight && (!e.wayTs || getMSTimeDiff(e.wayTs, now) >= 1000))
+            {
+                e.wayTs = now ? now : 1;
+                e.way = DungeonPartyState::WayToLeader(m, leader);
+            }
+            rejoined = DungeonLeadKernel::CutOffWalkDone(dist, std::fabs(m->GetPositionZ() - leader->GetPositionZ()),
+                                                         sight ? -1.0f : e.way, sight, DungeonPartyState::Policy());
+        }
+        else
+            rejoined = DungeonLeadKernel::Rejoined(dist, sDungeonLeadConfig.dungeonLeadPartySoftRange);
+        if (rejoined)
         {
             RunBackEvent(leaderAI, m, e, "rejoined",
                          DungeonLeadKernel::JsonLine()

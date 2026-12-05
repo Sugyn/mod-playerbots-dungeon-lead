@@ -178,6 +178,288 @@ namespace
         Check(std::string(ToString(ReadyStatus::HealerOutOfReach)).find("healer") != std::string::npos, "named");
     }
 
+    // Near an enemy the walk holds for a member that is beyond the soft range AND cut off from the
+    // leader (another level, or a way much longer than the straight line); a member that merely
+    // lags in sight on the leader's level does not hold it.
+    void TestApproachHold()
+    {
+        Check(!EnemyNear(Party(), kReady), "no enemy looked for -> none near");
+        Check(ApproachRange(30.0f) == 40.0f, "approach range: the pull range plus the margin");
+
+        PartyFacts near = Party();
+        near.enemyNearYd = 30.0f;
+        Check(EnemyNear(near, kReady), "enemy at 30 yd -> near");
+        Check(Walk(near) == ReadyStatus::Ready, "party together near an enemy -> walk on");
+
+        // a dps 55 yd away on the leader's level: lagging, not cut off
+        PartyFacts lag = Party();
+        lag.enemyNearYd = 30.0f;
+        lag.members[3].distance = 55.0f;
+        lag.members[3].levelDiff = 4.0f;
+        lag.members[3].lineOfSight = false;
+        Check(Walk(lag) == ReadyStatus::Ready, "55 yd behind on the same level, out of sight, enemy near -> walk on (it catches up)");
+        lag.members[3].levelDiff = kSplitLevelYd - 0.5f;
+        Check(Walk(lag) == ReadyStatus::Ready, "19.5 yd lower is still the leader's level");
+
+        // the same dps 55 yd away and 33 yd lower: cut off
+        PartyFacts split = Party();
+        split.members[3].distance = 55.0f;
+        split.members[3].levelDiff = 33.0f;
+        Check(Walk(split) == ReadyStatus::Ready, "33 yd lower but no enemy near -> walking is not held");
+        split.enemyNearYd = 30.0f;
+        Readiness const held = EvaluateReadiness(split, kReady, ReadyPurpose::Walk);
+        Check(held.status == ReadyStatus::PartyApart && held.offender == 3, "cut off by a level, enemy near -> held, names who");
+        split.members[3].levelDiff = kSplitLevelYd;
+        Check(Walk(split) == ReadyStatus::PartyApart, "exactly the split height -> cut off");
+        split.members[3].distance = 40.0f;
+        Check(Walk(split) == ReadyStatus::Ready, "a level lower but inside the soft range -> together");
+        split.members[3].distance = 41.0f;
+        Check(Walk(split) == ReadyStatus::PartyApart, "beyond the soft range -> held");
+        split.enemyNearYd = 40.5f;
+        Check(Walk(split) == ReadyStatus::Ready, "enemy just outside the approach range -> not held");
+        split.enemyNearYd = 40.0f;
+        Check(Walk(split) == ReadyStatus::PartyApart, "enemy exactly at the approach range -> held");
+        split.members[4].distance = 52.0f;
+        split.members[4].levelDiff = 30.0f;
+        Check(EvaluateReadiness(split, kReady, ReadyPurpose::Walk).offender == 4, "the farthest cut-off member is named");
+
+        // beyond the hard range is the hard stop, as before
+        PartyFacts fragmented = Party();
+        fragmented.members[3].distance = 95.0f;
+        fragmented.enemyNearYd = 30.0f;
+        Check(Walk(fragmented) == ReadyStatus::Fragmented, "beyond the hard range -> Fragmented, as without an enemy");
+
+        // the healer's own pull rules are not the walk's
+        PartyFacts healer = Party();
+        healer.enemyNearYd = 30.0f;
+        healer.members[2].lineOfSight = false;
+        Check(Walk(healer) == ReadyStatus::Ready, "healer out of sight within the soft range -> the walk goes on");
+        healer.members[2].distance = 55.0f;
+        Check(Walk(healer) == ReadyStatus::Ready, "healer 55 yd behind in the same level -> the walk goes on");
+        healer.members[2].levelDiff = 40.0f;
+        Check(Walk(healer) == ReadyStatus::PartyApart, "healer 55 yd away and 40 yd lower -> held");
+
+        // a way along the navmesh much longer than the straight line
+        PartyFacts way = Party();
+        way.enemyNearYd = 30.0f;
+        way.members[3].distance = 15.0f;
+        way.members[3].lineOfSight = false;
+        Check(Walk(way) == ReadyStatus::Ready, "15 yd away out of sight, way not measured -> counted by the straight line");
+        way.members[3].pathDistance = 70.0f;
+        Readiness const below = EvaluateReadiness(way, kReady, ReadyPurpose::Walk);
+        Check(below.status == ReadyStatus::PartyApart && below.offender == 3, "15 yd away but 70 yd by the way -> held");
+        way.members[3].pathDistance = kUnreachableYd;
+        Check(Walk(way) == ReadyStatus::PartyApart, "15 yd away with no way there -> held");
+        way.members[3].pathDistance = 38.0f;
+        Check(Walk(way) == ReadyStatus::Ready, "15 yd away, 38 yd by the way -> together (inside the soft range)");
+        way.members[3].pathDistance = 41.0f;
+        Check(Walk(way) == ReadyStatus::PartyApart, "15 yd away, 41 yd by the way: beyond the soft range and over 2x the straight line");
+        way.members[3].distance = 25.0f;
+        Check(Walk(way) == ReadyStatus::Ready, "25 yd away, 41 yd by the way: beyond the soft range but under 2x the straight line");
+        way.members[3].distance = 15.0f;
+        way.members[3].pathDistance = 8.0f;
+        Check(ApproachReach(way.members[3]) == 15.0f, "a way shorter than the straight line does not shrink the reach");
+        way.enemyNearYd = kNoEnemyNear;
+        way.members[3].pathDistance = 70.0f;
+        Check(Walk(way) == ReadyStatus::Ready, "the way is not asked of a walk with no enemy near");
+
+        // who is not counted
+        PartyFacts others = Party();
+        others.enemyNearYd = 30.0f;
+        others.members[1].distance = 55.0f;
+        others.members[1].levelDiff = 40.0f;
+        Check(Walk(others) == ReadyStatus::Ready, "the real player 55 yd away and 40 yd lower (inside the leash) -> not held by this");
+        Check(!CountsForApproach(others.members[0]), "the leader itself is not counted");
+        Check(!CountsForApproach(others.members[1]), "the real player is not counted");
+        PartyMemberFacts dead = Party().members[3];
+        dead.alive = false;
+        Check(!CountsForApproach(dead), "a dead member is not counted (MemberDead says so)");
+        PartyMemberFacts gone = Party().members[3];
+        gone.sameMap = false;
+        Check(!CountsForApproach(gone), "a member on another map is not counted (MemberLost says so)");
+        PartyMemberFacts gm = Party().members[3];
+        gm.gameMaster = true;
+        Check(!CountsForApproach(gm), "a GM is not counted");
+        Check(CountsForApproach(Party().members[3]), "a dps is counted");
+
+        Check(!NeedsPathProbe(Party().members[3], kReady), "in sight -> the way is not measured");
+        PartyMemberFacts blindDps = Party().members[3];
+        blindDps.lineOfSight = false;
+        Check(NeedsPathProbe(blindDps, kReady), "no sight, inside the soft range -> measure the way");
+        blindDps.distance = 41.0f;
+        Check(!NeedsPathProbe(blindDps, kReady), "beyond the soft range the straight line says it");
+        PartyMemberFacts blindMaster = Party().members[1];
+        blindMaster.lineOfSight = false;
+        Check(!NeedsPathProbe(blindMaster, kReady), "the real player's way is not measured");
+
+        // a pull asks the same of a cut-off member, with the pull's own status
+        PartyFacts pull = Party();
+        pull.members[3].distance = 55.0f;
+        pull.members[3].levelDiff = 33.0f;
+        Check(Pull(pull) == ReadyStatus::PartySpread, "pull with a member 55 yd away and a level lower: held (soft range, as before)");
+        pull.members[3].distance = 15.0f;
+        pull.members[3].levelDiff = 0.0f;
+        pull.members[3].lineOfSight = false;
+        Check(Pull(pull) == ReadyStatus::Ready, "pull, no sight at 15 yd, way not measured -> ready");
+        pull.members[3].pathDistance = 70.0f;
+        Readiness const pullBelow = EvaluateReadiness(pull, kReady, ReadyPurpose::Pull);
+        Check(pullBelow.status == ReadyStatus::PartySpread && pullBelow.offender == 3, "pull, 15 yd away but 70 yd by the way -> holds the pull");
+        Check(EvaluateReadiness(pull, kReady, ReadyPurpose::Walk).status == ReadyStatus::Ready, "the same party may still walk");
+
+        // what comes first keeps its own status
+        PartyFacts drink = Party();
+        drink.enemyNearYd = 30.0f;
+        drink.members[3].distance = 55.0f;
+        drink.members[3].levelDiff = 33.0f;
+        drink.members[4].sitting = true;
+        Check(Walk(drink) == ReadyStatus::Drinking, "someone drinking comes before the party being cut off");
+        PartyFacts lost = Party();
+        lost.enemyNearYd = 30.0f;
+        lost.members[3].sameMap = false;
+        Check(Walk(lost) == ReadyStatus::MemberLost, "a member on another map is MemberLost, not cut off");
+        PartyFacts alone = Party();
+        alone.hasGroup = false;
+        alone.enemyNearYd = 30.0f;
+        Check(Walk(alone) == ReadyStatus::Ready, "no group -> nothing to be together with");
+
+        // hand-over to the regroup recovery: the bound, or at once for a member that is not coming
+        PartyFacts bound = Party();
+        bound.enemyNearYd = 30.0f;
+        bound.members[3].distance = 55.0f;
+        bound.members[3].levelDiff = 33.0f;
+        bound.members[3].closing = true;
+        bound.heldMs = kApproachHoldMaxMs - 1;
+        Check(Walk(bound) == ReadyStatus::PartyApart, "held just under the bound, member coming -> still a wait");
+        bound.heldMs = kApproachHoldMaxMs;
+        Readiness const handed = EvaluateReadiness(bound, kReady, ReadyPurpose::Walk);
+        Check(handed.status == ReadyStatus::Fragmented && handed.offender == 3, "held for the bound -> handed over as too spread, names who");
+        Check(RecoveryFor(ReadyStatus::Fragmented, false) == RecoveryReason::PartyFragmented, "... which is a regroup recovery");
+        Check(RecoveryFor(ReadyStatus::PartyApart, false) == RecoveryReason::None, "a brief hold is no recovery");
+        Check(kApproachHoldMaxMs == kPullHoldStillMaxMs, "the hold is bounded like a pull's wait for the party");
+        bound.members[3].closing = false;
+        bound.heldMs = kSplitHandoffMs - 1;
+        Check(Walk(bound) == ReadyStatus::PartyApart, "not coming, held just under the short bound -> still a wait");
+        bound.heldMs = kSplitHandoffMs;
+        Check(Walk(bound) == ReadyStatus::Fragmented, "not coming (standing or moving away) -> the recovery's walk order at once");
+        Check(kSplitHandoffMs < kApproachHoldMaxMs, "the short bound is shorter");
+        PartyFacts mixed = bound;
+        mixed.members[3].closing = true;
+        mixed.members[4].distance = 60.0f;
+        mixed.members[4].levelDiff = 30.0f;
+        mixed.members[4].closing = false;
+        mixed.heldMs = kSplitHandoffMs;
+        Check(Walk(mixed) == ReadyStatus::Fragmented, "one of two cut-off members not coming is enough");
+        PartyFacts lagging = Party();
+        lagging.enemyNearYd = 30.0f;
+        lagging.members[3].distance = 55.0f;
+        lagging.members[3].closing = false;
+        lagging.heldMs = kApproachHoldMaxMs * 2;
+        Check(Walk(lagging) == ReadyStatus::Ready, "a member that is merely behind, in sight on the level, never holds");
+        bound.heldMs = kApproachHoldMaxMs * 3;
+        bound.members[3].distance = 12.0f;
+        Check(Walk(bound) == ReadyStatus::Ready, "the party together again -> walk on, however long it was held");
+        Check(CutOff(Party().members[3], kReady) == false, "a member beside the leader is not cut off");
+        PartyMemberFacts pit = Party().members[3];
+        pit.distance = 45.0f;
+        pit.levelDiff = 25.0f;
+        Check(CutOff(pit, kReady), "45 yd away, 25 yd lower: cut off");
+        pit.closing = false;
+        Check(CutOff(pit, kReady), "(closing is the hand-over's, not the cut-off's)");
+
+        Check(std::string(ToString(ReadyStatus::PartyApart)).find("cut off") != std::string::npos, "named");
+
+        // a second real player is no more held by this than the master (the leash and their own
+        // judgement are theirs), and never ordered
+        PartyFacts human = Party();
+        human.enemyNearYd = 30.0f;
+        human.members[3].distance = 55.0f;
+        human.members[3].levelDiff = 40.0f;
+        human.members[3].isBot = false;
+        Check(!CountsForApproach(human.members[3]), "a real player who is not the master is not counted");
+        Check(Walk(human) == ReadyStatus::Ready && CutOffOrderTargets(human, kReady).empty(), "... holds nothing, is never ordered");
+
+        // the hold's own clock, from a PostCombat start: the walk is not ready there, nothing moves
+        // on its own, and the clock must still run to the hand-over
+        ApproachHoldClock clock;
+        ApproachHoldStep st = StepApproachHold(clock, true, false, 1000);
+        Check(st.started && st.heldMs == 0 && !st.suppressed, "the first offender starts the hold");
+        PartyFacts post = Party();
+        post.enemyNearYd = 30.0f;
+        post.members[3].distance = 55.0f;
+        post.members[3].levelDiff = 33.0f;
+        post.members[3].closing = false;
+        st = StepApproachHold(clock, true, false, 3000);
+        post.heldMs = st.heldMs;
+        Check(st.heldMs == 2000 && !st.started && Walk(post) == ReadyStatus::PartyApart, "2 s in: still a wait");
+        st = StepApproachHold(clock, true, false, 4000);
+        post.heldMs = st.heldMs;
+        Check(st.heldMs == 3000 && Walk(post) == ReadyStatus::Fragmented, "3 s in, member not coming: handed to the recovery (no state needed)");
+        st = StepApproachHold(clock, false, false, 4500);
+        Check(st.heldMs == 3500, "the offender gone for half a second: the clock goes on");
+        st = StepApproachHold(clock, true, false, 4800);
+        Check(st.heldMs == 3800 && !st.started, "... and it is the same hold when it comes back");
+        st = StepApproachHold(clock, false, false, 5800);
+        Check(st.heldMs == 0 && !st.suppressed, "a second without an offender ends the hold");
+        st = StepApproachHold(clock, true, false, 6000);
+        Check(st.suppressed && !st.started && st.heldMs == 0, "no new hold within 2 s of the end (the walk goes on)");
+        PartyFacts quiet = post;
+        quiet.approachSuppressed = true;
+        Check(ApproachOffender(quiet, kReady, ReadyPurpose::Walk) == -1, "... the readiness agrees");
+        Check(ApproachOffender(quiet, kReady, ReadyPurpose::Pull) == 3, "... but a pull is not subject to the re-hold gap");
+        st = StepApproachHold(clock, true, false, 7900);
+        Check(!st.suppressed && st.started, "after the gap a new hold starts");
+        st = StepApproachHold(clock, true, true, 8000);
+        Check(st.heldMs == 0 && !st.started, "a paused session holds for nothing");
+        st = StepApproachHold(clock, true, false, 8100);
+        Check(st.started, "and starts afresh when it goes on");
+        Check(kHoldClearMs < kReholdGapMs, "the clear time is shorter than the gap");
+
+        // which members are ordered, and when their walk is over
+        PartyFacts order = Party();
+        order.enemyNearYd = 30.0f;
+        order.members[2].distance = 50.0f;
+        order.members[2].levelDiff = 35.0f;
+        order.members[3].distance = 55.0f;
+        order.members[3].levelDiff = 33.0f;
+        order.members[4].distance = 55.0f;  // lagging on the level: not cut off
+        std::vector<size_t> const targets = CutOffOrderTargets(order, kReady);
+        Check(targets.size() == 2 && targets[0] == 2 && targets[1] == 3, "every cut-off bot is ordered, the one that only lags is not");
+        Check(!CutOffWalkDone(40.0f, 27.0f, -1.0f, true, kReady), "a bot 40 yd away and 27 yd below is not there: the soft range does not end its walk");
+        Check(Rejoined(40.0f, kReady.softRange), "(the ordinary rejoin would have)");
+        Check(!CutOffWalkDone(15.0f, 12.0f, -1.0f, true, kReady), "near but a level below: still on its way");
+        Check(!CutOffWalkDone(25.0f, 2.0f, -1.0f, true, kReady), "on the level but not within half the soft range");
+        Check(CutOffWalkDone(18.0f, 4.0f, -1.0f, true, kReady), "back near the leader on its level: done");
+        // the way counts only for a member without sight, and only when measured
+        Check(CutOffWalkDone(3.0f, 0.0f, kUnreachableYd, true, kReady), "beside the leader on the slope it climbed, in sight, no way found: done");
+        Check(!CutOffWalkDone(15.0f, 0.0f, kUnreachableYd, false, kReady), "out of sight with no way found: still cut off, the walk goes on to its own fallback");
+        Check(CutOffWalkDone(15.0f, 0.0f, kUnreachableYd, true, kReady), "the same bot in sight: done");
+        Check(CutOffWalkDone(15.0f, 0.0f, 70.0f, true, kReady), "in sight the way says nothing: done");
+        Check(!CutOffWalkDone(15.0f, 0.0f, 70.0f, false, kReady), "out of sight, 15 yd away but 70 by the way: not done (ordered inside the soft range)");
+        Check(CutOffWalkDone(15.0f, 0.0f, 22.0f, false, kReady), "out of sight, 15 yd away, 22 by the way: done");
+        Check(CutOffWalkDone(15.0f, 0.0f, -1.0f, false, kReady), "out of sight, way not measured: done");
+        // consistency: a finished cut-off walk leaves a member that is neither cut off nor outside
+        // the ordinary rejoin range, at every distance, level, way and sight tried
+        bool consistent = true;
+        for (float d = 0.0f; d <= 80.0f; d += 2.5f)
+            for (float l = 0.0f; l <= 60.0f; l += 2.5f)
+                for (float w : {-1.0f, 5.0f, 30.0f, 90.0f, kUnreachableYd})
+                    for (bool sight : {true, false})
+                        if (CutOffWalkDone(d, l, w, sight, kReady))
+                        {
+                            PartyMemberFacts m = Party().members[3];
+                            m.distance = d;
+                            m.levelDiff = l;
+                            m.lineOfSight = sight;
+                            m.pathDistance = sight ? -1.0f : w;  // the way is only measured without sight
+                            consistent = consistent && !CutOff(m, kReady) && Rejoined(d, kReady.softRange);
+                        }
+        Check(consistent, "a finished cut-off walk is never a member that is still cut off or beyond the rejoin range");
+
+        // enemies on another floor are not near
+        Check(EnemyOnLeaderFloor(0.0f) && EnemyOnLeaderFloor(-25.0f) && EnemyOnLeaderFloor(25.0f), "an enemy within 25 yd of the leader's height is near");
+        Check(!EnemyOnLeaderFloor(25.5f) && !EnemyOnLeaderFloor(-40.0f), "one a floor above or below is not");
+    }
+
     void TestReadiness()
     {
         Check(CombatCounts(true, true, 999999), "fighting an enemy: in combat");
@@ -4517,6 +4799,7 @@ int main()
     TestHealer();
     TestReadiness();
     TestHealerReach();
+    TestApproachHold();
     TestBrain();
     TestRouteTypes();
     TestSkipOptionalEligibility();

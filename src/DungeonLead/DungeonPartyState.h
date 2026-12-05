@@ -48,6 +48,10 @@ namespace DungeonPartyState
     // (DungeonStuckEnemy): it fights nobody that counts.
     bool HeldOnlyByIgnored(Player* leader, Player* member);
     DungeonLeadKernel::ReadinessPolicy Policy();  // from DungeonLeadConfig
+
+    // The way from `member` to the leader along the navmesh by the member's own path search: -1 when
+    // it cannot be measured, DungeonLeadKernel::kUnreachableYd when there is no way, else its length.
+    float WayToLeader(Player* member, Player* leader);
     DungeonLeadKernel::Readiness Readiness(DungeonPartySnapshot const& snap, DungeonLeadKernel::ReadyPurpose purpose);
 }
 
