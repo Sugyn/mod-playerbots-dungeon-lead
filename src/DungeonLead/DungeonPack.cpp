@@ -10,7 +10,9 @@
 
 #include "Creature.h"
 #include "DungeonRouteMgr.h"
+#include "CreatureData.h"
 #include "Group.h"
+#include "ObjectMgr.h"
 #include "Player.h"
 
 #include <algorithm>
@@ -22,6 +24,17 @@ namespace
     // may stand and still count as part of it - the same 150 yd the route walk uses.
     constexpr float kPackProbeRange = 150.0f;
     constexpr float kPackMemberRadius = DungeonPacks::kMemberRadius;
+
+    // Where the creature spawns - the static spawn data. Its home position is rewritten by waypoint
+    // and formation movement and when it engages, so it follows a patrol; only a unit with no spawn
+    // data (a summon) falls back to it.
+    float SpawnDistance(Creature const* c, DungeonPack const& pack)
+    {
+        CreatureData const* spawn = c->GetSpawnId() ? sObjectMgr->GetCreatureData(c->GetSpawnId()) : nullptr;
+        if (spawn)
+            return Position(spawn->posX, spawn->posY, spawn->posZ).GetExactDist(pack.x, pack.y, pack.z);
+        return c->GetHomePosition().GetExactDist(pack.x, pack.y, pack.z);
+    }
 }
 
 DungeonPack DungeonPacks::ForStep(DungeonRoute const& route, uint32_t stepIndex, uint32_t spotIndex)
@@ -125,17 +138,27 @@ DungeonPackSighting DungeonPacks::Observe(Player* bot, DungeonPack const& pack, 
         f.inCombat = c->IsInCombat();
         f.attackingParty = std::find(partyAttackers.begin(), partyAttackers.end(), c) != partyAttackers.end();
         f.distToPack = c->GetExactDist(pack.x, pack.y, pack.z);
-        Position const& home = c->GetHomePosition();
-        f.homeDistToPack = home.GetExactDist(pack.x, pack.y, pack.z);
+        f.spawnDistToPack = SpawnDistance(c, pack);
         facts.push_back(f);
     }
 
-    DungeonLeadKernel::PackResolution const r = DungeonLeadKernel::ResolvePack(facts, lockedIds, kPackMemberRadius);
+    // A trash row whose own group is known dead is not satisfied by a far group of the same entry
+    // (DungeonLeadKernel::ResolvePack); boss rows keep the nearest unit of their entry.
+    bool rowKilled = false;
+    if (!pack.bossPack)
+        for (uint32_t entry : pack.expectedEntries)
+            rowKilled = rowKilled || sDungeonRouteMgr.KilledNear(instanceId, entry, pack.x, pack.y, pack.z, kPackMemberRadius);
+    DungeonLeadKernel::PackResolution const r =
+        DungeonLeadKernel::ResolvePack(facts, lockedIds, kPackMemberRadius,
+                                       pack.bossPack ? DungeonLeadKernel::kNoLeadLimit : DungeonLeadKernel::kPackLeadRadius,
+                                       rowKilled);
     bool const remembered = sighting.observation.rememberedKilled;
     sighting.observation = r.observation;
     sighting.observation.rememberedKilled = remembered;
     sighting.engagedAdds = uint32_t(r.adds.size());
     sighting.rejected = r.rejected;
+    sighting.farRejected = r.farRejected;
+    sighting.farRejectedYd = r.farRejectedYd;
     for (Creature* c : units)
     {
         uint64_t const id = c->GetGUID().GetRawValue();

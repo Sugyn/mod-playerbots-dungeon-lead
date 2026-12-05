@@ -106,13 +106,30 @@ from it a requirement:
 - **Optional**: skipped after its first failed round, and recorded as skipped.
 
 A pack step advances only when its pack is observed cleared, never because the tank reached a
-coordinate. Path anchors (`entry = 1`, the GM-only waypoint template) are pure navigation.
+coordinate. A trash row is satisfied by its own group. The group is known dead when a corpse that
+spawned at the row, or a remembered kill there, shows it and no unit of the entry that spawned at the
+row is alive. Then a living unit of the entry counts for the row only within 30 yd of it by spawn
+point or position, so the leader does not travel to another group of the same entry. Spawn points are
+the static spawn data: a unit's home position moves with patrols and fights. A boss row keeps the
+nearest unit of its entry.
+
+Path anchors (`entry = 1`, the GM-only waypoint template) are pure navigation.
 
 ### Combat anchor and leash
 
-A fight is held around the spot where it started (a boss fight around the boss's home), within
-`CombatLeashRadius` / `BossLeashRadius`. A fleeing mob is not chased into the next pack; a mob that
-is beating a party member is.
+Every fight is held around the spot where it started (a boss fight around the boss's home, unless it
+grows out of a fight that began farther from it than the boss leash). The anchor is taken again at the
+start of each fight, and a fight keeps its own, even when the leader's state leaves and re-enters
+combat during it. The tank leaves the anchor only to pick up a mob
+that is beating a party member, and then only within `PickupRadius` of it (never less than
+`CombatLeashRadius` / `BossLeashRadius`), which keeps it out of the next group. A mob beating another
+member who stands within the leash radius of the tank is reachable farther out, up to the pickup
+radius plus the leash radius from the anchor; a mob beating the tank itself is judged by its
+distance from the anchor alone. Any other target farther
+than the leash radius is not chased, and a mob running for help is the party's first kill target only
+inside that radius - ranged members finish it, or it comes back. Casters that stand off beyond the
+pickup radius are left to the party's ranged members. The target plan uses the same bound: a mob the
+tank would not pick up is not sent to the party's damage dealers either.
 
 ### Recovery and wipes
 

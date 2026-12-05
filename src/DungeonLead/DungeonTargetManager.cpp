@@ -147,6 +147,8 @@ bool DungeonTargetManager::Update(PlayerbotAI* botAI)
     if (haveAnchor)
     {
         float const radius = inCombat ? kFightRadius : kPackRadius;
+        // the leash in force for this fight's anchor (a boss fight has its own)
+        float const leash = st.anchorRadius > 0.f ? st.anchorRadius : sDungeonLeadConfig.dungeonLeadCombatLeashRadius;
         for (ObjectGuid const& guid : botAI->GetAiObjectContext()->GetValue<GuidVector>("possible targets")->Get())
         {
             Creature* c = botAI->GetCreature(guid);
@@ -155,8 +157,12 @@ bool DungeonTargetManager::Update(PlayerbotAI* botAI)
             if (DungeonLeadKernel::StuckIgnored(st.stuckIgnored, guid.GetRawValue()))
                 continue;  // left out of the combat rule (DungeonStuckEnemy): no mark, no plan
             float const d = c->GetExactDist(ax, ay, az);
-            bool const fleeing = inCombat && c->IsInCombat() && IsRunningForHelp(c);
-            if (fleeing && std::find(st.fleeReported.begin(), st.fleeReported.end(), guid) == st.fleeReported.end())
+            bool const runningForHelp = inCombat && c->IsInCombat() && IsRunningForHelp(c);
+            // a mob running for help is the first kill target while it is within the leash radius of
+            // the anchor; beyond it the party is not sent after it (the tank holds, ranged members
+            // finish it or it comes back)
+            bool const fleeing = DungeonLeadKernel::FleeingIsTarget(runningForHelp, d, leash);
+            if (runningForHelp && std::find(st.fleeReported.begin(), st.fleeReported.end(), guid) == st.fleeReported.end())
             {
                 st.fleeReported.push_back(guid);
                 DungeonLead::RecordEventV2(botAI, "mob_fleeing",
@@ -179,9 +185,12 @@ bool DungeonTargetManager::Update(PlayerbotAI* botAI)
                 // an enemy totem in the fight area counts even when it isn't flagged in combat
                 ff.inCombat = c->IsInCombat() || c->IsTotem();
                 ff.attackingParty = victimPlayer && group->IsMember(victimPlayer->GetGUID());
+                // the tank as victim has no distance to itself: the anchor bound alone applies
+                if (ff.attackingParty && victimPlayer != bot)
+                    ff.victimDistFromTank = bot->GetExactDist(victimPlayer);
                 ff.fleeing = fleeing;
                 ff.distToAnchor = d;
-                if (!DungeonLeadKernel::IsFightCandidate(ff, radius))
+                if (!DungeonLeadKernel::IsFightCandidate(ff, radius, leash, sDungeonLeadConfig.dungeonLeadPickupRadius))
                     continue;
             }
             else if (d > radius)

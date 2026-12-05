@@ -57,22 +57,22 @@ float DungeonLeadMultiplier::GetValue(Action* action)
         Player* bot = botAI->GetBot();
         DungeonLeadState& st = sDungeonRouteMgr.State(bot->GetGUID());
         Unit* target = action->GetTarget();
-        DungeonLeadKernel::LeashFacts leash;
-        leash.anchorSet = st.anchorSet;
-        leash.inCombat = bot->IsInCombat();
-        leash.hasTarget = target != nullptr;
+        float targetDist = 0.0f, victimDist = 0.0f;
+        bool victimInParty = false, victimIsTank = false;
         if (target)
         {
-            leash.targetDistFromAnchor = target->GetExactDist(st.anchorX, st.anchorY, st.anchorZ);
+            targetDist = target->GetExactDist(st.anchorX, st.anchorY, st.anchorZ);
             Unit* victim = target->GetVictim();
             Player* victimPlayer = victim ? victim->GetCharmerOrOwnerPlayerOrPlayerItself() : nullptr;
-            leash.targetAttackingParty = victimPlayer && (victimPlayer == bot || bot->IsInSameGroupWith(victimPlayer));
-            if (Creature* c = target->ToCreature())
-                leash.targetRunningForHelp = c->HasUnitState(UNIT_STATE_FLEEING) ||
-                    c->GetMotionMaster()->GetCurrentMovementGeneratorType() == ASSISTANCE_MOTION_TYPE;
+            victimInParty = victimPlayer && (victimPlayer == bot || bot->IsInSameGroupWith(victimPlayer));
+            victimIsTank = victimPlayer == bot;
+            if (victimInParty && !victimIsTank)
+                victimDist = bot->GetExactDist(victimPlayer);
         }
+        DungeonLeadKernel::LeashFacts const leash = DungeonLeadKernel::MakeLeashFacts(
+            st.anchorSet, bot->IsInCombat(), target != nullptr, targetDist, victimInParty, victimIsTank, victimDist);
         float const radius = st.anchorRadius > 0.f ? st.anchorRadius : sDungeonLeadConfig.dungeonLeadCombatLeashRadius;
-        if (DungeonLeadKernel::ChaseAllowed(leash, radius))
+        if (DungeonLeadKernel::ChaseAllowed(leash, radius, sDungeonLeadConfig.dungeonLeadPickupRadius))
             return 1.0f;
         if (!st.lastLeashLogTs || GetMSTimeDiffToNow(st.lastLeashLogTs) > 5000)
         {
@@ -80,7 +80,8 @@ float DungeonLeadMultiplier::GetValue(Action* action)
             LOG_INFO("playerbots.dungeonlead", "[DungeonLead] {} leash: not chasing {} ({:.0f} yd from the combat anchor)",
                      bot->GetName(), target->GetName(), leash.targetDistFromAnchor);
             DungeonLead::RecordEvent(botAI, "leash_hold",
-                                     target->GetName() + " dist=" + std::to_string(int(leash.targetDistFromAnchor)));
+                                     target->GetName() + " dist=" + std::to_string(int(leash.targetDistFromAnchor)) +
+                                         (leash.targetAttackingParty ? " why=pickup" : " why=leash"));
         }
         return 0.0f;
     }

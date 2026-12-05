@@ -181,10 +181,22 @@ AiPlayerbot.DungeonLead.PullMaxAttempts = 2
 #    AiPlayerbot.DungeonLead.CombatLeashRadius
 #        Description: During a fight the leading tank does not chase a target that is more than
 #                      this many yards from where the fight began (a fleeing mob must not pull
-#                      the party into the next pack). Range 10-80.
+#                      the party into the next pack; ranged members finish it, or it comes back).
+#                      Range 10-80.
 #        Default:     30
 
 AiPlayerbot.DungeonLead.CombatLeashRadius = 30
+
+#    AiPlayerbot.DungeonLead.PickupRadius
+#        Description: The tank leaves the spot where the fight began to pick up a mob that is
+#                      beating a party member, but not to a mob farther than this many yards from
+#                      that spot - beyond it the next group is near. A mob beating another member
+#                      who stands within the leash radius of the tank is picked up up to this
+#                      radius plus the leash radius out.
+#                      Never less than the leash radius in force. Range 10-80.
+#        Default:     40
+
+AiPlayerbot.DungeonLead.PickupRadius = 40
 
 #    AiPlayerbot.DungeonLead.PartySoftRange
 #        Description: A party member farther than this many yards from the leader holds the next

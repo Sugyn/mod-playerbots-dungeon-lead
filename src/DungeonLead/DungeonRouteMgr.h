@@ -319,6 +319,7 @@ struct DungeonLeadState
     bool arrivedTold = false;        // one-shot "reached X" - doesn't by itself advance the route
     uint32 arrivedTs = 0;            // when arrivedTold was set; used to give up if nothing is ever found there
     uint32 packId = 0;               // DungeonPack::id of the pack being worked on (0 = none)
+    uint32 packFarTold = 0;          // pack whose ignored far group was reported (pack_far_unit_ignored)
     DungeonLeadKernel::PackState packState = DungeonLeadKernel::PackState::Unknown;
     std::vector<ObjectGuid> packLocked;  // the pack's members, locked when it first engaged
     uint32 packResolutionKey = 0;        // last logged resolution (debug telemetry on change)
@@ -331,9 +332,11 @@ struct DungeonLeadState
     uint32 pullStopSince = 0;        // walk stopped in pull range, waiting for the controller (StopForPull)
     uint8 pullFights = 0;            // fights in which the pack itself engaged and survived (resets)
     bool pullPackFought = false;     // the pack itself engaged during the current fight
-    // Combat anchor: where the current fight began (set by DungeonLeadBrain on entering Combat,
-    // cleared once the session walks on). The tank does not chase beyond CombatLeashRadius of it.
+    // Combat anchor: where the current fight began (set by DungeonLeadBrain at the start of every
+    // fight, cleared once the session walks on). The tank does not chase a target beyond the leash
+    // radius of it, nor a mob beating a party member beyond PickupRadius (DungeonLeadKernel::ChaseAllowed).
     bool anchorSet = false;
+    uint32 anchorFightId = 0;  // the fight (fightId) the anchor was taken for; 0 = not opened yet
     float anchorX = 0.f, anchorY = 0.f, anchorZ = 0.f;
     float anchorRadius = 0.f;  // leash for this anchor; 0 = CombatLeashRadius
     // Current pack is a boss (set by the pull controller): its strategy and whether it is engaged
@@ -557,6 +560,7 @@ struct DungeonLeadState
         ccFailed.clear();
         ForgetStuckEnemies();
         packId = 0;
+        packFarTold = 0;
         packState = DungeonLeadKernel::PackState::Unknown;
         packLocked.clear();
         pullState = DungeonLeadKernel::PullState::None;
@@ -571,6 +575,7 @@ struct DungeonLeadState
         interactionState = DungeonLeadKernel::InteractionState::None;
         bossPackCurrent = bossEngaged = false;
         anchorSet = false;
+        anchorFightId = 0;
         targetPrimary = targetSecondary = targetCc = ObjectGuid::Empty;
         visited.clear();
         skippedSteps.clear();
