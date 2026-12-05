@@ -6,6 +6,8 @@ while the module is in alpha.
 
 ## [Unreleased]
 
+## [0.18.0-alpha] - 2026-12-05
+
 ### Added
 
 - `fight_started` records what the party brings into a fight (lowest health, the healer's mana, the lowest mana of the other mana users, time since the last wipe) and `fight_ended` of a fight with a route boss records each boss's health at the end and the lowest it had, so a wipe after a short rest can be told from a lost fight with a rested party; the run replay keeps both.
