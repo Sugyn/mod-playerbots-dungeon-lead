@@ -51,6 +51,7 @@
 #include <utility>
 #include <vector>
 
+using DungeonLeadKernel::GhostFallback;
 using DungeonLeadKernel::RunBackPhase;
 using DungeonLeadKernel::WalkFallback;
 
@@ -570,14 +571,18 @@ namespace
                      DungeonLeadKernel::JsonLine().Bool("ordered", false).Str("why", DungeonLeadKernel::ToString(e.rezWhy)));
     }
 
-    // Progress bookkeeping of a walk toward a target `dist` away; returns the fallback verdict.
-    WalkFallback Advance(DungeonRunBackEntry& e, float dist, uint32 now)
+    // Progress bookkeeping of a walk toward a target `dist` away; returns the fallback verdict. A walk
+    // is making progress when it gets closer, or (`explores`, a ghost's walk to a portal) when it
+    // enters ground it has not covered: the way to a portal first leads away from it.
+    WalkFallback Advance(DungeonRunBackEntry& e, float dist, uint32 now, bool explores = false)
     {
         if (e.bestDist < 0.f || e.bestDist - dist >= DungeonLeadKernel::kWalkProgressYd)
         {
             e.bestDist = dist;
             e.progressTs = now;
         }
+        if (explores)
+            e.progressTs = now;
         DungeonLeadKernel::WalkFacts f;
         f.pathFound = e.pathFound;
         f.msWalking = getMSTimeDiff(e.walkTs, now);
@@ -586,7 +591,8 @@ namespace
         return DungeonLeadKernel::DecideWalk(f);
     }
 
-    void StartWalk(DungeonRunBackEntry& e, Player* walker, float dist, uint32 maxMs, uint32 now)
+    void StartWalk(DungeonRunBackEntry& e, Player* walker, float dist, uint32 maxMs, uint32 now,
+                   float detourFactor = DungeonLeadKernel::kWalkDetourFactor)
     {
         e.walkTs = now;
         e.progressTs = now;
@@ -594,7 +600,8 @@ namespace
         e.pathFound = true;
         e.legs = 0;
         e.lastPathType = 0;
-        e.limitMs = DungeonLeadKernel::WalkLimitMs(dist, walker->GetSpeed(MOVE_RUN), maxMs);
+        e.explored.clear();
+        e.limitMs = DungeonLeadKernel::WalkLimitMs(dist, walker->GetSpeed(MOVE_RUN), maxMs, detourFactor);
     }
 
     // A fight pauses a walk: its clocks start again when the fight is over.
@@ -620,6 +627,18 @@ namespace
         ts = now;
         return true;
     }
+}
+
+void DungeonLead::NoteStragglerBrought(DungeonLeadState& st, uint64_t key)
+{
+    DungeonLeadKernel::CountStragglerBrought(st.stragglerBrought[key], st.stepIndex);
+}
+
+DungeonLeadKernel::StragglerLimit DungeonLead::StragglerLimitOf(DungeonLeadState const& st, uint64_t key)
+{
+    auto const it = st.stragglerBrought.find(key);
+    return it == st.stragglerBrought.end() ? DungeonLeadKernel::StragglerLimit::None
+                                           : DungeonLeadKernel::StragglerLimitHit(it->second, st.stepIndex);
 }
 
 bool DungeonLead::TeleportMember(PlayerbotAI* leaderAI, Player* m, uint32_t mapId, float x, float y, float z, float o,
@@ -667,6 +686,22 @@ namespace
     bool EntryHolds(DungeonRunBackEntry const& e, uint32 now)
     {
         return DungeonLeadKernel::RunBackHolds(e.gaveUp, e.dead, getMSTimeDiff(e.diedTs, now));
+    }
+
+    // The fallback of a bot outside the dungeon (a ghost whose walk failed, a living bot revived at a
+    // graveyard): next to the leader, where the way back from the entrance is not the bot's to walk
+    // alone, or at the entrance when the leader is not there. The teleport is the straggler fallback's
+    // (DungeonLead::TeleportMember): a ghost that enters the dungeon's map is revived by the instance,
+    // wherever it enters.
+    bool TeleportGhost(PlayerbotAI* leaderAI, Player* leader, Player* m, uint32 mapId,
+                       DungeonRouteMgr::Entrance const& entrance, GhostFallback target, char const* reason)
+    {
+        if (target == GhostFallback::Leader)
+            return DungeonLead::TeleportMember(leaderAI, m, leader->GetMapId(), leader->GetPositionX(),
+                                               leader->GetPositionY(), leader->GetPositionZ(), leader->GetOrientation(),
+                                               reason, "ghost");
+        return DungeonLead::TeleportMember(leaderAI, m, mapId, entrance.x, entrance.y, entrance.z, entrance.o, reason,
+                                           "run_back");
     }
 }
 
@@ -780,6 +815,7 @@ void DungeonLead::RunBackMembers(PlayerbotAI* leaderAI, DungeonLeadState& st)
     // brain's own rule (a flag with no enemy behind it stops counting after a while).
     bool partyInCombat = false;
     bool ruleInCombat = false;
+    bool const pullUnderWay = DungeonLeadKernel::PullUnderWay(st.pullState, st.state);
     for (GroupReference* ref = group->GetFirstMember(); ref; ref = ref->next())
         if (Player* p = ref->GetSource())
             if (p->IsInWorld() && p->IsAlive() && p->GetMapId() == st.mapId && p->IsInCombat())
@@ -914,7 +950,8 @@ void DungeonLead::RunBackMembers(PlayerbotAI* leaderAI, DungeonLeadState& st)
                 if (e.phase != RunBackPhase::Released && e.phase != RunBackPhase::Entered)
                 {
                     e.phase = RunBackPhase::Released;
-                    StartWalk(e, m, dist > 0.f ? dist : 0.f, DungeonLeadKernel::kRunBackMaxMs, now);
+                    StartWalk(e, m, dist > 0.f ? dist : 0.f, DungeonLeadKernel::kRunBackMaxMs, now,
+                              DungeonLeadKernel::kGhostDetourFactor);
                     RunBackEvent(leaderAI, m, e, "released",
                                  DungeonLeadKernel::JsonLine()
                                      .Num("portal_dist", dist)
@@ -923,9 +960,15 @@ void DungeonLead::RunBackMembers(PlayerbotAI* leaderAI, DungeonLeadState& st)
                 }
                 if (e.phase == RunBackPhase::Entered)
                 {
-                    // Sent in, still outside: the teleport did not happen - try again.
+                    // Sent in, still outside: the teleport did not happen - try again, to where it was sent.
                     if (RetryDue(e.retryTs, now))
-                        m->TeleportTo(st.mapId, entrance.x, entrance.y, entrance.z, entrance.o);
+                    {
+                        if (e.toLeader && leader->IsAlive() && leader->IsInWorld() && leader->GetMapId() == st.mapId)
+                            m->TeleportTo(leader->GetMapId(), leader->GetPositionX(), leader->GetPositionY(),
+                                          leader->GetPositionZ(), leader->GetOrientation());
+                        else
+                            m->TeleportTo(st.mapId, entrance.x, entrance.y, entrance.z, entrance.o);
+                    }
                     gate.phase = e.phase;
                     PublishGate(key, gate, now);
                     continue;
@@ -957,23 +1000,33 @@ void DungeonLead::RunBackMembers(PlayerbotAI* leaderAI, DungeonLeadState& st)
                             e.lastPathType |= kGroundLegFlag;
                         }
                     }
-                    verdict = Advance(e, dist, now);
+                    bool const explores = DungeonLeadKernel::WalkExplores(e.explored, m->GetPositionX(),
+                                                                          m->GetPositionY(), m->GetPositionZ());
+                    verdict = Advance(e, dist, now, explores);
                 }
-                if (verdict != WalkFallback::None && RetryDue(e.retryTs, now))
+                // The walk failed: the ghost is revived beside the leader (the instance revives it
+                // wherever it enters), not at the entrance where it would walk the dungeon alone.
+                GhostFallback const target = DungeonLeadKernel::GhostFallbackTarget(
+                    leader->IsAlive(), leader->IsInWorld() && leader->GetMapId() == st.mapId, partyInCombat, pullUnderWay);
+                if (verdict != WalkFallback::None && target != GhostFallback::Hold && RetryDue(e.retryTs, now))
                 {
-                    RunBackEvent(leaderAI, m, e, "fallback",
-                                 DungeonLeadKernel::JsonLine()
-                                     .Str("reason", DungeonLeadKernel::ToString(verdict))
-                                     .Num("portal_dist", dist)
-                                     .Num("best_dist", e.bestDist)
-                                     .Num("path_type", e.lastPathType)
-                                     .Num("walker_probe", ProbeType(m))
-                                     .Num("legs", e.legs));
-                    if (TeleportMember(leaderAI, m, st.mapId, entrance.x, entrance.y, entrance.z, entrance.o,
-                                       DungeonLeadKernel::ToString(verdict), "run_back"))
+                    DungeonLeadKernel::JsonLine fb;
+                    fb.Str("reason", DungeonLeadKernel::ToString(verdict))
+                        .Str("to", DungeonLeadKernel::ToString(target))
+                        .Num("portal_dist", dist)
+                        .Num("best_dist", e.bestDist)
+                        .Num("path_type", e.lastPathType)
+                        .Num("walker_probe", ProbeType(m))
+                        .Num("legs", e.legs)
+                        .Num("explored", uint32_t(e.explored.size()));
+                    if (target == GhostFallback::Leader)
+                        fb.Num("leader_dist", m->GetMapId() == leader->GetMapId() ? m->GetDistance(leader) : -1.f);
+                    RunBackEvent(leaderAI, m, e, "fallback", fb);
+                    if (TeleportGhost(leaderAI, leader, m, st.mapId, entrance, target, DungeonLeadKernel::ToString(verdict)))
                     {
                         e.phase = RunBackPhase::Entered;
                         e.teleported = true;
+                        e.toLeader = target == GhostFallback::Leader;
                     }
                 }
                 gate.phase = e.phase;
@@ -999,14 +1052,21 @@ void DungeonLead::RunBackMembers(PlayerbotAI* leaderAI, DungeonLeadState& st)
 
         if (!onMap)
         {
-            // Alive outside the dungeon (revived at a graveyard): there is no walk back from there.
-            if (haveEntrance && RetryDue(e.retryTs, now))
+            // Alive outside the dungeon (revived at a graveyard): there is no walk back from there; it
+            // goes to the leader like a ghost whose walk failed.
+            GhostFallback const target = DungeonLeadKernel::GhostFallbackTarget(
+                leader->IsAlive(), leader->IsInWorld() && leader->GetMapId() == st.mapId, partyInCombat, pullUnderWay);
+            if (haveEntrance && target != GhostFallback::Hold && RetryDue(e.retryTs, now))
             {
-                RunBackEvent(leaderAI, m, e, "fallback", DungeonLeadKernel::JsonLine().Str("reason", "other_map"));
-                if (TeleportMember(leaderAI, m, st.mapId, entrance.x, entrance.y, entrance.z, entrance.o,
-                                   DungeonLeadKernel::ToString(WalkFallback::OtherMap), "run_back"))
+                RunBackEvent(leaderAI, m, e, "fallback",
+                             DungeonLeadKernel::JsonLine()
+                                 .Str("reason", "other_map")
+                                 .Str("to", DungeonLeadKernel::ToString(target)));
+                if (TeleportGhost(leaderAI, leader, m, st.mapId, entrance, target,
+                                  DungeonLeadKernel::ToString(WalkFallback::OtherMap)))
                 {
                     e.teleported = true;
+                    e.toLeader = target == GhostFallback::Leader;
                     e.phase = RunBackPhase::Entered;
                 }
             }
@@ -1084,7 +1144,7 @@ void DungeonLead::RunBackMembers(PlayerbotAI* leaderAI, DungeonLeadState& st)
                                    e.straggler ? "straggler" : "rejoin"))
                 {
                     if (e.straggler)
-                        ++st.stragglerBrought[key];
+                        DungeonLead::NoteStragglerBrought(st, key);
                     EndApart(leaderAI, m, e, "brought");
                     e.teleported = true;
                     RunBackEvent(leaderAI, m, e, "rejoined", DungeonLeadKernel::JsonLine().Str("how", "teleport"));
@@ -1184,7 +1244,7 @@ void DungeonLead::RunBackMembers(PlayerbotAI* leaderAI, DungeonLeadState& st)
                                e.straggler ? "straggler" : "rejoin"))
             {
                 if (e.straggler)
-                    ++st.stragglerBrought[key];
+                    DungeonLead::NoteStragglerBrought(st, key);
                 e.teleported = true;
                 RunBackEvent(leaderAI, m, e, "rejoined", DungeonLeadKernel::JsonLine().Str("how", "teleport"));
                 st.runBack.erase(it);

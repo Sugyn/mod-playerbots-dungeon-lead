@@ -45,6 +45,12 @@ namespace DungeonLead
     bool TeleportMember(PlayerbotAI* leaderAI, Player* m, uint32_t mapId, float x, float y, float z, float o,
                         std::string const& reason, char const* context);
 
+    // A bot was brought to the leader (a straggler's fallback or the recovery's escalation): counted for
+    // the route step the party is on and for the run (DungeonLeadKernel::StragglerBrought).
+    void NoteStragglerBrought(DungeonLeadState& st, uint64_t key);
+    // Which limit the bot's bring count has reached, if any (DungeonLeadKernel::StragglerLimitHit).
+    DungeonLeadKernel::StragglerLimit StragglerLimitOf(DungeonLeadState const& st, uint64_t key);
+
     // `who` is on its way back (dead, walking to the portal or to the party) and still held for.
     bool RunBackActive(DungeonLeadState const& st, Player* who);
     // Any party bot is on its way back and still held for.

@@ -2444,6 +2444,8 @@ void DungeonLead::GuardActiveSessions()
             continue;  // session ended (recovery failed)
         if (!DungeonLeadBrain::Update(botAI, party))
             continue;  // session ended (wipe give-up)
+        if (!DungeonLead::CheckRouteEnd(botAI, st, party))
+            continue;  // session ended (the route is over)
         if (!DungeonLead::WatchSessionLiveness(botAI, st, party))
             continue;  // session ended (stalled)
         if (!bot->IsAlive())
@@ -3530,6 +3532,213 @@ void DungeonLead::RestoreCheckpoint(PlayerbotAI* botAI, DungeonLeadState& st)
                                  .Done());
 }
 
+// Whether the route walk passes the step without walking it: done, killed (a boss that died in a fight
+// on another step), not walkable and not mandatory, or an optional fight the config skips.
+static bool StepPassed(DungeonLeadState const& st, DungeonRouteStep const& s, size_t index)
+{
+    return (index < st.visited.size() && st.visited[index]) || (!s.IsWalkable() && !s.IsMandatory()) ||
+           (sDungeonLeadConfig.dungeonLeadSkipOptional && SkipOptionalEligible(s.kind, s.entry)) ||
+           (s.entry && EntryKillMemoryEligible(s.NodeType()) && sDungeonRouteMgr.IsStepKilled(st.instanceId, s.entry));
+}
+
+// The route is over (no step left, or the guard pass ended it, CheckRouteEnd): says so, writes the run
+// summary and, for a session nobody holds for a player, stops it.
+void DungeonLead::FinishRoute(PlayerbotAI* botAI, DungeonLeadState& st, DungeonRoute const& route)
+{
+    Player* bot = botAI->GetBot();
+    if (!st.doneTold)
+    {
+        st.doneTold = true;
+        // RunOutcome: a mandatory stop (IsMandatory()) that got skipped/stuck/not-found means
+        // this run is PARTIAL, not COMPLETE, no matter how many optional stops were also
+        // skipped. st.outcome was already set to Partial at the skip site if this applies; this
+        // is only reached for Complete otherwise. The RecordEvent name itself carries the
+        // outcome for anyone parsing the CSV, not just the wording of the chat line.
+        //
+        // A route with no IsMandatory() step AT ALL (every row is optional/event/door/skip)
+        // reaches here having proven nothing - there was never a mandatory step to fail.
+        // Downgrade that case to Blocked/UnsupportedEvent rather than Complete, so it cannot look
+        // identical to a real full clear.
+        bool const hadNothingToVerify = !route.HasAnyMandatory();
+        if (hadNothingToVerify)
+        {
+            st.outcome = DungeonRunOutcome::Blocked;
+            st.failureDomain = DungeonFailureDomain::Encounter;
+            st.failureReason = DungeonFailureReason::UnsupportedEvent;
+        }
+        else if (!st.mandatorySkipped)
+            st.outcome = DungeonRunOutcome::Complete;
+        char const* outcome = hadNothingToVerify ? "BLOCKED (no mandatory objective on this route)"
+                               : st.mandatorySkipped ? "PARTIAL" : "complete";
+        std::ostringstream out;
+        if (st.skippedSteps.empty() && !hadNothingToVerify)
+            out << "Dungeon lead: route complete";
+        else
+        {
+            out << "Dungeon lead: route " << outcome << " (" << st.skippedSteps.size() << " stop(s) skipped:";
+            for (size_t i = 0; i < st.skippedSteps.size(); ++i)
+                out << (i ? ", " : " ") << st.skippedSteps[i];
+            out << ")";
+        }
+        // A completed route is the modeled route - say when that is not the whole dungeon
+        if (route.Scope() == DungeonRouteScope::PartialModel)
+            out << " - modeled route only, " << route.UnmodeledSteps().size() << " part(s) of this dungeon not modeled";
+        botAI->TellMasterNoFacing(out);
+        LOG_INFO("playerbots.dungeonlead", "[DungeonLead] {} route {} ({} skipped, scope {})", bot->GetName(), outcome,
+                 st.skippedSteps.size(), ToString(route.Scope()));
+        DungeonLead::RecordEvent(botAI, hadNothingToVerify ? "route_blocked" :
+                                  st.mandatorySkipped ? "route_partial" : "route_complete",
+                                  std::to_string(st.skippedSteps.size()) + " skipped", RouteScopeJson(route));
+        DungeonLead::RecordRunSummary(botAI, "route_end");
+
+        // Capture what Stop() below will erase before it erases it - same reasoning as
+        // RecordRunSummary/RecordEvent needing to run before Stop() elsewhere in this file.
+        bool const wasTestMode = st.testMode;
+        DungeonLeadSessionOrigin const origin = st.origin;
+        bool const routeDone = st.outcome == DungeonRunOutcome::Complete;
+
+        // "startdungeon test": report a structured RunResult at the terminal outcome, then clear
+        // test mode so any further play this session isn't mislabeled as a test. One line, not
+        // several - TellMasterNoFacing sends a single WoW chat packet, and a whisper does not
+        // reliably render as multiple lines client-side.
+        if (st.testMode)
+        {
+            uint32 durationMs = GetMSTimeDiffToNow(st.testStartTs);
+            std::ostringstream report;
+            report << "DungeonLead Test #" << st.runId << ": " << (route.name)
+                   << " -> " << ToString(st.outcome);
+            if (st.outcome == DungeonRunOutcome::Partial || st.outcome == DungeonRunOutcome::Blocked)
+                report << " (" << ToString(st.failureDomain) << "/" << ToString(st.failureReason) << ")";
+            report << " | duration " << (durationMs / 60000) << "m" << ((durationMs / 1000) % 60) << "s"
+                   << " | skipped " << st.skippedSteps.size()
+                   << " | manual interventions " << st.manualInterventions
+                   << " | wipes " << st.wipeCount;
+            botAI->TellMasterNoFacing(report);
+            DungeonLead::RecordEvent(botAI, "test_result",
+                std::string(ToString(st.outcome)) + " duration_ms=" + std::to_string(durationMs) +
+                " manual_interventions=" + std::to_string(st.manualInterventions));
+            LOG_INFO("playerbots.dungeonlead", "[DungeonLead] {} TEST RESULT run={} outcome={} duration_ms={}",
+                     bot->GetName(), st.runId, ToString(st.outcome), durationMs);
+            st.testMode = false;
+        }
+
+        // Every AutoCanary session (organic or targeted) is always testMode=true (see the
+        // StartSession() call sites in DungeonLeadCanary.cpp/DungeonTestBotPool.cpp), so
+        // wasTestMode covers "this was a canary run": a finished canary session is stopped here
+        // so it frees its CanaryMaxConcurrent slot and is not later force-stopped and mislabeled
+        // as "canary_timeout". A non-test "startdungeon" from a real human (origin==Manual,
+        // wasTestMode==false) is left running - a player who typed that command may still want
+        // the group held/formed after the pathed content runs out (farming, waiting on
+        // something the route doesn't model).
+        if (origin == DungeonLeadSessionOrigin::Queue)
+        {
+            // The route has ended: the lead goes back to the player. Whether the dungeon is done
+            // is the dungeon finder's to say, not the route's - a route may end short of the
+            // dungeon's real end - so how the run ended is told, and the bots leave the group,
+            // from the queue start's own update once the finder reports the dungeon finished.
+            Player* player = botAI->GetMaster();
+            if (Group* group = bot->GetGroup())
+            {
+                DungeonLead::QueueRunReport report;
+                report.group = group->GetGUID();
+                report.player = player ? player->GetGUID() : ObjectGuid::Empty;
+                report.tank = bot->GetGUID();
+                report.tag = MakeRunTag(st);
+                report.routeComplete = routeDone;
+                report.fullScope = route.Scope() == DungeonRouteScope::Full;
+                report.scope = ToString(route.Scope());
+                report.unmodeledParts = uint32(route.UnmodeledSteps().size());
+                DungeonLead::WatchQueueRun(report);
+            }
+            DungeonLead::Stop(botAI, /*giveLeaderBack*/ true);
+        }
+        else if (wasTestMode || origin != DungeonLeadSessionOrigin::Manual)
+            DungeonLead::Stop(botAI, /*giveLeaderBack*/ true);
+    }
+}
+
+// The route walk ends the route only while the party is ready to walk (it runs in the Travelling
+// state), so a member that is dead or on its way back, a recovery or a wait for readiness held the end
+// for as long as that lasted. The route ends from here too, once its last mandatory step is done
+// (DungeonLeadKernel::DecideRouteEnd): not in a fight, the leader up, a bot still on its way back
+// waited for for a bounded time, optional steps still to walk skipped once the party has been held
+// from walking them for too long. What happens to a bot that is dead then: a test, canary or queue
+// session is stopped (its bots get their strategies back and come back on their own - upstream's own
+// corpse run, free inside the dungeon); a session a player started goes on holding, and its run back
+// goes on. No bot is moved by the end.
+bool DungeonLead::CheckRouteEnd(PlayerbotAI* botAI, DungeonLeadState& st, DungeonPartySnapshot const& party)
+{
+    Player* bot = botAI->GetBot();
+    DungeonRoute const* route = st.lfgId ? sDungeonRouteMgr.GetByLfgId(st.lfgId) : nullptr;
+    if (st.doneTold || st.runSummaryRecorded || !route || !route->HasAnyMandatory() ||
+        st.visited.size() != route->steps.size() || st.stepIndex >= route->steps.size() || !bot->IsAlive() ||
+        bot->GetMapId() != st.mapId || !DungeonLead::InFiveMan(bot))
+        return true;
+
+    std::vector<DungeonLeadKernel::RouteStepFacts> stepFacts(route->steps.size());
+    for (size_t i = st.stepIndex; i < route->steps.size(); ++i)
+    {
+        DungeonRouteStep const& step = route->steps[i];
+        stepFacts[i].passed = StepPassed(st, step, i);
+        stepFacts[i].mandatory = step.IsMandatory();
+        stepFacts[i].pathAnchor = step.IsPathAnchor();
+    }
+    DungeonLeadKernel::RouteTail const tail = DungeonLeadKernel::ClassifyRouteTail(stepFacts, st.stepIndex);
+    uint32 const now = getMSTime();
+    // the pause after a fight (looting, a last heal) is the walk's too
+    if (!tail.mandatoryLeft && st.state == DungeonLeadKernel::LeadState::PostCombat &&
+        GetMSTimeDiffToNow(st.stateSinceTs) < sDungeonLeadConfig.dungeonLeadPostCombatMinSeconds * IN_MILLISECONDS)
+        return true;
+    DungeonLeadKernel::ObserveRouteEnd(st.routeEnd, tail.mandatoryLeft, DungeonLeadKernel::RouteEndHeldState(st.state), now);
+    if (tail.mandatoryLeft)
+        return true;
+
+    DungeonLeadKernel::RouteEndFacts f;
+    f.mandatoryLeft = false;
+    f.optionalLeft = !tail.optional.empty();
+    f.leaderAlive = true;
+    f.leaderLeading = !st.paused && st.state != DungeonLeadKernel::LeadState::WipeRecovery &&
+                      st.state != DungeonLeadKernel::LeadState::Completing;
+    f.anyInCombat = DungeonLeadKernel::AnyInCombat(party.facts);
+    // a bot that is dead or on its way back, or a real player who is missing (dead, offline, too far),
+    // is waited for a bounded time
+    f.membersBack = DungeonLeadKernel::RouteEndMembersBack(
+        DungeonLead::RunBackAny(st), DungeonLeadKernel::AnyMemberDead(party.facts),
+        party.facts.master.assigned && !DungeonLeadKernel::PlayerPresent(party.facts, DungeonPartyState::Policy()));
+    f.msSinceMandatoryDone = getMSTimeDiff(st.routeEnd.since, now);
+    f.msHeld = st.routeEnd.heldMs;
+    DungeonLeadKernel::RouteEndWhy const why = DungeonLeadKernel::DecideRouteEnd(f);
+    if (why == DungeonLeadKernel::RouteEndWhy::None)
+        return true;
+
+    // Who was still on the way back, for the record.
+    std::string waiting;
+    if (Group* group = bot->GetGroup())
+        for (GroupReference* ref = group->GetFirstMember(); ref; ref = ref->next())
+            if (Player* m = ref->GetSource(); m && m != bot && DungeonLead::RunBackActive(st, m))
+                waiting += (waiting.empty() ? "" : ",") + m->GetName();
+    std::string skipped;
+    for (size_t i : tail.optional)
+    {
+        st.skippedSteps.push_back(route->steps[i].boss);
+        skipped += (skipped.empty() ? "" : ",") + route->steps[i].boss;
+    }
+    DungeonLead::RecordEventV2(botAI, "route_end_early",
+                               DungeonLeadKernel::JsonLine()
+                                   .Str("why", DungeonLeadKernel::ToString(why))
+                                   .Str("state", DungeonLeadKernel::ToString(st.state))
+                                   .Num("since_ms", f.msSinceMandatoryDone)
+                                   .Num("held_ms", f.msHeld)
+                                   .Str("waiting", waiting)
+                                   .Str("skipped", skipped)
+                                   .Done());
+    st.stepIndex = uint32(route->steps.size());
+    DungeonLead::ResetStepState(st);
+    DungeonLead::FinishRoute(botAI, st, *route);
+    return sDungeonRouteMgr.HasState(bot->GetGUID()) &&
+           DungeonLeadKernel::IsActive(sDungeonRouteMgr.State(bot->GetGUID()).state);
+}
+
 bool DungeonLeadNextAction::Execute(Event /*event*/)
 {
     DungeonLeadState& st = sDungeonRouteMgr.State(bot->GetGUID());
@@ -3575,10 +3784,7 @@ bool DungeonLeadNextAction::Execute(Event /*event*/)
         // advancing and leaves stepIndex pointing at it, so the dispatch below can run it through the
         // same objective-failure policy (retry rounds, then Partial) as any other mandatory
         // objective that can't be completed, instead of the route reporting Complete without it.
-        bool skip = st.visited[st.stepIndex] || (!s.IsWalkable() && !s.IsMandatory()) ||
-                    (sDungeonLeadConfig.dungeonLeadSkipOptional && SkipOptionalEligible(s.kind, s.entry)) ||
-                    (s.entry && EntryKillMemoryEligible(s.NodeType()) && sDungeonRouteMgr.IsStepKilled(st.instanceId, s.entry));
-        if (!skip)
+        if (!StepPassed(st, s, st.stepIndex))
             break;
         ++st.stepIndex;
     }
@@ -3590,115 +3796,7 @@ bool DungeonLeadNextAction::Execute(Event /*event*/)
 
     if (st.stepIndex >= route->steps.size())
     {
-        if (!st.doneTold)
-        {
-            st.doneTold = true;
-            // RunOutcome: a mandatory stop (IsMandatory()) that got skipped/stuck/not-found means
-            // this run is PARTIAL, not COMPLETE, no matter how many optional stops were also
-            // skipped. st.outcome was already set to Partial at the skip site if this applies; this
-            // is only reached for Complete otherwise. The RecordEvent name itself carries the
-            // outcome for anyone parsing the CSV, not just the wording of the chat line.
-            //
-            // A route with no IsMandatory() step AT ALL (every row is optional/event/door/skip)
-            // reaches here having proven nothing - there was never a mandatory step to fail.
-            // Downgrade that case to Blocked/UnsupportedEvent rather than Complete, so it cannot look
-            // identical to a real full clear.
-            bool const hadNothingToVerify = !route->HasAnyMandatory();
-            if (hadNothingToVerify)
-            {
-                st.outcome = DungeonRunOutcome::Blocked;
-                st.failureDomain = DungeonFailureDomain::Encounter;
-                st.failureReason = DungeonFailureReason::UnsupportedEvent;
-            }
-            else if (!st.mandatorySkipped)
-                st.outcome = DungeonRunOutcome::Complete;
-            char const* outcome = hadNothingToVerify ? "BLOCKED (no mandatory objective on this route)"
-                                   : st.mandatorySkipped ? "PARTIAL" : "complete";
-            std::ostringstream out;
-            if (st.skippedSteps.empty() && !hadNothingToVerify)
-                out << "Dungeon lead: route complete";
-            else
-            {
-                out << "Dungeon lead: route " << outcome << " (" << st.skippedSteps.size() << " stop(s) skipped:";
-                for (size_t i = 0; i < st.skippedSteps.size(); ++i)
-                    out << (i ? ", " : " ") << st.skippedSteps[i];
-                out << ")";
-            }
-            // A completed route is the modeled route - say when that is not the whole dungeon
-            if (route->Scope() == DungeonRouteScope::PartialModel)
-                out << " - modeled route only, " << route->UnmodeledSteps().size() << " part(s) of this dungeon not modeled";
-            botAI->TellMasterNoFacing(out);
-            LOG_INFO("playerbots.dungeonlead", "[DungeonLead] {} route {} ({} skipped, scope {})", bot->GetName(), outcome,
-                     st.skippedSteps.size(), ToString(route->Scope()));
-            DungeonLead::RecordEvent(botAI, hadNothingToVerify ? "route_blocked" :
-                                      st.mandatorySkipped ? "route_partial" : "route_complete",
-                                      std::to_string(st.skippedSteps.size()) + " skipped", RouteScopeJson(*route));
-            DungeonLead::RecordRunSummary(botAI, "route_end");
-
-            // Capture what Stop() below will erase before it erases it - same reasoning as
-            // RecordRunSummary/RecordEvent needing to run before Stop() elsewhere in this file.
-            bool const wasTestMode = st.testMode;
-            DungeonLeadSessionOrigin const origin = st.origin;
-            bool const routeDone = st.outcome == DungeonRunOutcome::Complete;
-
-            // "startdungeon test": report a structured RunResult at the terminal outcome, then clear
-            // test mode so any further play this session isn't mislabeled as a test. One line, not
-            // several - TellMasterNoFacing sends a single WoW chat packet, and a whisper does not
-            // reliably render as multiple lines client-side.
-            if (st.testMode)
-            {
-                uint32 durationMs = GetMSTimeDiffToNow(st.testStartTs);
-                std::ostringstream report;
-                report << "DungeonLead Test #" << st.runId << ": " << (route ? route->name : "?")
-                       << " -> " << ToString(st.outcome);
-                if (st.outcome == DungeonRunOutcome::Partial || st.outcome == DungeonRunOutcome::Blocked)
-                    report << " (" << ToString(st.failureDomain) << "/" << ToString(st.failureReason) << ")";
-                report << " | duration " << (durationMs / 60000) << "m" << ((durationMs / 1000) % 60) << "s"
-                       << " | skipped " << st.skippedSteps.size()
-                       << " | manual interventions " << st.manualInterventions
-                       << " | wipes " << st.wipeCount;
-                botAI->TellMasterNoFacing(report);
-                DungeonLead::RecordEvent(botAI, "test_result",
-                    std::string(ToString(st.outcome)) + " duration_ms=" + std::to_string(durationMs) +
-                    " manual_interventions=" + std::to_string(st.manualInterventions));
-                LOG_INFO("playerbots.dungeonlead", "[DungeonLead] {} TEST RESULT run={} outcome={} duration_ms={}",
-                         bot->GetName(), st.runId, ToString(st.outcome), durationMs);
-                st.testMode = false;
-            }
-
-            // Every AutoCanary session (organic or targeted) is always testMode=true (see the
-            // StartSession() call sites in DungeonLeadCanary.cpp/DungeonTestBotPool.cpp), so
-            // wasTestMode covers "this was a canary run": a finished canary session is stopped here
-            // so it frees its CanaryMaxConcurrent slot and is not later force-stopped and mislabeled
-            // as "canary_timeout". A non-test "startdungeon" from a real human (origin==Manual,
-            // wasTestMode==false) is left running - a player who typed that command may still want
-            // the group held/formed after the pathed content runs out (farming, waiting on
-            // something the route doesn't model).
-            if (origin == DungeonLeadSessionOrigin::Queue)
-            {
-                // The route has ended: the lead goes back to the player. Whether the dungeon is done
-                // is the dungeon finder's to say, not the route's - a route may end short of the
-                // dungeon's real end - so how the run ended is told, and the bots leave the group,
-                // from the queue start's own update once the finder reports the dungeon finished.
-                Player* player = botAI->GetMaster();
-                if (Group* group = bot->GetGroup())
-                {
-                    DungeonLead::QueueRunReport report;
-                    report.group = group->GetGUID();
-                    report.player = player ? player->GetGUID() : ObjectGuid::Empty;
-                    report.tank = bot->GetGUID();
-                    report.tag = MakeRunTag(st);
-                    report.routeComplete = routeDone;
-                    report.fullScope = route->Scope() == DungeonRouteScope::Full;
-                    report.scope = ToString(route->Scope());
-                    report.unmodeledParts = uint32(route->UnmodeledSteps().size());
-                    DungeonLead::WatchQueueRun(report);
-                }
-                DungeonLead::Stop(botAI, /*giveLeaderBack*/ true);
-            }
-            else if (wasTestMode || origin != DungeonLeadSessionOrigin::Manual)
-                DungeonLead::Stop(botAI, /*giveLeaderBack*/ true);
-        }
+        DungeonLead::FinishRoute(botAI, st, *route);
         return false;
     }
 

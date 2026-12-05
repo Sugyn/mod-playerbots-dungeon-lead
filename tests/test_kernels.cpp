@@ -693,6 +693,117 @@ namespace
         f.anyInCombat = false;
         Check(DecideActive(f).next == LeadState::PostCombat, "boss fight over -> PostCombat");
     }
+
+    // The route's end while a member is on its way back.
+    void TestRouteEnd()
+    {
+        RouteEndFacts f;
+        f.mandatoryLeft = false;
+        Check(DecideRouteEnd(f) == RouteEndWhy::Clear, "last mandatory step done, nothing else to do, nobody back: ends");
+        f.mandatoryLeft = true;
+        Check(DecideRouteEnd(f) == RouteEndWhy::None, "a mandatory step left: no");
+        f.mandatoryLeft = false;
+        f.leaderAlive = false;
+        Check(DecideRouteEnd(f) == RouteEndWhy::None, "not while the leader is dead (the wipe recovery's)");
+        f.leaderAlive = true;
+        f.leaderLeading = false;
+        Check(DecideRouteEnd(f) == RouteEndWhy::None, "not while paused or in a wipe recovery");
+        f.leaderLeading = true;
+        f.anyInCombat = true;
+        Check(DecideRouteEnd(f) == RouteEndWhy::None, "not in a fight");
+        f.anyInCombat = false;
+        f.membersBack = true;
+        f.msSinceMandatoryDone = kRouteEndMemberWaitMs - 1;
+        Check(DecideRouteEnd(f) == RouteEndWhy::None, "a bot on its way back is waited for");
+        f.msSinceMandatoryDone = kRouteEndMemberWaitMs;
+        Check(DecideRouteEnd(f) == RouteEndWhy::MemberBound, "... for a bounded time, then the route ends");
+        f.membersBack = false;
+        f.msSinceMandatoryDone = 0;
+        Check(DecideRouteEnd(f) == RouteEndWhy::Clear, "the bot back: ends at once");
+        f.optionalLeft = true;
+        Check(DecideRouteEnd(f) == RouteEndWhy::None, "an optional step left to walk is walked");
+        f.msSinceMandatoryDone = 10 * kRouteEndHeldMaxMs;
+        f.msHeld = kRouteEndHeldMaxMs - 1;
+        Check(DecideRouteEnd(f) == RouteEndWhy::None, "the time since the last boss alone does not end a tail that is walked");
+        f.msHeld = kRouteEndHeldMaxMs;
+        Check(DecideRouteEnd(f) == RouteEndWhy::HeldBound, "a party held from walking it that long ends the route");
+        f.membersBack = true;
+        Check(DecideRouteEnd(f) == RouteEndWhy::HeldBound, "also with a bot on its way back");
+        Check(std::string(ToString(RouteEndWhy::MemberBound)) == "member_bound" &&
+                  std::string(ToString(RouteEndWhy::HeldBound)) == "held_bound" &&
+                  std::string(ToString(RouteEndWhy::Clear)) == "clear",
+              "the reasons have names");
+        Check(RouteEndHeldState(LeadState::WaitingReady) && RouteEndHeldState(LeadState::PostCombat) &&
+                  RouteEndHeldState(LeadState::Recovery),
+              "waiting, between fights and in a recovery hold the party");
+        Check(!RouteEndHeldState(LeadState::Travelling) && !RouteEndHeldState(LeadState::Combat) &&
+                  !RouteEndHeldState(LeadState::BossCombat) && !RouteEndHeldState(LeadState::Pulling) &&
+                  !RouteEndHeldState(LeadState::WipeRecovery),
+              "walking, fighting and the leader's own death do not");
+        Check(kRouteEndMemberWaitMs < kRouteEndHeldMaxMs, "the wait for a member is shorter than the tail's bound");
+
+        // what is left of the route
+        {
+            std::vector<RouteStepFacts> steps(6);
+            steps[0].passed = true;
+            steps[0].mandatory = true;
+            steps[1].mandatory = true;       // a mandatory step not done
+            steps[2].pathAnchor = true;      // anchor: navigation only
+            steps[3].passed = true;          // an optional step that is passed
+            RouteTail t = ClassifyRouteTail(steps, 0);
+            Check(t.mandatoryLeft, "a mandatory step that is not passed is left");
+            Check(t.optional.size() == 2 && t.optional[0] == 4 && t.optional[1] == 5,
+                  "the optional steps with content that are not passed are listed, anchors and passed ones are not");
+            t = ClassifyRouteTail(steps, 2);
+            Check(!t.mandatoryLeft && t.optional.size() == 2, "steps before the current one do not count");
+            steps[4].passed = steps[5].passed = true;
+            t = ClassifyRouteTail(steps, 2);
+            Check(!t.mandatoryLeft && t.optional.empty(), "only an anchor left: nothing to walk, nothing to skip");
+            Check(ClassifyRouteTail(steps, 6).optional.empty() && !ClassifyRouteTail(steps, 6).mandatoryLeft, "no step left");
+        }
+        // the clocks
+        {
+            RouteEndClock c;
+            ObserveRouteEnd(c, true, true, 1000);
+            Check(c.since == 0 && c.heldMs == 0, "a mandatory step left: the clocks do not run");
+            ObserveRouteEnd(c, false, false, 2000);
+            Check(c.since == 2000 && c.heldMs == 0, "the last mandatory step done: the clock starts");
+            ObserveRouteEnd(c, false, true, 4000);
+            Check(c.heldMs == 2000, "a pass in a held state adds its time");
+            ObserveRouteEnd(c, false, false, 6000);
+            Check(c.heldMs == 2000 && c.passTs == 6000, "a pass in another state adds nothing");
+            ObserveRouteEnd(c, false, true, 6000 + 10 * kRouteEndHeldPassMaxMs);
+            Check(c.heldMs == 2000 + kRouteEndHeldPassMaxMs, "a long gap between two passes adds the cap, not the gap");
+            Check(c.since == 2000, "the clock keeps its start");
+            ObserveRouteEnd(c, true, true, 70000);
+            Check(c.since == 0 && c.heldMs == 0 && c.passTs == 0, "a wipe's checkpoint that puts a mandatory step back starts them over");
+            ObserveRouteEnd(c, false, true, 80000);
+            Check(c.since == 80000 && c.heldMs == 0, "and the next end starts from nothing");
+            RouteEndClock w;
+            ObserveRouteEnd(w, false, true, 0xFFFFFFF0u);
+            ObserveRouteEnd(w, false, true, 0xFFFFFFF0u + 3000u);  // wraps past zero
+            Check(w.heldMs == 3000, "the time between passes survives the wrap of the clock");
+        }
+        // who the end waits for
+        Check(!RouteEndMembersBack(false, false, false), "nobody back, nobody dead, the player here: nothing to wait for");
+        Check(RouteEndMembersBack(true, false, false), "a bot on its way back");
+        Check(RouteEndMembersBack(false, true, false), "a bot that is dead, also with the run back off or given up on");
+        Check(RouteEndMembersBack(false, false, true), "a real player who is missing");
+        {
+            PartyFacts p;
+            p.members.resize(3);
+            p.members[0].isSelf = true;
+            p.members[0].alive = true;
+            p.members[1].alive = true;
+            p.members[2].alive = true;
+            Check(!AnyMemberDead(p), "all alive");
+            p.members[2].alive = false;
+            Check(AnyMemberDead(p), "a dead member, a ghost too");
+            p.members[2].alive = true;
+            p.members[0].alive = false;
+            Check(!AnyMemberDead(p), "the leader itself is not a member to wait for");
+        }
+    }
 }
 
 namespace
@@ -1946,6 +2057,48 @@ namespace
         Check(DecideActive(a).next == LeadState::Combat, "combat interrupts recovery");
         a = Active(LeadState::Recovery);
         Check(DecideActive(a).next == LeadState::Travelling, "recovery resolved, ready -> Travelling");
+    }
+
+    // How often a bot is brought to the leader before the run gives up on keeping the party together.
+    void TestStragglerLimits()
+    {
+        StragglerBrought c;
+        Check(StragglerLimitHit(c, 2) == StragglerLimit::None, "never brought: no limit");
+        CountStragglerBrought(c, 2);
+        CountStragglerBrought(c, 2);
+        Check(StragglerLimitHit(c, 2) == StragglerLimit::None, "twice on a step: no limit");
+        CountStragglerBrought(c, 2);
+        Check(StragglerBroughtOnStep(c, 2) == kMaxStragglerBroughtPerStep, "three on the step");
+        Check(StragglerLimitHit(c, 2) == StragglerLimit::Step, "the third bring on one step is the step's limit");
+        Check(StragglerLimitHit(c, 3) == StragglerLimit::None, "the party on another step is not at the limit");
+        Check(StragglerBroughtOnStep(c, 3) == 0, "a count made on another step is not this step's");
+        CountStragglerBrought(c, 3);
+        Check(c.onStep == 1 && c.inRun == 4, "route progress starts the step's count over, not the run's");
+        Check(StragglerLimitHit(c, 3) == StragglerLimit::None, "the fourth bring of the run, the first on its step: allowed");
+        // a bot brought on steps 2, 6, 6 and then at step 11
+        StragglerBrought g;
+        CountStragglerBrought(g, 2);
+        CountStragglerBrought(g, 6);
+        CountStragglerBrought(g, 6);
+        Check(StragglerLimitHit(g, 11) == StragglerLimit::None, "brought three times at earlier steps: still fine at a new one");
+        CountStragglerBrought(g, 11);
+        Check(StragglerLimitHit(g, 11) == StragglerLimit::None, "the fourth bring of the run, on a new step, does not abort");
+        // a bot that has to be brought on every step still has a bound
+        StragglerBrought h;
+        for (uint32_t step = 0; step < kMaxStragglerBroughtPerRun - 1; ++step)
+            CountStragglerBrought(h, step + 1);
+        Check(StragglerLimitHit(h, kMaxStragglerBroughtPerRun) == StragglerLimit::None, "just under the run's bound");
+        CountStragglerBrought(h, kMaxStragglerBroughtPerRun);
+        Check(StragglerLimitHit(h, kMaxStragglerBroughtPerRun) == StragglerLimit::Run, "the run's hard bound");
+        Check(StragglerLimitHit(h, 99) == StragglerLimit::Run, "which route progress does not lift");
+        StragglerBrought both;
+        for (uint32_t i = 0; i < kMaxStragglerBroughtPerRun; ++i)
+            CountStragglerBrought(both, 5);
+        Check(StragglerLimitHit(both, 5) == StragglerLimit::Run, "both reached: the run's is named");
+        Check(kMaxStragglerBroughtPerRun >= 3 * kMaxStragglerBroughtPerStep, "the run's bound is clearly higher than the step's");
+        Check(std::string(ToString(StragglerLimit::Step)) == "step" && std::string(ToString(StragglerLimit::Run)) == "run" &&
+                  std::string(ToString(StragglerLimit::None)) == "none",
+              "the limits have names");
     }
 }
 
@@ -3409,6 +3562,104 @@ namespace
         Check(TeleportReturnDue(false, true, true, kTeleportReturnGapMs), "switched off: again after the gap");
     }
 
+    // A ghost's walk to a portal that first leads away from it, and where it goes when the walk fails.
+    void TestGhostWalk()
+    {
+        // ---- a ghost's walk is measured by the ground it covers --------------------------------
+        {
+            std::vector<int64_t> cells;
+            Check(WalkExplores(cells, 100.0f, 100.0f, 10.0f), "the first position of a walk is new ground");
+            Check(!WalkExplores(cells, 101.0f, 99.0f, 12.0f), "a position in the same cell is not");
+            Check(WalkExplores(cells, 100.0f + kWalkExploreCellYd, 100.0f, 10.0f), "the next cell along is new");
+            Check(!WalkExplores(cells, 100.0f, 100.0f, 10.0f), "going back over ground covered is not new");
+            Check(WalkExplores(cells, 100.0f, 100.0f, 10.0f + 2 * kWalkExploreBandYd),
+                  "another floor above the same spot is new ground");
+            Check(WalkExplores(cells, -4842.67f, -1813.33f, -52.0f), "negative coordinates are cells too");
+            Check(!WalkExplores(cells, -4842.0f, -1812.0f, -52.0f), "and the same negative cell is not new");
+            Check(WalkCell(-0.5f, 0.0f, 0.0f) != WalkCell(0.5f, 0.0f, 0.0f), "the cell on each side of zero differs");
+            std::vector<int64_t> many;
+            size_t added = 0;
+            for (int i = 0; i < 2000; ++i)
+                added += WalkExplores(many, float(i) * kWalkExploreCellYd, 0.0f, 0.0f) ? 1 : 0;
+            Check(added == kWalkExploreMaxCells && many.size() == kWalkExploreMaxCells,
+                  "the memory of one walk is bounded");
+            Check(std::is_sorted(many.begin(), many.end()), "the cells are kept sorted");
+        }
+        {
+            // The walk judged as the run back judges it: one pass every 2 s, closing the straight line by
+            // kWalkProgressYd counts, so does entering new ground (what the walker does on its way round).
+            auto run = [](bool leadsAway, bool moves, uint32_t passes, uint32_t limitMs) {
+                std::vector<int64_t> cells;
+                float best = -1.f;
+                uint32_t progressTs = 0;
+                for (uint32_t pass = 0; pass < passes; ++pass)
+                {
+                    uint32_t const now = pass * 2000;
+                    float const walked = moves ? 10.0f * 2.0f * float(pass) : 0.0f;  // 10 yd/s
+                    float const dist = leadsAway ? 260.0f + walked * 0.6f : 260.0f - walked;
+                    if (best < 0.f || best - dist >= kWalkProgressYd)
+                    {
+                        best = dist;
+                        progressTs = now;
+                    }
+                    if (WalkExplores(cells, walked, 0.0f, 0.0f))
+                        progressTs = now;
+                    WalkFacts f;
+                    f.limitMs = limitMs;
+                    f.msWalking = now;
+                    f.msSinceProgress = now - progressTs;
+                    WalkFallback const v = DecideWalk(f);
+                    if (v != WalkFallback::None)
+                        return v;
+                }
+                return WalkFallback::None;
+            };
+            uint32_t const limit = WalkLimitMs(260.0f, 10.5f, kRunBackMaxMs, kGhostDetourFactor);
+            Check(run(true, true, 20, limit) == WalkFallback::None,
+                  "a walk that leads away from the portal but covers new ground for 40 s is not stuck");
+            Check(run(true, true, 200, limit) == WalkFallback::TimeLimit,
+                  "and it still ends at its time limit");
+            Check(run(false, true, 20, limit) == WalkFallback::None, "a walk that closes in goes on");
+            Check(run(true, false, 40, limit) == WalkFallback::Stuck, "a walker that stands is stuck after 20 s");
+            Check(WalkLimitMs(260.0f, 10.5f, kRunBackMaxMs, kGhostDetourFactor) >
+                      WalkLimitMs(260.0f, 10.5f, kRunBackMaxMs),
+                  "a ghost's walk gets the larger detour factor");
+            Check(WalkLimitMs(5000.0f, 10.5f, kRunBackMaxMs, kGhostDetourFactor) == kRunBackMaxMs,
+                  "and the same cap");
+            Check(WalkLimitMs(700.0f, 7.0f, kRunBackMaxMs) == WalkLimitMs(700.0f, 7.0f, kRunBackMaxMs, kWalkDetourFactor),
+                  "other walks keep their factor");
+        }
+        // walking back and forth over the ground already covered runs out of credit
+        {
+            std::vector<int64_t> cells;
+            uint32_t news = 0;
+            for (int pass = 0; pass < 30; ++pass)
+            {
+                float const x = (pass % 2) ? 120.0f : 0.0f;  // between two spots 120 yd apart
+                news += WalkExplores(cells, x, 0.0f, 0.0f) ? 1 : 0;
+            }
+            Check(news == 2, "a walker going back and forth between two spots enters two cells in all");
+        }
+
+        // ---- where a ghost whose walk failed goes ------------------------------------------------
+        Check(GhostFallbackTarget(true, true, false, false) == GhostFallback::Leader, "next to the leader");
+        Check(GhostFallbackTarget(true, true, true, false) == GhostFallback::Hold, "not into the party's fight: it waits");
+        Check(GhostFallbackTarget(true, true, false, true) == GhostFallback::Hold, "nor into a pull that is under way");
+        Check(GhostFallbackTarget(false, true, false, false) == GhostFallback::Entrance, "a dead leader: the entrance, where the party gathers");
+        Check(GhostFallbackTarget(false, true, true, true) == GhostFallback::Entrance, "a dead leader's party is no fight to wait for");
+        Check(GhostFallbackTarget(true, false, false, false) == GhostFallback::Entrance, "a leader not in the dungeon: the entrance");
+        Check(PullUnderWay(PullState::Initiating, LeadState::Travelling) && PullUnderWay(PullState::Establishing, LeadState::Combat),
+              "an attack ordered, or a fight being established, is a pull under way");
+        Check(PullUnderWay(PullState::None, LeadState::Pulling) && PullUnderWay(PullState::Marking, LeadState::BossPrep),
+              "so is the brain's Pulling and BossPrep");
+        Check(!PullUnderWay(PullState::Approaching, LeadState::Travelling) && !PullUnderWay(PullState::Established, LeadState::Combat) &&
+                  !PullUnderWay(PullState::WaitingParty, LeadState::PrePull) && !PullUnderWay(PullState::None, LeadState::Recovery),
+              "an approach, a wait at the pack and an established fight are not");
+        Check(std::string(ToString(GhostFallback::Leader)) == "leader" && std::string(ToString(GhostFallback::Entrance)) == "entrance" &&
+                  std::string(ToString(GhostFallback::Hold)) == "hold",
+              "the targets have names");
+    }
+
     // A bot that dies on its way back: its fight far from the party is not the party's, a dead
     // healer is named for the recovery, and a walk that kills it twice is not walked a third time.
     void TestRejoinBounds()
@@ -4801,6 +5052,7 @@ int main()
     TestHealerReach();
     TestApproachHold();
     TestBrain();
+    TestRouteEnd();
     TestRouteTypes();
     TestSkipOptionalEligibility();
     TestRepeatedEntryObjectives();
@@ -4809,6 +5061,7 @@ int main()
     TestLeash();
     TestTargets();
     TestRecovery();
+    TestStragglerLimits();
     TestCheckpoint();
     TestAssembly();
     TestTelemetryBuffer();
@@ -4837,6 +5090,7 @@ int main()
     TestQueueStart();
     TestSimPlayer();
     TestRunBack();
+    TestGhostWalk();
     TestRejoinBounds();
     TestLivenessWaitsForPlayer();
     TestPlayerHold();
