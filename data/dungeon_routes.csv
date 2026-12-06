@@ -405,21 +405,23 @@ lfg_id,lfg_name,map,difficulty,expansion,wing,step,kind,boss,entry,x,y,z,source,
 225,The Nexus,576,0,2,-,2,optional,Mage Hunter Ascendant,26727,365.0,151.3,-34.6,spawn,patrol of 3 at the west end of the Commander hall
 225,The Nexus,576,0,2,-,3,optional,Mage Hunter Ascendant,26727,483.9,151.6,-34.4,spawn,patrol of 3 at the east end of the Commander hall
 225,The Nexus,576,0,2,-,4,optional,Mage Hunter Ascendant,26727,554.1,116.7,-16.6,spawn,group of 3 before Telestra
-225,The Nexus,576,0,2,-,5,optional,Mage Hunter Ascendant,26727,520.8,84.9,-16.0,spawn,group of 4 next to Telestra
-225,The Nexus,576,0,2,-,6,boss,Grand Magus Telestra,26731,494.7,89.1,-16,spawn,
-225,The Nexus,576,0,2,-,7,optional,Path Telestra to Anomalus 1,1,522.9,48.6,-50.5,spawn,path anchor on the lower ramp; navmesh route from Telestra to Anomalus is 74 polygons long (offline A* on mmtile polygons)
-225,The Nexus,576,0,2,-,8,optional,Path Telestra to Anomalus 2,1,512.0,34.7,-50.6,spawn,path anchor on the lower ramp; navmesh route from Telestra to Anomalus is 74 polygons long (offline A* on mmtile polygons)
-225,The Nexus,576,0,2,-,9,optional,Azure Enforcer,26734,632.9,-24.3,-5.9,spawn,group of 8 in the central hall
-225,The Nexus,576,0,2,-,10,boss,Anomalus,26763,637.7,-289.1,-9.1,spawn,
-225,The Nexus,576,0,2,-,11,optional,Path Anomalus to Ormorok 1,1,652.1,-215.5,-15.0,spawn,path anchor; navmesh route from Anomalus to Ormorok is 88 polygons long (offline A* on mmtile polygons)
-225,The Nexus,576,0,2,-,12,optional,Path Anomalus to Ormorok 2,1,543.2,-202.2,-21.0,spawn,path anchor; navmesh route from Anomalus to Ormorok is 88 polygons long (offline A* on mmtile polygons)
-225,The Nexus,576,0,2,-,13,optional,Path Anomalus to Ormorok 3,1,429.0,-219.8,-14.0,spawn,path anchor; navmesh route from Anomalus to Ormorok is 88 polygons long (offline A* on mmtile polygons)
-225,The Nexus,576,0,2,-,14,optional,Path Anomalus to Ormorok 4,1,332.6,-267.5,-14.4,spawn,path anchor; navmesh route from Anomalus to Ormorok is 88 polygons long (offline A* on mmtile polygons)
-225,The Nexus,576,0,2,-,15,boss,Ormorok the Tree-Shaper,26794,265,-225.4,-9,spawn,
-225,The Nexus,576,0,2,-,16,use,Telestra's Containment Sphere,188526,281.923,-25.4521,-16.9398,gameobject,selectable once Telestra is dead; frees Keristrasza together with the other two spheres; confirm=state
-225,The Nexus,576,0,2,-,17,use,Ormorok's Containment Sphere,188528,281.783,15.2074,-16.621,gameobject,selectable once Ormorok is dead; frees Keristrasza together with the other two spheres; confirm=state
-225,The Nexus,576,0,2,-,18,use,Anomalus' Containment Sphere,188527,322.153,14.6832,-16.8019,gameobject,selectable once Anomalus is dead; the last of the three that frees Keristrasza; confirm=state
-225,The Nexus,576,0,2,-,19,boss,Keristrasza,26723,301.5,-5.5,-15.5,spawn,attackable only after the three spheres are used
+225,The Nexus,576,0,2,-,5,optional,Mage Hunter Initiate,26728,548.2,60.3,-16.7,spawn,group of 3 on the Telestra platform; its units shoot or pull the party on the way down to the lower ramp
+225,The Nexus,576,0,2,-,6,optional,Mage Hunter Ascendant,26727,520.8,84.9,-16.0,spawn,group of 4 next to Telestra
+225,The Nexus,576,0,2,-,7,boss,Grand Magus Telestra,26731,494.7,89.1,-16,spawn,
+225,The Nexus,576,0,2,-,8,optional,Path Telestra to Anomalus 1,1,522.9,48.6,-50.5,spawn,path anchor on the lower ramp; navmesh route from Telestra to Anomalus is 74 polygons long (offline A* on mmtile polygons)
+225,The Nexus,576,0,2,-,9,optional,Path Telestra to Anomalus 2,1,512.0,34.7,-50.6,spawn,path anchor on the lower ramp; navmesh route from Telestra to Anomalus is 74 polygons long (offline A* on mmtile polygons)
+225,The Nexus,576,0,2,-,10,optional,Path Telestra to Anomalus 3,1,541.0,-34.0,-42.1,spawn,path anchor; top of the lower ramp; without it the path from anchor 2 to the Azure group ends in a straight line through empty space
+225,The Nexus,576,0,2,-,11,optional,Azure Enforcer,26734,632.9,-24.3,-5.9,spawn,group of 8 in the central hall
+225,The Nexus,576,0,2,-,12,boss,Anomalus,26763,637.7,-289.1,-9.1,spawn,first=26918
+225,The Nexus,576,0,2,-,13,optional,Path Anomalus to Ormorok 1,1,652.1,-215.5,-15.0,spawn,path anchor; navmesh route from Anomalus to Ormorok is 88 polygons long (offline A* on mmtile polygons)
+225,The Nexus,576,0,2,-,14,optional,Path Anomalus to Ormorok 2,1,543.2,-202.2,-21.0,spawn,path anchor; navmesh route from Anomalus to Ormorok is 88 polygons long (offline A* on mmtile polygons)
+225,The Nexus,576,0,2,-,15,optional,Path Anomalus to Ormorok 3,1,429.0,-219.8,-14.0,spawn,path anchor; navmesh route from Anomalus to Ormorok is 88 polygons long (offline A* on mmtile polygons)
+225,The Nexus,576,0,2,-,16,optional,Path Anomalus to Ormorok 4,1,332.6,-267.5,-14.4,spawn,path anchor; navmesh route from Anomalus to Ormorok is 88 polygons long (offline A* on mmtile polygons)
+225,The Nexus,576,0,2,-,17,boss,Ormorok the Tree-Shaper,26794,265,-225.4,-9,spawn,
+225,The Nexus,576,0,2,-,18,use,Telestra's Containment Sphere,188526,281.923,-25.4521,-16.9398,gameobject,selectable once Telestra is dead; frees Keristrasza together with the other two spheres; confirm=state
+225,The Nexus,576,0,2,-,19,use,Ormorok's Containment Sphere,188528,281.783,15.2074,-16.621,gameobject,selectable once Ormorok is dead; frees Keristrasza together with the other two spheres; confirm=state
+225,The Nexus,576,0,2,-,20,use,Anomalus' Containment Sphere,188527,322.153,14.6832,-16.8019,gameobject,selectable once Anomalus is dead; the last of the three that frees Keristrasza; confirm=state
+225,The Nexus,576,0,2,-,21,boss,Keristrasza,26723,301.5,-5.5,-15.5,spawn,attackable only after the three spheres are used
 206,The Oculus,578,0,2,-,1,boss,Drakos the Interrogator,27654,947.8,1045.8,360.1,spawn,
 206,The Oculus,578,0,2,-,2,skip,The Oculus,,,,,-,vehicle dungeon after Drakos: Varos Cloudstrider -> Mage-Lord Urom -> Ley-Guardian Eregos on drakes
 209,The Culling of Stratholme,595,0,2,-,1,skip,The Culling of Stratholme,,,,,-,"event dungeon: Arthas escort, Meathook -> Salramm -> Chrono-Lord Epoch -> (Infinite Corruptor H) -> Mal'Ganis"

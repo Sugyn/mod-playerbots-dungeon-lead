@@ -171,6 +171,12 @@ bool DungeonTargetManager::Update(PlayerbotAI* botAI)
             }
     }
 
+    // The creatures the current row names to kill first (`first=` in its note): they count only in a
+    // fight, once they are part of it.
+    std::vector<uint32_t> const* killFirst = nullptr;
+    if (inCombat && route && st.stepIndex < route->steps.size() && !route->steps[st.stepIndex].killFirst.empty())
+        killFirst = &route->steps[st.stepIndex].killFirst;
+
     std::vector<DungeonLeadKernel::TargetCandidate> candidates;
     std::vector<ObjectGuid> guids;  // parallel: candidate id -> guid
     if (haveAnchor)
@@ -249,6 +255,7 @@ bool DungeonTargetManager::Update(PlayerbotAI* botAI)
             t.controlled = c->HasBreakableByDamageCrowdControlAura();
             t.ccRefused = std::find(st.ccFailed.begin(), st.ccFailed.end(), guid) != st.ccFailed.end();
             t.fleeing = fleeing;
+            t.killFirst = killFirst && std::find(killFirst->begin(), killFirst->end(), c->GetEntry()) != killFirst->end();
             // only for a mob that could get the moon at all (the spell checks are not free)
             if (sDungeonLeadConfig.dungeonLeadMarkCc && t.elite && !t.boss && !t.totem)
                 t.ccCastable = PartyCanCc(group, c);

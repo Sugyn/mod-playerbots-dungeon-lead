@@ -57,6 +57,10 @@ struct DungeonRouteStep
     // holds this step's fight (DungeonLeadKernel::ParseStandNote). Parsed once at load.
     bool hasStand = false;
     float standX = 0.f, standY = 0.f, standZ = 0.f;
+    // Boss, required and event rows: the creature entries named by `first=<entry>[/<entry>...]` in the
+    // note, which the party kills before the row's own unit while they live and are in the fight
+    // (DungeonLeadKernel::ParseFirstNote). Parsed once at load; empty = none.
+    std::vector<uint32_t> killFirst;
 
     bool HasPosition() const { return entry != 0 && !(x == 0.f && y == 0.f && z == 0.f); }
     bool IsWalkable() const
@@ -286,6 +290,11 @@ struct DungeonLeadState
     uint32 stuckTs = 0;
     uint32 stuckAttempts = 0;
     float bestDist = 0.f;
+    // The walk's stuck measurement across an interruption (DungeonLeadKernel::DecideWalkClockAtTravel):
+    // when the brain last left Travelling, and whether a creature of a fight died since the measurement
+    // began.
+    uint32 walkLeftTs = 0;
+    bool walkKillSeen = false;
     // Last spot the route walk made real progress from, and whether the current step already used
     // its one move back there (MoveRouteTo: a leader left somewhere with no path at all).
     bool lastGoodSet = false;
@@ -647,6 +656,8 @@ struct DungeonLeadState
         stuckTs = 0;
         stuckAttempts = 0;
         bestDist = 0.f;
+        walkLeftTs = 0;
+        walkKillSeen = false;
         lastGoodSet = false;
         unstuckUsed = false;
         dropJumping = false;

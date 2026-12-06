@@ -278,10 +278,19 @@ bool DungeonLeadBrain::Update(PlayerbotAI* botAI, DungeonPartySnapshot const& pa
             st.anchorSet = false;  // walking on - the next fight gets its own anchor
             st.anchorFightId = 0;
             // Stuck/arrival timers measure walking only: time spent fighting or waiting is not
-            // being stuck.
-            st.bestDist = 0.f;
-            st.stuckTs = 0;
-            st.stuckAttempts = 0;
+            // being stuck. A kill while away starts the measurement over; otherwise it goes on where
+            // it stopped, minus the time away - a loop of fights without a kill is no progress, and
+            // used to restart the watch every time (DungeonLeadKernel::DecideWalkClockAtTravel).
+            if (DungeonLeadKernel::DecideWalkClockAtTravel(st.walkKillSeen) == DungeonLeadKernel::WalkClockAtTravel::Restart)
+            {
+                st.bestDist = 0.f;
+                st.stuckTs = 0;
+                st.stuckAttempts = 0;
+            }
+            else if (st.walkLeftTs)
+                st.stuckTs = DungeonLeadKernel::WalkClockAfterAway(st.stuckTs, GetMSTimeDiffToNow(st.walkLeftTs));
+            st.walkKillSeen = false;
+            st.walkLeftTs = 0;
             st.arrivedTold = false;
         }
         std::string detail;
@@ -308,6 +317,8 @@ bool DungeonLeadBrain::Update(PlayerbotAI* botAI, DungeonPartySnapshot const& pa
             DungeonLead::RecordEvent(botAI, "post_combat_decision",
                                      std::string(DungeonLeadKernel::ToString(t.next)) + " " + detail);
         }
+        if (st.state == LeadState::Travelling)
+            st.walkLeftTs = getMSTime();  // the walk's stuck clock stops here
         TransitionTo(botAI, st, t.next, t.reason, detail);
     }
 

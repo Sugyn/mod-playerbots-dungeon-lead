@@ -193,7 +193,8 @@ namespace
     // against the real talent tab (WARRIOR_TAB_PROTECTION=2, PRIEST_TAB_HOLY=1, matching the specNo
     // values ClassSpecFor() uses) - the same state InitTalentsBySpecNo() just set. Dps: with
     // ValidationDpsSpec the spec must be neither a tank's nor a healer's (a spec the change could
-    // not set fails the bot instead of seating a second tank); and if the requested class has a
+    // not set fails the bot instead of seating a second tank) and the bot must have talent points
+    // (DpsTalentsApplied: a missing premade link applies nothing); and if the requested class has a
     // known CC spell (see CcSpellFor), that spell must actually be known.
     bool VerifyReady(Player* bot, DungeonLead::TestBotRole role)
     {
@@ -210,6 +211,21 @@ namespace
             !DungeonLeadKernel::DpsSpecReady(PlayerbotAI::IsTank(bot, /*bySpec*/ true),
                                              PlayerbotAI::IsHeal(bot, /*bySpec*/ true)))
             return false;
+
+        // a premade spec whose link is not configured applies nothing: no points spent is a failed bot,
+        // not a damage dealer (AiFactory::GetPlayerSpecTabs: the points spent in each of the three tabs)
+        if (sDungeonLeadConfig.dungeonLeadValidationDpsSpec)
+        {
+            uint32 spent = 0;
+            for (auto const& [tab, points] : AiFactory::GetPlayerSpecTabs(bot))
+                spent += points;
+            if (!DungeonLeadKernel::DpsTalentsApplied(bot->GetLevel(), spent))
+            {
+                LOG_ERROR("playerbots.dungeonlead", "[DungeonLead][TestBotPool] {} has no talent points after the spec "
+                          "change - is the premade spec link of its class set?", bot->GetName());
+                return false;
+            }
+        }
 
         uint32 const ccSpell = CcSpellFor(bot->getClass());
         return ccSpell == 0 || bot->HasSpell(ccSpell);

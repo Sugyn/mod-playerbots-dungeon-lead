@@ -60,8 +60,8 @@ void DungeonRouteMgr::Load()
             step.z = f[10].Get<float>();
             step.note = f[11].Get<std::string>();
 
-            // `stand=` is for boss, required and event rows (tools/validate_routes.py rejects it
-            // elsewhere); a malformed token is no spot (DungeonLeadKernel::ParseStandNote)
+            // `stand=` and `first=` are for boss, required and event rows (tools/validate_routes.py
+            // rejects them elsewhere); a malformed token is no spot (DungeonLeadKernel::ParseStandNote)
             if (step.kind == DungeonRouteKind::Boss || step.kind == DungeonRouteKind::Required ||
                 step.kind == DungeonRouteKind::Event)
             {
@@ -75,6 +75,14 @@ void DungeonRouteMgr::Load()
                 }
                 else if (stand.kind == DungeonLeadKernel::StandNoteKind::Malformed)
                     LOG_ERROR("playerbots", "DungeonRouteMgr: malformed stand= in the note of lfg_id={} step={} '{}' - "
+                              "ignored", lfgId, step.step, step.boss);
+
+                // `first=` likewise: a token that is not a list of creature entries reorders nothing
+                DungeonLeadKernel::FirstNote const first = DungeonLeadKernel::ParseFirstNote(step.note);
+                if (first.kind == DungeonLeadKernel::FirstNoteKind::List)
+                    step.killFirst = first.entries;
+                else if (first.kind == DungeonLeadKernel::FirstNoteKind::Malformed)
+                    LOG_ERROR("playerbots", "DungeonRouteMgr: malformed first= in the note of lfg_id={} step={} '{}' - "
                               "ignored", lfgId, step.step, step.boss);
             }
 

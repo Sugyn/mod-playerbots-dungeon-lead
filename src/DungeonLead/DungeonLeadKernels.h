@@ -3630,8 +3630,79 @@ namespace DungeonLeadKernel
     // ---------------------------------------------------------------------------------------
     //
     // Deterministic and stable: a planned target keeps its slot for as long as it is a live
-    // candidate, so marks don't flicker between equally good choices. Priority: boss, elite
-    // caster, caster, elite, normal; ties by distance to the anchor, then id.
+    // candidate, so marks don't flicker between equally good choices. Priority: units the row
+    // names to kill first, boss, elite caster, caster, elite, normal; ties by distance to the
+    // anchor, then id. A mob running for help and an enemy totem go before all of them.
+
+    // A boss, required or event row whose note carries `first=<entry>[/<entry>...]` (slashes, since
+    // notes live in CSV) names creatures the party kills before the row's own unit, because they
+    // keep adding to the fight for as long as they live (a rift that spawns a creature every ten
+    // seconds while the boss is held in his place). While one of them is alive and in the fight it
+    // ranks above the boss in the target plan and a kept primary does not hold its slot against it.
+    // Off unless a row asks for it. tools/validate_routes.py checks the token.
+    //
+    // A token that is not a list of creature entries is no list at all: a doubtful note must never
+    // reorder a fight.
+    enum class FirstNoteKind : uint8_t
+    {
+        None,       // the note has no first= token
+        List,       // first=<entry>[/<entry>...]
+        Malformed,  // a first= token that is not a list of entries: ignored
+    };
+
+    constexpr size_t kFirstMaxEntries = 8;
+
+    struct FirstNote
+    {
+        FirstNoteKind kind = FirstNoteKind::None;
+        std::vector<uint32_t> entries;
+
+        bool Names(uint32_t entry) const
+        {
+            return std::find(entries.begin(), entries.end(), entry) != entries.end();
+        }
+    };
+
+    inline FirstNote ParseFirstNote(std::string_view note)
+    {
+        FirstNote out;
+        std::string_view const key = "first=";
+        auto const word = [](char c) { return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_'; };
+        size_t at = std::string_view::npos;
+        for (size_t i = note.find(key); i != std::string_view::npos; i = note.find(key, i + 1))
+            if (i == 0 || !word(note[i - 1]))
+            {
+                at = i;
+                break;
+            }
+        if (at == std::string_view::npos)
+            return out;
+        out.kind = FirstNoteKind::Malformed;
+        size_t i = at + key.size();
+        std::vector<uint32_t> entries;
+        for (;;)
+        {
+            uint64_t value = 0;
+            size_t digits = 0;
+            for (; i < note.size() && note[i] >= '0' && note[i] <= '9' && digits < 10; ++i, ++digits)
+                value = value * 10 + uint64_t(note[i] - '0');
+            if (!digits || value == 0 || value > 0xFFFFFFFFull || entries.size() >= kFirstMaxEntries)
+                return out;
+            entries.push_back(uint32_t(value));
+            if (i < note.size() && note[i] == '/')
+            {
+                ++i;
+                continue;
+            }
+            break;
+        }
+        // the last entry ends the token: the end of the note, a space or one of ";,)"
+        if (i < note.size() && note[i] != ' ' && note[i] != ';' && note[i] != ',' && note[i] != ')')
+            return out;
+        out.kind = FirstNoteKind::List;
+        out.entries = std::move(entries);
+        return out;
+    }
 
     struct TargetCandidate
     {
@@ -3645,6 +3716,7 @@ namespace DungeonLeadKernel
         bool controlled = false;  // under breakable crowd control right now (a sheep, a sap, ...)
         bool ccRefused = false;   // our CC never landed on it this step - don't mark it again
         bool fleeing = false;     // running for help (flee for assistance) or fleeing: it brings a pack
+        bool killFirst = false;   // the current row names its entry (`first=`) and it is in the fight
         // A bot of the party could crowd-control it with its class CC right now as far as
         // the spell check goes (PlayerbotAI::CanCastSpell; range is not required). Gates a new
         // moon only - a cooldown or a sight line is temporary, a kept moon stays.
@@ -3701,8 +3773,10 @@ namespace DungeonLeadKernel
         // A mob running for help brings the next pack with it (flee-for-assistance can chain
         // several packs and a boss into one fight): stop it before anything else.
         if (c.fleeing)
-            return -2;
+            return -3;
         if (c.totem)
+            return -2;
+        if (c.killFirst)
             return -1;
         if (c.boss)
             return 0;
@@ -3776,7 +3850,7 @@ namespace DungeonLeadKernel
         // on its global cooldown or casting something else; dropping a kept moon on that would
         // release and re-mark it plan after plan. A kept moon that never lands is CheckCcMark's to
         // release.
-        if (keptCc && keptCc->elite && !keptCc->boss && !keptCc->ccRefused && candidates.size() > 1)
+        if (keptCc && keptCc->elite && !keptCc->boss && !keptCc->killFirst && !keptCc->ccRefused && candidates.size() > 1)
             plan.cc = keptCc->id;
         // A mob already crowd controlled (an earlier moon, a class AI's own sheep) keeps the moon
         // rather than a second mob being controlled and the first one broken.
@@ -3784,19 +3858,29 @@ namespace DungeonLeadKernel
             plan.cc = best([&](TargetCandidate const& c) { return c.controlled && !c.boss; });
 
         // A kept primary holds its slot - except against a totem or a mob running for help, which go
-        // first.
+        // first, and against a unit the row names to kill first (a kept boss, or any other kept
+        // mob, does not hold the skull while one lives).
         TargetCandidate const* keptPrimary = previous.primary ? find(previous.primary) : nullptr;
         bool const totemUp = std::any_of(candidates.begin(), candidates.end(),
                                          [&](TargetCandidate const& c) { return c.totem && c.id != plan.cc; });
         bool const fleeingUp = std::any_of(candidates.begin(), candidates.end(),
                                            [&](TargetCandidate const& c) { return c.fleeing && !c.controlled && c.id != plan.cc; });
+        bool const killFirstUp = std::any_of(candidates.begin(), candidates.end(),
+                                             [&](TargetCandidate const& c) { return c.killFirst && !c.controlled && c.id != plan.cc; });
         plan.primary = keptPrimary && previous.primary != plan.cc && !keptPrimary->controlled &&
-                               (keptPrimary->fleeing || !fleeingUp) && (keptPrimary->totem || keptPrimary->fleeing || !totemUp)
+                               (keptPrimary->fleeing || !fleeingUp) && (keptPrimary->totem || keptPrimary->fleeing || !totemUp) &&
+                               (keptPrimary->killFirst || keptPrimary->totem || keptPrimary->fleeing || !killFirstUp)
                            ? previous.primary
                            : best([&](TargetCandidate const& c) { return c.id != plan.cc; });
+        // The same for the second slot: a kill-first unit that is not the primary takes it from a kept
+        // secondary that is not one (the second rift, while the first is the skull).
+        bool const otherKillFirstUp = std::any_of(candidates.begin(), candidates.end(),
+                                                  [&](TargetCandidate const& c)
+                                                  { return c.killFirst && !c.controlled && c.id != plan.cc && c.id != plan.primary; });
         TargetCandidate const* keptSecondary = previous.secondary ? find(previous.secondary) : nullptr;
         plan.secondary = keptSecondary && previous.secondary != plan.primary && previous.secondary != plan.cc &&
-                                 !keptSecondary->controlled
+                                 !keptSecondary->controlled &&
+                                 (keptSecondary->killFirst || keptSecondary->totem || keptSecondary->fleeing || !otherKillFirstUp)
                              ? previous.secondary
                              : best([&](TargetCandidate const& c) { return c.id != plan.primary && c.id != plan.cc; });
         if (wantCc && !plan.cc)
@@ -3804,7 +3888,7 @@ namespace DungeonLeadKernel
             // Only worth it with more than two enemies: CC the best remaining elite that is
             // neither kill target.
             uint64_t const cc = best([&](TargetCandidate const& c)
-                { return c.elite && !c.boss && !c.ccRefused && c.ccCastable && c.healthPct >= kCcMinHealthPct &&
+                { return c.elite && !c.boss && !c.killFirst && !c.ccRefused && c.ccCastable && c.healthPct >= kCcMinHealthPct &&
                          c.id != plan.primary && c.id != plan.secondary; });
             if (cc && candidates.size() > 2)
                 plan.cc = cc;
@@ -3975,6 +4059,7 @@ namespace DungeonLeadKernel
         bool relapse = false;     // the current reason resumed a recently cleared one
         bool playerWaitEpisode = false;  // the last pass waited for the player (PlayerWaitClock)
         bool fightSeen = false;   // a fight ran while this recovery was open (RestartAfterFight)
+        uint8_t fightRestarts = 0;  // how often fights restarted this recovery's clocks (kMaxFightRestarts)
         // The player's absence: kept across every recovery that opens, changes or closes, and ended
         // only by ObservePlayerPresence.
         PlayerAbsence absence;
@@ -4011,6 +4096,15 @@ namespace DungeonLeadKernel
     // flaps between reasons (a straggler, then a drink, then a straggler again) - but it measures
     // the time spent waiting, not the time spent fighting. Called on every pass of the controller,
     // eligible or not, before anything reads the clocks. Returns true on the pass that restarted them.
+    //
+    // The restart is bounded: a recovery whose clocks fights have restarted kMaxFightRestarts times
+    // is not restarted again, and its clocks run through the next fights as they did before the
+    // restart existed. Without the bound a wait that is judged by nothing else (a dead or lost member,
+    // a straggler that is no bot) would be extended by every fight in between for as long as fights
+    // come, and the recovery is not a state the stall watch looks at. The count ends with the
+    // recovery. Three restarts cover the measured case (one fight) with room to spare.
+    constexpr uint8_t kMaxFightRestarts = 3;
+
     inline bool IsFightState(LeadState s)
     {
         return s == LeadState::Combat || s == LeadState::BossCombat;
@@ -4021,6 +4115,7 @@ namespace DungeonLeadKernel
         if (t.reason == RecoveryReason::None)
         {
             t.fightSeen = false;  // nothing open: nothing to restart (a closed one resumes only as a relapse)
+            t.fightRestarts = 0;
             return false;
         }
         if (fightNow)
@@ -4031,6 +4126,9 @@ namespace DungeonLeadKernel
         if (!t.fightSeen)
             return false;
         t.fightSeen = false;
+        if (t.fightRestarts >= kMaxFightRestarts)
+            return false;
+        ++t.fightRestarts;
         t.reasonSince = t.episodeSince = now ? now : 1;
         t.step = RecoveryStep::None;
         return true;
@@ -4062,6 +4160,7 @@ namespace DungeonLeadKernel
             t.relapse = false;
             t.playerWaitEpisode = false;  // the absence itself is not a recovery's to end
             t.fightSeen = false;
+            t.fightRestarts = 0;
             return false;
         }
         // Same reason: the recovery goes on, even if the farthest member changes while it is still
@@ -4451,6 +4550,55 @@ namespace DungeonLeadKernel
     inline bool LeaderUnstuckHelps(bool startOffMesh, bool noGround)
     {
         return startOffMesh || noGround;
+    }
+
+    // ---- the walk's stuck watch across an interruption ----
+    //
+    // The route walk measures a leader that makes no progress toward its step: bestDist (the closest
+    // it has been), the walk attempts since, and a clock that runs while it walks (stuckTs). After
+    // kWalkStuckMinAttempts attempts and `StuckSeconds` of walking without getting closer the step
+    // fails, or a leader with no ground under it goes back to the last spot it made progress from
+    // (`leader_unstuck`).
+    //
+    // That measurement belongs to walking, so a fight, a wait or a recovery is not counted into it -
+    // and the clock was therefore started over each time the brain went back to Travelling. A loop
+    // of interruptions that never moves the leader (a member walks back alone into a pack it cannot
+    // beat, dies, is revived, is waited for, and walks again) then never lets the walk accumulate
+    // the walking time it needs: dozens of fights without a kill ran for the better part of an hour
+    // before the watch fired.
+    //
+    // Back in Travelling the measurement now carries on where it stopped, with the time away left
+    // out of the clock, unless the party killed something while it was away: a kill is a change of
+    // the situation, and the measurement starts over. A fight that killed nothing is no progress for
+    // the watch - however long it lasted and whether or not the enemies lost health first (units
+    // that evade heal up, so lost health is not a lasting change). The loop above is bounded by this:
+    // the watch fires once the walks of the cycles add up to StuckSeconds (45 s by default) - the
+    // time a cycle spends walking is a few seconds, about a quarter hour at the measured loop.
+    constexpr uint32_t kWalkStuckMinAttempts = 5;
+
+    inline bool WalkStuckExpired(uint32_t attempts, bool clockRunning, uint32_t walkedMs, uint32_t limitMs)
+    {
+        return attempts >= kWalkStuckMinAttempts && clockRunning && walkedMs >= limitMs;
+    }
+
+    enum class WalkClockAtTravel : uint8_t
+    {
+        Restart,  // the walk is measured afresh
+        Carry,    // the measurement goes on, without the time away
+    };
+
+    inline WalkClockAtTravel DecideWalkClockAtTravel(bool killedWhileAway)
+    {
+        return killedWhileAway ? WalkClockAtTravel::Restart : WalkClockAtTravel::Carry;
+    }
+
+    // The clock's start moved forward by the time away. 0 is "not running" and stays so.
+    inline uint32_t WalkClockAfterAway(uint32_t stuckTs, uint32_t awayMs)
+    {
+        if (!stuckTs)
+            return 0;
+        uint32_t const moved = stuckTs + awayMs;
+        return moved ? moved : 1;
     }
 
     // The leader stands off the navmesh: a polygon near it but too far (FARFROMPOLY_START), or no
@@ -5804,7 +5952,9 @@ namespace DungeonLeadKernel
     // it a tank (PlayerbotAI::IsTank with bySpec - for a druid and a death knight the tab does not
     // tell). The result is kKeepSpec (the spec is a damage spec: leave it) or the premade spec index
     // of Playerbots.PremadeSpec*.<class>.<index> to apply (PlayerbotFactory::InitTalentsBySpecNo),
-    // a damage spec of that class.
+    // a damage spec of that class. For a druid, IsTank says a Feral druid tanks when it is in bear form
+    // or has Thick Hide (aura 16931); only such a druid is given the cat spec, and a Feral druid that
+    // does neither is kept - the change does not promise a druid that never takes the bear's form.
     constexpr int kKeepSpec = -1;
 
     inline int DpsSpecNoFor(uint8_t classId, int tab, bool tanking)
@@ -5836,6 +5986,15 @@ namespace DungeonLeadKernel
     inline bool DpsSpecReady(bool tanking, bool healing)
     {
         return !tanking && !healing;
+    }
+
+    // The talents of a spec that was set are on the bot: a premade spec that has no link for the class
+    // (Playerbots.PremadeSpecLink.<class>.<index> unset) applies nothing and leaves the bot with no
+    // points spent - a bot that then reads as no tank and no healer would pass DpsSpecReady. Below
+    // level 10 there are no talent points to spend.
+    inline bool DpsTalentsApplied(uint32_t level, uint32_t pointsSpent)
+    {
+        return level < 10 || pointsSpent > 0;
     }
 
     // ---- Simulated player (test tool) -------------------------------------------------------

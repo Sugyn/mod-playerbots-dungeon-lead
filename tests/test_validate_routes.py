@@ -340,6 +340,69 @@ class StandSpotTest(unittest.TestCase):
         self.assertEqual(self.check("event", "stand=-379.25/-761.5/28.5"), ([], []))
 
 
+class KillFirstTest(unittest.TestCase):
+    """`first=<entry>[/<entry>...]` names creatures the party kills before a boss, required or event
+    row's own unit (DungeonLeadKernel::ParseFirstNote)."""
+
+    @staticmethod
+    def with_note(kind, note):
+        return f"1,Test Dungeon,1,0,0,-,1,{kind},Anomalus,26763,652.6,-273.5,-9.0,spawn,{note}\n"
+
+    def check(self, kind, note):
+        _, errors, _, _, _ = run_validate([self.with_note(kind, note)])
+        return [e for e in errors if "first" in e]
+
+    def test_boss_required_and_event_rows_take_the_token(self):
+        for kind in ("boss", "required", "event"):
+            self.assertEqual(self.check(kind, "rifts; first=26918"), [], kind)
+            self.assertEqual(self.check(kind, "first=26918/5/4294967295; encounter=-"), [], kind)
+
+    def test_other_kinds_error(self):
+        for kind in ("optional", "door", "use", "talk", "skip", "heroic_only"):
+            errors = self.check(kind, "first=26918")
+            self.assertEqual(len(errors), 1, (kind, errors))
+            self.assertIn("first= is for boss, required and event rows", errors[0])
+
+    def test_malformed_token_errors(self):
+        for token in ("first=", "first=/5", "first=5/", "first=5//6", "first=a", "first=-5", "first=5x", "first=1.5",
+                      "first=12345678901"):
+            errors = self.check("boss", token)
+            self.assertEqual(len(errors), 1, (token, errors))
+            self.assertIn("not creature entries separated by slashes", errors[0])
+
+    def test_entry_zero_or_beyond_32_bits_errors(self):
+        for token in ("first=0", "first=26918/0", "first=4294967296"):
+            errors = self.check("boss", token)
+            self.assertEqual(len(errors), 1, (token, errors))
+            self.assertIn("not a creature entry", errors[0])
+
+    def test_more_than_eight_entries_error(self):
+        self.assertEqual(self.check("boss", "first=1/2/3/4/5/6/7/8"), [])
+        errors = self.check("boss", "first=1/2/3/4/5/6/7/8/9")
+        self.assertEqual(len(errors), 1, errors)
+        self.assertIn("at most 8", errors[0])
+
+    def test_a_repeated_entry_errors(self):
+        errors = self.check("boss", "first=26918/5/26918")
+        self.assertEqual(len(errors), 1, errors)
+        self.assertIn("names an entry twice", errors[0])
+
+    def test_a_second_token_errors(self):
+        errors = self.check("boss", "first=26918; first=5")
+        self.assertEqual(len(errors), 1, errors)
+        self.assertIn("appears 2 times", errors[0])
+
+    def test_a_word_that_only_ends_in_it_is_no_token(self):
+        self.assertEqual(self.check("optional", "unfirst=1/2"), [])
+
+    def test_limit_is_the_kernels(self):
+        import re
+        from tools import validate_routes as v
+        header = (Path(__file__).resolve().parents[1] / "src" / "DungeonLead" / "DungeonLeadKernels.h").read_text()
+        self.assertEqual(int(re.search(r"constexpr size_t kFirstMaxEntries = ([0-9]+);", header).group(1)),
+                         v.FIRST_MAX_ENTRIES)
+
+
 class RouteSqlTest(unittest.TestCase):
     """The base SQL parser reads quoted values with commas, escaped quotes and NULLs."""
 

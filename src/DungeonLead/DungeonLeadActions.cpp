@@ -1434,7 +1434,13 @@ void DungeonLead::ObserveCombatEvidence(PlayerbotAI* botAI, DungeonLeadState& st
                           .Num("other_mana_pct", brought.otherManaPct)
                           .Num("since_wipe_ms", DungeonLeadKernel::SinceWipeMs(st.wipeCount, st.lastWipeTs, getMSTime()))
                           .Done());
-        RecordFightOpener(botAI, st, group, attackers.front().first);
+        // the first unit is the attacker nearest the leader (the order of `attackers` is the party's
+        // order, not the fight's)
+        Creature* first = attackers.front().first;
+        for (auto const& [c, victim] : attackers)
+            if (bot->GetExactDist(c) < bot->GetExactDist(first))
+                first = c;
+        RecordFightOpener(botAI, st, group, first);
     }
     DungeonRoute const* const fightRoute = st.lfgId ? sDungeonRouteMgr.GetByLfgId(st.lfgId) : nullptr;
     for (auto const& [c, victim] : attackers)
@@ -1472,6 +1478,7 @@ void DungeonLead::ObserveCombatEvidence(PlayerbotAI* botAI, DungeonLeadState& st
         if (c && !c->IsAlive())
         {
             st.fightDead.push_back(g);
+            st.walkKillSeen = true;  // a kill restarts the walk's stuck measurement (DecideWalkClockAtTravel)
             RecordEventV2(botAI, "mob_died", JsonLine().Num("fight_id", uint32_t(st.fightId)).Raw("unit", UnitJson(c)).Done());
             // A route boss killed while the party worked on another step (it came down to a nearby
             // fight) is done: remember it, or its own step finds nobody and the run aborts on
@@ -3859,6 +3866,7 @@ void DungeonLead::AdvanceStep(DungeonLeadState& st, bool confirmed)
     st.bestDist = 0.f;
     st.stuckAttempts = 0;
     st.stuckTs = 0;
+    st.walkKillSeen = false;
     st.unstuckUsed = false;
     st.dropAttempts = 0;
     st.dropLastRefused = 0;
@@ -3929,6 +3937,7 @@ void DungeonLead::ResetStepState(DungeonLeadState& st)
     st.bestDist = 0.f;
     st.stuckTs = 0;
     st.stuckAttempts = 0;
+    st.walkKillSeen = false;
     st.unstuckUsed = false;
     st.dropAttempts = 0;
     st.dropLastRefused = 0;
@@ -6096,9 +6105,11 @@ bool DungeonLeadNextAction::MoveRouteTo(DungeonLeadState& st, WorldPosition cons
         st.bestDist = disToDest;
         st.stuckTs = now;
         st.stuckAttempts = 0;
+        st.walkKillSeen = false;
     }
-    else if (++st.stuckAttempts >= 5 && st.stuckTs &&
-             GetMSTimeDiffToNow(st.stuckTs) >= sDungeonLeadConfig.dungeonLeadStuckSeconds * IN_MILLISECONDS)
+    else if (++st.stuckAttempts, DungeonLeadKernel::WalkStuckExpired(
+                                     st.stuckAttempts, st.stuckTs != 0, st.stuckTs ? GetMSTimeDiffToNow(st.stuckTs) : 0,
+                                     sDungeonLeadConfig.dungeonLeadStuckSeconds * IN_MILLISECONDS))
     {
         // A closed door in the way is something to wait for, not a reason to give up on the step.
         if (DungeonInteractionController::StartIfBlockedByDoor(botAI, st, dest.GetPositionX(), dest.GetPositionY(),

@@ -440,21 +440,23 @@
 225	-	2	optional	Mage Hunter Ascendant	patrol of 3 at the west end of the Commander hall
 225	-	3	optional	Mage Hunter Ascendant	patrol of 3 at the east end of the Commander hall
 225	-	4	optional	Mage Hunter Ascendant	group of 3 before Telestra
-225	-	5	optional	Mage Hunter Ascendant	group of 4 next to Telestra
-225	-	6	boss	Grand Magus Telestra
-225	-	7	optional	Path Telestra to Anomalus 1	path anchor on the lower ramp; navmesh route from Telestra to Anomalus is 74 polygons long (offline A* on mmtile polygons)
-225	-	8	optional	Path Telestra to Anomalus 2	path anchor on the lower ramp; navmesh route from Telestra to Anomalus is 74 polygons long (offline A* on mmtile polygons)
-225	-	9	optional	Azure Enforcer	group of 8 in the central hall
-225	-	10	boss	Anomalus
-225	-	11	optional	Path Anomalus to Ormorok 1	path anchor; navmesh route from Anomalus to Ormorok is 88 polygons long (offline A* on mmtile polygons)
-225	-	12	optional	Path Anomalus to Ormorok 2	path anchor; navmesh route from Anomalus to Ormorok is 88 polygons long (offline A* on mmtile polygons)
-225	-	13	optional	Path Anomalus to Ormorok 3	path anchor; navmesh route from Anomalus to Ormorok is 88 polygons long (offline A* on mmtile polygons)
-225	-	14	optional	Path Anomalus to Ormorok 4	path anchor; navmesh route from Anomalus to Ormorok is 88 polygons long (offline A* on mmtile polygons)
-225	-	15	boss	Ormorok the Tree-Shaper
-225	-	16	use	Telestra's Containment Sphere	selectable once Telestra is dead; frees Keristrasza together with the other two spheres; confirm=state
-225	-	17	use	Ormorok's Containment Sphere	selectable once Ormorok is dead; frees Keristrasza together with the other two spheres; confirm=state
-225	-	18	use	Anomalus' Containment Sphere	selectable once Anomalus is dead; the last of the three that frees Keristrasza; confirm=state
-225	-	19	boss	Keristrasza	attackable only after the three spheres are used
+225	-	5	optional	Mage Hunter Initiate	group of 3 on the Telestra platform; its units shoot or pull the party on the way down to the lower ramp
+225	-	6	optional	Mage Hunter Ascendant	group of 4 next to Telestra
+225	-	7	boss	Grand Magus Telestra
+225	-	8	optional	Path Telestra to Anomalus 1	path anchor on the lower ramp; navmesh route from Telestra to Anomalus is 74 polygons long (offline A* on mmtile polygons)
+225	-	9	optional	Path Telestra to Anomalus 2	path anchor on the lower ramp; navmesh route from Telestra to Anomalus is 74 polygons long (offline A* on mmtile polygons)
+225	-	10	optional	Path Telestra to Anomalus 3	path anchor; top of the lower ramp; without it the path from anchor 2 to the Azure group ends in a straight line through empty space
+225	-	11	optional	Azure Enforcer	group of 8 in the central hall
+225	-	12	boss	Anomalus	first=26918
+225	-	13	optional	Path Anomalus to Ormorok 1	path anchor; navmesh route from Anomalus to Ormorok is 88 polygons long (offline A* on mmtile polygons)
+225	-	14	optional	Path Anomalus to Ormorok 2	path anchor; navmesh route from Anomalus to Ormorok is 88 polygons long (offline A* on mmtile polygons)
+225	-	15	optional	Path Anomalus to Ormorok 3	path anchor; navmesh route from Anomalus to Ormorok is 88 polygons long (offline A* on mmtile polygons)
+225	-	16	optional	Path Anomalus to Ormorok 4	path anchor; navmesh route from Anomalus to Ormorok is 88 polygons long (offline A* on mmtile polygons)
+225	-	17	boss	Ormorok the Tree-Shaper
+225	-	18	use	Telestra's Containment Sphere	selectable once Telestra is dead; frees Keristrasza together with the other two spheres; confirm=state
+225	-	19	use	Ormorok's Containment Sphere	selectable once Ormorok is dead; frees Keristrasza together with the other two spheres; confirm=state
+225	-	20	use	Anomalus' Containment Sphere	selectable once Anomalus is dead; the last of the three that frees Keristrasza; confirm=state
+225	-	21	boss	Keristrasza	attackable only after the three spheres are used
 206	-	1	boss	Drakos the Interrogator
 206	-	2	skip	The Oculus	vehicle dungeon after Drakos: Varos Cloudstrider -> Mage-Lord Urom -> Ley-Guardian Eregos on drakes
 209	-	1	skip	The Culling of Stratholme	event dungeon: Arthas escort, Meathook -> Salramm -> Chrono-Lord Epoch -> (Infinite Corruptor H) -> Mal'Ganis

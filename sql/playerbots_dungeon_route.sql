@@ -425,21 +425,23 @@ INSERT INTO `playerbots_dungeon_route_load` (`lfg_id`,`map_id`,`difficulty`,`nam
 (225,576,0,'The Nexus','-',2,'optional','Mage Hunter Ascendant',26727,365.0,151.3,-34.6,'patrol of 3 at the west end of the Commander hall'),
 (225,576,0,'The Nexus','-',3,'optional','Mage Hunter Ascendant',26727,483.9,151.6,-34.4,'patrol of 3 at the east end of the Commander hall'),
 (225,576,0,'The Nexus','-',4,'optional','Mage Hunter Ascendant',26727,554.1,116.7,-16.6,'group of 3 before Telestra'),
-(225,576,0,'The Nexus','-',5,'optional','Mage Hunter Ascendant',26727,520.8,84.9,-16.0,'group of 4 next to Telestra'),
-(225,576,0,'The Nexus','-',6,'boss','Grand Magus Telestra',26731,494.7,89.1,-16,''),
-(225,576,0,'The Nexus','-',7,'optional','Path Telestra to Anomalus 1',1,522.9,48.6,-50.5,'path anchor on the lower ramp; navmesh route from Telestra to Anomalus is 74 polygons long (offline A* on mmtile polygons)'),
-(225,576,0,'The Nexus','-',8,'optional','Path Telestra to Anomalus 2',1,512.0,34.7,-50.6,'path anchor on the lower ramp; navmesh route from Telestra to Anomalus is 74 polygons long (offline A* on mmtile polygons)'),
-(225,576,0,'The Nexus','-',9,'optional','Azure Enforcer',26734,632.9,-24.3,-5.9,'group of 8 in the central hall'),
-(225,576,0,'The Nexus','-',10,'boss','Anomalus',26763,637.7,-289.1,-9.1,''),
-(225,576,0,'The Nexus','-',11,'optional','Path Anomalus to Ormorok 1',1,652.1,-215.5,-15.0,'path anchor; navmesh route from Anomalus to Ormorok is 88 polygons long (offline A* on mmtile polygons)'),
-(225,576,0,'The Nexus','-',12,'optional','Path Anomalus to Ormorok 2',1,543.2,-202.2,-21.0,'path anchor; navmesh route from Anomalus to Ormorok is 88 polygons long (offline A* on mmtile polygons)'),
-(225,576,0,'The Nexus','-',13,'optional','Path Anomalus to Ormorok 3',1,429.0,-219.8,-14.0,'path anchor; navmesh route from Anomalus to Ormorok is 88 polygons long (offline A* on mmtile polygons)'),
-(225,576,0,'The Nexus','-',14,'optional','Path Anomalus to Ormorok 4',1,332.6,-267.5,-14.4,'path anchor; navmesh route from Anomalus to Ormorok is 88 polygons long (offline A* on mmtile polygons)'),
-(225,576,0,'The Nexus','-',15,'boss','Ormorok the Tree-Shaper',26794,265,-225.4,-9,''),
-(225,576,0,'The Nexus','-',16,'use','Telestra\'s Containment Sphere',188526,281.923,-25.4521,-16.9398,'selectable once Telestra is dead; frees Keristrasza together with the other two spheres; confirm=state'),
-(225,576,0,'The Nexus','-',17,'use','Ormorok\'s Containment Sphere',188528,281.783,15.2074,-16.621,'selectable once Ormorok is dead; frees Keristrasza together with the other two spheres; confirm=state'),
-(225,576,0,'The Nexus','-',18,'use','Anomalus\' Containment Sphere',188527,322.153,14.6832,-16.8019,'selectable once Anomalus is dead; the last of the three that frees Keristrasza; confirm=state'),
-(225,576,0,'The Nexus','-',19,'boss','Keristrasza',26723,301.5,-5.5,-15.5,'attackable only after the three spheres are used'),
+(225,576,0,'The Nexus','-',5,'optional','Mage Hunter Initiate',26728,548.2,60.3,-16.7,'group of 3 on the Telestra platform; its units shoot or pull the party on the way down to the lower ramp'),
+(225,576,0,'The Nexus','-',6,'optional','Mage Hunter Ascendant',26727,520.8,84.9,-16.0,'group of 4 next to Telestra'),
+(225,576,0,'The Nexus','-',7,'boss','Grand Magus Telestra',26731,494.7,89.1,-16,''),
+(225,576,0,'The Nexus','-',8,'optional','Path Telestra to Anomalus 1',1,522.9,48.6,-50.5,'path anchor on the lower ramp; navmesh route from Telestra to Anomalus is 74 polygons long (offline A* on mmtile polygons)'),
+(225,576,0,'The Nexus','-',9,'optional','Path Telestra to Anomalus 2',1,512.0,34.7,-50.6,'path anchor on the lower ramp; navmesh route from Telestra to Anomalus is 74 polygons long (offline A* on mmtile polygons)'),
+(225,576,0,'The Nexus','-',10,'optional','Path Telestra to Anomalus 3',1,541.0,-34.0,-42.1,'path anchor; top of the lower ramp; without it the path from anchor 2 to the Azure group ends in a straight line through empty space'),
+(225,576,0,'The Nexus','-',11,'optional','Azure Enforcer',26734,632.9,-24.3,-5.9,'group of 8 in the central hall'),
+(225,576,0,'The Nexus','-',12,'boss','Anomalus',26763,637.7,-289.1,-9.1,'first=26918'),
+(225,576,0,'The Nexus','-',13,'optional','Path Anomalus to Ormorok 1',1,652.1,-215.5,-15.0,'path anchor; navmesh route from Anomalus to Ormorok is 88 polygons long (offline A* on mmtile polygons)'),
+(225,576,0,'The Nexus','-',14,'optional','Path Anomalus to Ormorok 2',1,543.2,-202.2,-21.0,'path anchor; navmesh route from Anomalus to Ormorok is 88 polygons long (offline A* on mmtile polygons)'),
+(225,576,0,'The Nexus','-',15,'optional','Path Anomalus to Ormorok 3',1,429.0,-219.8,-14.0,'path anchor; navmesh route from Anomalus to Ormorok is 88 polygons long (offline A* on mmtile polygons)'),
+(225,576,0,'The Nexus','-',16,'optional','Path Anomalus to Ormorok 4',1,332.6,-267.5,-14.4,'path anchor; navmesh route from Anomalus to Ormorok is 88 polygons long (offline A* on mmtile polygons)'),
+(225,576,0,'The Nexus','-',17,'boss','Ormorok the Tree-Shaper',26794,265,-225.4,-9,''),
+(225,576,0,'The Nexus','-',18,'use','Telestra\'s Containment Sphere',188526,281.923,-25.4521,-16.9398,'selectable once Telestra is dead; frees Keristrasza together with the other two spheres; confirm=state'),
+(225,576,0,'The Nexus','-',19,'use','Ormorok\'s Containment Sphere',188528,281.783,15.2074,-16.621,'selectable once Ormorok is dead; frees Keristrasza together with the other two spheres; confirm=state'),
+(225,576,0,'The Nexus','-',20,'use','Anomalus\' Containment Sphere',188527,322.153,14.6832,-16.8019,'selectable once Anomalus is dead; the last of the three that frees Keristrasza; confirm=state'),
+(225,576,0,'The Nexus','-',21,'boss','Keristrasza',26723,301.5,-5.5,-15.5,'attackable only after the three spheres are used'),
 (206,578,0,'The Oculus','-',1,'boss','Drakos the Interrogator',27654,947.8,1045.8,360.1,''),
 (206,578,0,'The Oculus','-',2,'skip','The Oculus',NULL,NULL,NULL,NULL,'vehicle dungeon after Drakos: Varos Cloudstrider -> Mage-Lord Urom -> Ley-Guardian Eregos on drakes'),
 (209,595,0,'The Culling of Stratholme','-',1,'skip','The Culling of Stratholme',NULL,NULL,NULL,NULL,'event dungeon: Arthas escort, Meathook -> Salramm -> Chrono-Lord Epoch -> (Infinite Corruptor H) -> Mal\'Ganis'),
@@ -624,7 +626,7 @@ INSERT INTO `playerbots_dungeon_route_load` (`lfg_id`,`map_id`,`difficulty`,`nam
 (254,658,1,'Pit of Saron','-',4,'boss','Scourgelord Tyrannus',36794,522.3,226.4,548,'with Rimefang'),
 (256,668,1,'Halls of Reflection','-',1,'skip','Halls of Reflection',NULL,NULL,NULL,NULL,'event dungeon: 10 waves, Falric(5) / Marwyn(10), Lich King escape');
 START TRANSACTION;
-DELETE FROM `playerbots_dungeon_route` WHERE (SELECT COUNT(*) FROM `playerbots_dungeon_route_load`) = 604;
+DELETE FROM `playerbots_dungeon_route` WHERE (SELECT COUNT(*) FROM `playerbots_dungeon_route_load`) = 606;
 INSERT INTO `playerbots_dungeon_route` (`lfg_id`,`map_id`,`difficulty`,`name`,`wing`,`step`,`kind`,`boss`,`entry`,`x`,`y`,`z`,`note`) SELECT `lfg_id`,`map_id`,`difficulty`,`name`,`wing`,`step`,`kind`,`boss`,`entry`,`x`,`y`,`z`,`note` FROM `playerbots_dungeon_route_load` ORDER BY `id`;
 COMMIT;
 DROP TEMPORARY TABLE `playerbots_dungeon_route_load`;
