@@ -3509,7 +3509,8 @@ namespace
 void DungeonLead::SyncBossStates(PlayerbotAI* botAI, DungeonLeadState& st, DungeonRoute const& route)
 {
     Player* bot = botAI->GetBot();
-    if (!DungeonLeadKernel::BossStateSyncAllowed(!st.fightUnits.empty(), bot->IsInCombat()))
+    if (!sDungeonLeadConfig.dungeonLeadBossStateFromInstance ||
+        !DungeonLeadKernel::BossStateSyncAllowed(!st.fightUnits.empty(), bot->IsInCombat()))
         return;
     uint32 mask = 0;
     if (!InstanceEncounterMask(bot, st, mask))
@@ -3593,7 +3594,7 @@ DungeonPackSighting DungeonLead::TrackPack(PlayerbotAI* botAI, DungeonLeadState&
     }
     // A boss the instance credits as done, with nothing of it alive or found: done, wherever the
     // leader stands (the memory above only knows kills it saw).
-    if (pack.bossPack && !sighting.observation.rememberedKilled && prev != DungeonLeadKernel::PackState::Cleared &&
+    if (sDungeonLeadConfig.dungeonLeadBossStateFromInstance && pack.bossPack && !sighting.observation.rememberedKilled && prev != DungeonLeadKernel::PackState::Cleared &&
         prev != DungeonLeadKernel::PackState::Skipped && sighting.observation.found == 0 &&
         pack.id >= 1 && DungeonLeadKernel::BossStateSyncAllowed(!st.fightUnits.empty(), botAI->GetBot()->IsInCombat()))
     {

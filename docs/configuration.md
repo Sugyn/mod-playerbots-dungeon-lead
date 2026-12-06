@@ -48,7 +48,7 @@ bot.
 | `AiPlayerbot.DungeonLead.PullEstablishTimeoutSeconds` | 8 | 1-60 | how long the tank may be fighting before the pack has to be engaged on it |
 | `AiPlayerbot.DungeonLead.PullMaxAttempts` | 2 | 1-5 | pulls tried on one pack before it is skipped and reported (a skipped boss makes the run partial) |
 | `AiPlayerbot.DungeonLead.CombatLeashRadius` | 30 | 10-80 | during a fight the tank does not chase a target farther than this from where the fight began |
-| `AiPlayerbot.DungeonLead.PickupRadius` | 40 | 10-80 | the tank leaves the spot where the fight began to pick up a mob that is beating a party member, but not to a mob farther than this from that spot (never less than the leash radius in force); a mob beating another member who stands within the leash radius of the tank is picked up up to this radius plus the leash radius out |
+| `AiPlayerbot.DungeonLead.PickupRadius` | 40 | 10-250 | the tank leaves the spot where the fight began to pick up a mob that is beating a party member, but not to a mob farther than this from that spot (never less than the leash radius in force); a mob beating another member who stands within the leash radius of the tank is picked up up to this radius plus the leash radius out |
 | `AiPlayerbot.DungeonLead.BossLeashRadius` | 25 | 10-80 | the same, anchored at the boss's own spot |
 | `AiPlayerbot.DungeonLead.MarkCc` | 1 | 0 / 1 | place the moon on a crowd-control target |
 | `AiPlayerbot.DungeonLead.CcTimeoutSeconds` | 10 | 1-120 | grace before a moon-marked target that nobody crowd-controls is released into normal targeting |
@@ -67,6 +67,7 @@ bot.
 | `AiPlayerbot.DungeonLead.RezOrder` | 1 | 0 / 1 | out of combat the leader orders the party's resurrecter to cast on a held dead bot; 0 = the healer decides alone (read at server start) |
 | `AiPlayerbot.DungeonLead.PartyChat` | 1 | 0 / 1 | the party listens to the player of the run in party chat: `oom`, `mana` or `drinking` hold the next walk and pull until the player's mana is back and they are not drinking (90 seconds at most), `ready` ends the wait; a bot healer that the party waits for says in party chat that it is drinking; 0 = off (read at server start) |
 | `AiPlayerbot.DungeonLead.AvoidAoe` | 1 | 0 / 1 | the session keeps mod-playerbots' `avoid aoe` combat strategy on for every party bot (it is otherwise on only for bots with a real player as master); not added when `Playerbots.AutoAvoidAoe` is 0; restored when the session ends (read at server start) |
+| `AiPlayerbot.DungeonLead.BossStateFromInstance` | 1 | 0 / 1 | a route boss the instance credits as done (completed-encounter mask), with nothing of it alive, counts as killed, so the party does not walk to a boss that died before the session; a boss credited but alive again is fought; 0 = only the session's own kills and creature presence decide (read at server start) |
 | `AiPlayerbot.DungeonLead.LeadershipAcquireTimeoutSeconds` | 5 | 1-60 | how long a session waits to see the tank as group leader before it asks again |
 | `AiPlayerbot.DungeonLead.LeadershipReturnTimeoutSeconds` | 5 | 1-60 | the same when handing the lead back at the end |
 | `AiPlayerbot.DungeonLead.LeadershipMaxAttempts` | 3 | 1-10 | lead requests per transfer before giving up (a start is aborted, a hand-back is logged as failed) |
