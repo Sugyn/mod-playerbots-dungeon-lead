@@ -206,6 +206,15 @@ def validate(data_dir=DATA):
     encounter_errors, encounter_warnings = check_boss_encounters(rows, data_dir)
     errors.extend(encounter_errors)
     warnings.extend(encounter_warnings)
+    # A use row says its effect is read from the object's state with `confirm=state`
+    # (DungeonLeadKernel::UseConfirmsByState): only a use row has it, and `confirm=` has no other value.
+    for i, r in enumerate(rows, start=2):
+        for value in re.findall(r"confirm=(\w*)", r["note"]):
+            where = f"line {i} (lfg_id={r['lfg_id']} step={r['step']} '{r['boss']}')"
+            if value != "state":
+                errors.append(f"{where}: confirm={value!r} is not a known value (only confirm=state)")
+            elif r["kind"] != "use":
+                errors.append(f"{where}: confirm=state is for use rows, this row is '{r['kind']}'")
 
     for lfg_id, steps in steps_by_lfg.items():
         expected = set(range(1, len(steps) + 1))

@@ -70,12 +70,13 @@ void DungeonRouteMgr::Load()
                           "treated as unwalkable/non-mandatory", kindStr, lfgId, step.step, step.boss);
             }
 
+            // the note takes part: its tokens (encounter=, confirm=state, ...) change what a step does
             char coords[64];
             snprintf(coords, sizeof(coords), "%.2f|%.2f|%.2f", step.x, step.y, step.z);
             digest = DungeonLeadKernel::Fnv1a64(std::to_string(lfgId) + "|" + std::to_string(route.mapId) + "|" +
                                                     std::to_string(route.difficulty) + "|" + std::to_string(step.step) +
                                                     "|" + kindStr + "|" + step.boss + "|" + std::to_string(step.entry) +
-                                                    "|" + coords + "\n",
+                                                    "|" + coords + "|" + step.note + "\n",
                                                 digest);
             route.steps.push_back(step);
             ++count;

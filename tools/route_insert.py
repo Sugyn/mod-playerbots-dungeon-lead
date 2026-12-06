@@ -30,17 +30,30 @@ def num(v):
 def tsv_block(lfg, route, old_lines):
     """The dungeon's routes.tsv lines for `route` (CSV rows, new numbering). A row that was already in
     the route keeps the note its TSV line had, found by its old step number and only when kind and
-    name still agree; a new row, or one the TSV did not have, takes the CSV note."""
+    name still agree; a new row, or one the TSV did not have, takes the CSV note. A TSV line whose
+    step the CSV route did not have (a heroic-only row the CSV leaves out) stays, renumbered like the
+    rows around it."""
     old = {}
     for l in old_lines:
         p = l.split("\t")
         old[p[2]] = (p[3], p[4], p[5] if len(p) > 5 else "")
+    csv_steps = {r["old_step"] for r in route if r.get("old_step")}
+    inserted = [int(r["step"]) for r in route if not r.get("old_step")]
     out = []
-    for r in sorted(route, key=lambda r: int(r["step"])):
+    for r in route:
         kept = old.get(r.get("old_step", ""))
         note = kept[2] if kept and kept[:2] == (r["kind"], r["boss"]) else r["note"]
-        out.append(f"{lfg}\t{r['wing']}\t{r['step']}\t{r['kind']}\t{r['boss']}" + (f"\t{note}" if note else ""))
-    return out
+        out.append((int(r["step"]), f"{lfg}\t{r['wing']}\t{r['step']}\t{r['kind']}\t{r['boss']}" + (f"\t{note}" if note else "")))
+    for l in old_lines:
+        p = l.split("\t")
+        if p[2] in csv_steps:
+            continue
+        step = int(p[2])
+        if inserted and step >= min(inserted):
+            step += len(inserted)
+        p[2] = str(step)
+        out.append((step, "\t".join(p)))
+    return [line for _, line in sorted(out, key=lambda e: e[0])]
 
 
 def main():
@@ -111,8 +124,9 @@ def main():
     tsv = os.path.join(ROOT, "data", "routes.tsv")
     lines = open(tsv).read().split("\n")
     ti = [i for i, l in enumerate(lines) if l.startswith(f"{lfg}\t")]
-    lines[ti[0]:ti[-1] + 1] = tsv_block(lfg, route, [lines[i] for i in ti])
-    open(tsv, "w").write("\n".join(lines))
+    if ti:  # a heroic id the TSV does not list has no block to rewrite
+        lines[ti[0]:ti[-1] + 1] = tsv_block(lfg, route, [lines[i] for i in ti])
+        open(tsv, "w").write("\n".join(lines))
     print(f"lfg {lfg}: {len(new)} steps inserted before step {before}; route has {len(route)} steps")
 
 

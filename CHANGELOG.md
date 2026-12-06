@@ -6,6 +6,14 @@ while the module is in alpha.
 
 ## [Unreleased]
 
+### Changed
+
+- The route digest of the run context includes each row's note, since note tokens (`encounter=`, `confirm=state`) change what a step does; a note change now shows as a route change when runs are compared (the digest of unchanged route data differs once from earlier builds).
+- The Nexus (normal and heroic): the route uses the three Containment Spheres after the bosses that unlock them and before Keristrasza, who cannot be attacked until all three are used (update `0010_nexus_containment_spheres.sql`; restart the worldserver after applying it).
+- Blood Furnace (normal and heroic): the route pulls the cell lever before Broggok, who is passive and immune until the cell waves it starts are cleared; the waves themselves stay unmodeled (update `0011_bf_broggok_lever.sql`; restart the worldserver after applying it).
+- Utgarde Keep (normal and heroic): Dalronn the Controller is a boss row next to Skarvald, because the encounter is done only when both are dead (update `0012_uk_dalronn.sql`; restart the worldserver after applying it).
+- A `use` row whose note says `confirm=state` (the three Containment Spheres of The Nexus) counts as done only when the object it used has left its spawn state, an object that is out of its spawn state already counts as done, and the leader otherwise waits for the object to become selectable instead of using it in vain (the world ignores such a use silently); `tools/validate_routes.py` checks the token.
+
 ## [0.19.0-alpha] - 2026-12-06
 
 ### Added
