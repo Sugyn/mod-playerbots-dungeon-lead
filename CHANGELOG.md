@@ -10,8 +10,12 @@ while the module is in alpha.
 
 - Telemetry only: `pickup_hold` / `pickup_hold_end` events for refused pickups, and `member_died` with the member's last health, the units that held it and the healers' casts.
 - The session's player can ask the party to wait in party chat: `oom`, `mana` or `drinking` hold the walk and the next pull until their mana is back at 80% and they are not drinking (90 seconds of waiting at most, a running fight not counted), `ready` ends the wait; only that player's exact words are heard, never a bot's or another player's, a bot healer the party waits for says in party chat that it is drinking (once per wait, at most once a minute), the simulated player of a validation party plays it, `player_chat` events record it, and `AiPlayerbot.DungeonLead.PartyChat` (default 1) switches it off.
-- A route boss that the instance's completed-encounter mask credits as done, with nothing of it alive, is remembered as killed, so a boss that died before the session is no longer walked to and waited for (`boss_state` and related events; a living boss is never skipped; route update `0009_boss_encounter_notes.sql`).
+- A route boss that the instance's completed-encounter mask credits as done, with nothing of it alive, is remembered as killed, so a boss that died before the session is no longer walked to and waited for (`boss_state` and related events; a living boss is never skipped; route update `0009_boss_encounter_notes.sql`; `AiPlayerbot.DungeonLead.BossStateFromInstance`, default 1, switches it off).
 - A session keeps mod-playerbots' `avoid aoe` combat strategy on for every party bot, so a bot that stands in a harmful ground effect (a persistent area aura, a damaging trap or trigger) steps out of it also in a party without a real player, which mod-playerbots leaves without it; `AiPlayerbot.DungeonLead.AvoidAoe` (default 1) switches it off, `Playerbots.AutoAvoidAoe = 0` is respected, the registration probe checks it, and the snapshot restore takes it off again when the bot did not have it.
+
+### Changed
+
+- `AiPlayerbot.DungeonLead.PickupRadius` accepts up to 250 yards (was 80), so the tank's pickup of a mob that beats a party member can be left practically unbounded for comparison; the default stays 40.
 
 ### Fixed
 

@@ -328,7 +328,8 @@ walk passes it without going there, and a boss pack the leader reaches is done a
 after the not-found wait. A living creature of the entry always wins: a credited boss with one alive
 is a `boss_state_conflict`, the remembered kill is taken back and it is fought. A boss that is absent without a credit is waited for as before;
 `boss_absent_diag` records what the map holds of it. In a fresh instance, where the memory already
-knows every kill, nothing changes except the `boss_state` events.
+knows every kill, nothing changes except the `boss_state` events. `BossStateFromInstance` = 0 turns
+the credit off: only the session's own kills and creature presence decide, and no `boss_state` events are written.
 
 ## Threads
 

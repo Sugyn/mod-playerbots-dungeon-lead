@@ -93,6 +93,7 @@ public:
     bool dungeonLeadRezOrder;
     bool dungeonLeadPartyChat;
     bool dungeonLeadAvoidAoe;
+    bool dungeonLeadBossStateFromInstance;
     uint32 dungeonLeadValidationSimPlayer;
     bool dungeonLeadQueueAutoStart;
     bool dungeonLeadValidationQueue;
@@ -164,7 +165,7 @@ private:
         dungeonLeadPullEstablishTimeoutSeconds = Bounded("AiPlayerbot.DungeonLead.PullEstablishTimeoutSeconds", 8, 1, 60);
         dungeonLeadPullMaxAttempts = Bounded("AiPlayerbot.DungeonLead.PullMaxAttempts", 2, 1, 5);
         dungeonLeadCombatLeashRadius = float(Bounded("AiPlayerbot.DungeonLead.CombatLeashRadius", 30, 10, 80));
-        dungeonLeadPickupRadius = float(Bounded("AiPlayerbot.DungeonLead.PickupRadius", 40, 10, 80));
+        dungeonLeadPickupRadius = float(Bounded("AiPlayerbot.DungeonLead.PickupRadius", 40, 10, 250));
         dungeonLeadPartySoftRange = float(Bounded("AiPlayerbot.DungeonLead.PartySoftRange", 40, 10, 150));
         dungeonLeadPartyHardRange = float(Bounded("AiPlayerbot.DungeonLead.PartyHardRange", 60, 20, 300));
         dungeonLeadPostCombatMinSeconds = Bounded("AiPlayerbot.DungeonLead.PostCombatMinSeconds", 3, 0, 30);
@@ -181,6 +182,7 @@ private:
         dungeonLeadRezOrder = Bounded("AiPlayerbot.DungeonLead.RezOrder", 1, 0, 1) != 0;
         dungeonLeadPartyChat = Bounded("AiPlayerbot.DungeonLead.PartyChat", 1, 0, 1) != 0;
         dungeonLeadAvoidAoe = Bounded("AiPlayerbot.DungeonLead.AvoidAoe", 1, 0, 1) != 0;
+        dungeonLeadBossStateFromInstance = Bounded("AiPlayerbot.DungeonLead.BossStateFromInstance", 1, 0, 1) != 0;
         dungeonLeadValidationSimPlayer = Bounded("AiPlayerbot.DungeonLead.ValidationSimPlayer", 0, 0, 2);
         dungeonLeadQueueAutoStart = Bounded("AiPlayerbot.DungeonLead.QueueAutoStart", 0, 0, 1) != 0;
         dungeonLeadValidationQueue = Bounded("AiPlayerbot.DungeonLead.ValidationQueue", 0, 0, 1) != 0;

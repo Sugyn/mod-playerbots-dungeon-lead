@@ -195,7 +195,7 @@ AiPlayerbot.DungeonLead.CombatLeashRadius = 30
 #                      that spot - beyond it the next group is near. A mob beating another member
 #                      who stands within the leash radius of the tank is picked up up to this
 #                      radius plus the leash radius out.
-#                      Never less than the leash radius in force. Range 10-80.
+#                      Never less than the leash radius in force. Range 10-250 (250: practically no bound).
 #        Default:     40
 
 AiPlayerbot.DungeonLead.PickupRadius = 40
@@ -337,6 +337,17 @@ AiPlayerbot.DungeonLead.PartyChat = 1
 #        Default:     1
 
 AiPlayerbot.DungeonLead.AvoidAoe = 1
+
+#    AiPlayerbot.DungeonLead.BossStateFromInstance
+#        Description: 1 = a route boss that the instance's completed-encounter mask credits as done, with
+#                      nothing of it alive, counts as killed, so the party does not walk to and wait for
+#                      a boss that died before the session started; a boss the mask credits but that is
+#                      alive again is fought. A living boss is never skipped.
+#                      0 = only kills the session saw itself, and creature presence, decide.
+#                      Read at server start.
+#        Default:     1
+
+AiPlayerbot.DungeonLead.BossStateFromInstance = 1
 
 #    AiPlayerbot.DungeonLead.ValidationParallel
 #        Description: How many dungeons `.dungeonlead validate` runs at the same time, each with its
