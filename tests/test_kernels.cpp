@@ -1157,6 +1157,7 @@ namespace
         Check(ChaseBound(f, 30.0f, pickup) == 40.0f, "the bound for a mob on a member is the pickup radius");
         Check(ChaseBound(f, 25.0f, 10.0f) == 25.0f, "never below the leash radius in force");
         Check(ChaseBound(f, 25.0f, 33.0f) == 33.0f, "a boss anchor's leash does not shorten the pickup");
+        Check(ChaseBound(f, 30.0f, 200.0f) == 200.0f, "the default radius bounds a mob on a member at 200 yd");
         // a mob beating a member next to the tank is reachable wherever the mob stands
         f.targetDistFromAnchor = 70.0f;
         f.victimDistFromTank = 10.0f;
@@ -1401,8 +1402,13 @@ namespace
         Check(IsFightCandidate(fight(true, true, 38.0f), radius, leash, pickup), "a mob beating the tank within the fight radius is in");
         Check(!IsFightCandidate(fight(true, true, 60.0f, 30.5f), radius, leash, pickup), "... not just beyond it");
         Check(IsFightCandidate(fight(true, true, 45.0f), radius, leash, 50.0f), "a wider pickup radius takes in a mob 45 yd out on a member");
-        Check(!IsFightCandidate(fight(true, true, 45.0f), radius, leash, pickup), "... the default does not");
+        Check(!IsFightCandidate(fight(true, true, 45.0f), radius, leash, pickup), "... a 40 yd radius does not");
         Check(IsFightCandidate(fight(true, true, 40.0f), radius, leash, pickup), "a mob on a member at the anchor radius is in");
+        Check(IsFightCandidate(fight(true, true, 150.0f), radius, leash, 200.0f),
+              "with the default 200 yd radius a mob 150 yd out beating the tank is in");
+        Check(!IsFightCandidate(fight(true, true, 201.0f), radius, leash, 200.0f), "... 201 yd out on the tank is not");
+        Check(!IsFightCandidate(fight(true, false, 150.0f), radius, leash, 200.0f),
+              "... and a mob 150 yd out that beats no member is not, whatever the radius");
         Check(!IsFightCandidate(fight(true, false, 60.0f, 5.0f), radius, leash, pickup),
               "a mob not beating a member is not helped by a member near the tank");
         Check(!IsFightCandidate(fight(false, true, 10.0f, 5.0f), radius, leash, pickup), "a unit out of combat is never a candidate");

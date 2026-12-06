@@ -48,7 +48,7 @@ bot.
 | `AiPlayerbot.DungeonLead.PullEstablishTimeoutSeconds` | 8 | 1-60 | how long the tank may be fighting before the pack has to be engaged on it |
 | `AiPlayerbot.DungeonLead.PullMaxAttempts` | 2 | 1-5 | pulls tried on one pack before it is skipped and reported (a skipped boss makes the run partial) |
 | `AiPlayerbot.DungeonLead.CombatLeashRadius` | 30 | 10-80 | during a fight the tank does not chase a target farther than this from where the fight began |
-| `AiPlayerbot.DungeonLead.PickupRadius` | 40 | 10-250 | the tank leaves the spot where the fight began to pick up a mob that is beating a party member, but not to a mob farther than this from that spot (never less than the leash radius in force); a mob beating another member who stands within the leash radius of the tank is picked up up to this radius plus the leash radius out |
+| `AiPlayerbot.DungeonLead.PickupRadius` | 200 | 10-250 | the tank leaves the spot where the fight began to pick up a mob that is beating a party member, but not to a mob farther than this from that spot (never less than the leash radius in force); a mob beating another member who stands within the leash radius of the tank is picked up up to this radius plus the leash radius out |
 | `AiPlayerbot.DungeonLead.BossLeashRadius` | 25 | 10-80 | the same, anchored at the boss's own spot |
 | `AiPlayerbot.DungeonLead.MarkCc` | 1 | 0 / 1 | place the moon on a crowd-control target |
 | `AiPlayerbot.DungeonLead.CcTimeoutSeconds` | 10 | 1-120 | grace before a moon-marked target that nobody crowd-controls is released into normal targeting |

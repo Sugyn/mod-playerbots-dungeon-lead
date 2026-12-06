@@ -15,7 +15,7 @@ while the module is in alpha.
 
 ### Changed
 
-- `AiPlayerbot.DungeonLead.PickupRadius` accepts up to 250 yards (was 80), so the tank's pickup of a mob that beats a party member can be left practically unbounded for comparison; the default stays 40.
+- The tank's pickup radius (`AiPlayerbot.DungeonLead.PickupRadius`) now defaults to 200 yards (was 40), so the tank follows a mob that beats a party member much farther from where the fight began; the range is now 10-250 (was 10-80). Lower the value to keep the tank nearer that spot.
 
 ### Fixed
 

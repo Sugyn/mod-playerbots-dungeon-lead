@@ -192,13 +192,14 @@ AiPlayerbot.DungeonLead.CombatLeashRadius = 30
 #    AiPlayerbot.DungeonLead.PickupRadius
 #        Description: The tank leaves the spot where the fight began to pick up a mob that is
 #                      beating a party member, but not to a mob farther than this many yards from
-#                      that spot - beyond it the next group is near. A mob beating another member
-#                      who stands within the leash radius of the tank is picked up up to this
-#                      radius plus the leash radius out.
-#                      Never less than the leash radius in force. Range 10-250 (250: practically no bound).
-#        Default:     40
+#                      that spot. A lower value keeps the tank nearer that spot; the default leaves
+#                      room for a mob that runs off with a party member. A mob beating another
+#                      member who stands within the leash radius of the tank is picked up up to
+#                      this radius plus the leash radius out.
+#                      Never less than the leash radius in force. Range 10-250.
+#        Default:     200
 
-AiPlayerbot.DungeonLead.PickupRadius = 40
+AiPlayerbot.DungeonLead.PickupRadius = 200
 
 #    AiPlayerbot.DungeonLead.PartySoftRange
 #        Description: A party member farther than this many yards from the leader holds the next
