@@ -34,6 +34,12 @@ namespace DungeonLead
     // to the portal, the walk to the party, and the teleport fallback of a failed walk.
     void RunBackMembers(PlayerbotAI* leaderAI, DungeonLeadState& st);
 
+    // From the guard pass (every pass, before RunBackMembers): a living party bot that has fallen
+    // through the world (DungeonLeadKernel::ObserveFall) is put back next to the leader, on the
+    // last spot it stood on or at the entrance, with a fall_rescue event. Bots only - a real player
+    // is never watched or moved.
+    void RescueFallenMembers(PlayerbotAI* leaderAI, DungeonLeadState& st);
+
     // A walk order for a living bot straggler (recovery, party_fragmented): it walks to the leader,
     // who waits; RunBackMembers drives the walk and its fallback. `cutOff`: the member is cut off
     // from the leader (another level, a long way round) - the walk then ends only when it is no

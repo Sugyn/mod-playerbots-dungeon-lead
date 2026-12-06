@@ -1274,7 +1274,8 @@ namespace DungeonLeadKernel
                event == "dead_member_state" || event == "strategy_restored" || event == "pull_gate" ||
                event == "boss_state" || event == "boss_state_conflict" || event == "unit_evaded" ||
                event == "recovery_clock_restart" || event == "fight_opener" || event == "first_hit" ||
-               event == "mark_hold" || event == "boss_open" || event == "boss_fight_sample" || event == "boss_phase";
+               event == "mark_hold" || event == "boss_open" || event == "boss_fight_sample" || event == "boss_phase" ||
+               event == "fall_rescue";
     }
     // Events that say nothing has moved on do not count as progress: diagnostics, position samples
     // and path decisions of a leader that stands (or re-paths) in place, the player's comings and
@@ -3771,7 +3772,16 @@ namespace DungeonLeadKernel
             case PullState::Initiating:
             case PullState::Establishing:
                 break;
-            default:  // no pull, a pull that is made (Established) or failed: the class AI owns the fight
+            case PullState::Established:
+                // the pull is made: the hold ends, named by what made it (the usual case is the leader)
+                if (f.leaderIsVictim)
+                    return BossOpen::LeaderIsVictim;
+                if (f.msLeaderEngaged > 0)
+                    return BossOpen::LeaderEngaged;
+                if (f.memberIsVictim)
+                    return BossOpen::MemberBeaten;
+                return BossOpen::Off;
+            default:  // no pull, or a pull that failed: the class AI owns the fight
                 return BossOpen::Off;
         }
         if (f.leaderIsVictim)
@@ -4821,6 +4831,164 @@ namespace DungeonLeadKernel
     inline bool LeaderOffMesh(bool farFromPolyStart, bool noPathToObjective, bool selfProbeFails)
     {
         return farFromPolyStart || (noPathToObjective && selfProbeFails);
+    }
+
+    // ---------------------------------------------------------------------------------------
+    // Fall rescue: a party bot that falls through the world
+    // ---------------------------------------------------------------------------------------
+    //
+    // After a wipe at the entrance a leader (and a rogue that followed it) sank from z 831 to 258
+    // over about 160 seconds at an unchanged x/y, with no ground and no navmesh under it: every
+    // path from there failed, the party teleported its members to the leader three times and gave
+    // up. The leader_to_floor fix lifts a bot only 2.5-8 yards below a floor it can still see.
+    //
+    // A bot is watched on every guard pass (a real player never). It is "grounded" when it stands
+    // on a floor or on the navmesh, and "exempt" while it is in water, on a transport, in flight,
+    // flying, or in a jump the module itself ordered; both end the fall clock. The last spot it was
+    // grounded on is its last valid position. A bot that is neither grounded nor exempt for
+    // kFallMinMs, has dropped kFallMinDescent since it left the ground and is kFallMinDepth below
+    // its last valid position (below where it began to fall, if it has none) is put back; in a
+    // fight it must be kFallDeepDepth below, which no knockback explains. A bot that sank
+    // kFallDeepDepth below its last valid position without a descent in between (placed under the
+    // floor by a teleport) is put back as well. Bots only: the caller never moves a real player.
+    constexpr float kFallGroundYd = 3.0f;           // a floor this close under (or over) its feet: grounded
+    constexpr uint32_t kFallMinMs = 8000;           // off the ground this long, continuously
+    constexpr float kFallMinDescent = 25.0f;        // and lower than where it left the ground by this
+    constexpr float kFallMinDepth = 40.0f;          // and below its last valid position by this
+    constexpr float kFallDeepDepth = 150.0f;        // in a fight, or without a descent: this deep
+    constexpr float kFallTeleportYd = 15.0f;        // moved this far sideways between two looks: not a fall
+    constexpr uint32_t kFallObserveGapMs = 8000;    // looks this far apart do not describe one fall
+    constexpr uint32_t kFallRetryWindowMs = 180000; // rescues of one bot within this count together
+    constexpr uint8_t kFallMaxRescues = 3;          // ... and a bot that needs a fourth is left alone
+
+    struct FallWatch
+    {
+        bool seen = false;       // a last look exists (mapId, x, y, z, obsTs)
+        uint32_t mapId = 0;
+        float x = 0.f, y = 0.f, z = 0.f;
+        uint32_t obsTs = 0;
+        bool refValid = false;   // the last valid position: where it last stood on the ground
+        float refX = 0.f, refY = 0.f, refZ = 0.f;
+        bool offGround = false;  // neither grounded nor exempt since offGroundTs
+        uint32_t offGroundTs = 0;
+        float offGroundZ = 0.f;
+        uint8_t rescues = 0;     // rescues within the retry window
+        uint32_t rescueTs = 0;   // the last one
+        bool gaveUp = false;     // told once that the rescues ran out
+    };
+
+    struct FallLook
+    {
+        uint32_t mapId = 0;
+        float x = 0.f, y = 0.f, z = 0.f;
+        bool alive = true;
+        bool grounded = false;   // on a floor, or on the navmesh
+        bool exempt = false;     // water, transport, flight, flying, a jump of the module's own
+        bool inCombat = false;
+    };
+
+    inline bool FallRescueDue(uint32_t msOffGround, float descent, float depth, bool inCombat)
+    {
+        if (msOffGround < kFallMinMs)
+            return false;
+        if (depth >= kFallDeepDepth)
+            return true;
+        return !inCombat && descent >= kFallMinDescent && depth >= kFallMinDepth;
+    }
+
+    // One look at a watched bot. True when it is to be put back. A teleport (another map, or far
+    // to the side) and a long gap between looks start the watch over; the last valid position is
+    // only ever a spot the bot stood on the ground, except that a bot placed somewhere by a
+    // teleport that is grounded there makes that spot its valid position at once.
+    inline bool ObserveFall(FallWatch& w, FallLook const& o, uint32_t now)
+    {
+        if (w.rescues && w.rescueTs && now - w.rescueTs > kFallRetryWindowMs)
+        {
+            w.rescues = 0;
+            w.gaveUp = false;
+        }
+        bool const jumped = w.seen && (o.mapId != w.mapId || std::hypot(o.x - w.x, o.y - w.y) > kFallTeleportYd);
+        bool const gap = w.seen && now - w.obsTs > kFallObserveGapMs;
+        if (!w.seen || jumped || gap || !o.alive)
+        {
+            w.offGround = false;
+            if (jumped || !o.alive || o.mapId != w.mapId)
+                w.refValid = false;
+        }
+        w.seen = true;
+        w.mapId = o.mapId;
+        w.x = o.x;
+        w.y = o.y;
+        w.z = o.z;
+        w.obsTs = now;
+        if (!o.alive)
+            return false;
+        if (o.grounded)
+        {
+            w.refValid = true;
+            w.refX = o.x;
+            w.refY = o.y;
+            w.refZ = o.z;
+            w.offGround = false;
+            return false;
+        }
+        if (o.exempt)
+        {
+            w.offGround = false;
+            return false;
+        }
+        if (!w.offGround)
+        {
+            w.offGround = true;
+            w.offGroundTs = now;
+            w.offGroundZ = o.z;
+        }
+        float const descent = w.offGroundZ - o.z;
+        float const depth = w.refValid ? w.refZ - o.z : descent;
+        return FallRescueDue(now - w.offGroundTs, descent, depth, o.inCombat);
+    }
+
+    // Where a bot that fell is put back: next to the leader when the leader stands on the ground
+    // (a member), else on its own last valid position, else at the entrance. A bot that was put
+    // back and fell again within the retry window goes to the entrance (a member still to the
+    // leader while it stands on the ground), and one that needs more
+    // than kFallMaxRescues of them in the window is left to the recovery's own limits.
+    enum class FallTarget : uint8_t { Leader, LastValid, Entrance, GiveUp };
+
+    inline FallTarget DecideFallTarget(bool isLeader, bool leaderGrounded, bool refValid, bool haveEntrance,
+                                       uint8_t rescuesInWindow)
+    {
+        if (rescuesInWindow >= kFallMaxRescues)
+            return FallTarget::GiveUp;
+        if (!isLeader && leaderGrounded)
+            return FallTarget::Leader;
+        if (rescuesInWindow >= 1 && haveEntrance)
+            return FallTarget::Entrance;
+        if (refValid)
+            return FallTarget::LastValid;
+        return haveEntrance ? FallTarget::Entrance : FallTarget::GiveUp;
+    }
+
+    inline char const* ToString(FallTarget t)
+    {
+        switch (t)
+        {
+            case FallTarget::Leader:    return "leader";
+            case FallTarget::LastValid: return "last_valid";
+            case FallTarget::Entrance:  return "entrance";
+            case FallTarget::GiveUp:    return "give_up";
+        }
+        return "unknown";
+    }
+
+    // The watch records a rescue: it starts over at the new place.
+    inline void FallRescued(FallWatch& w, uint32_t now)
+    {
+        w.seen = false;
+        w.offGround = false;
+        w.refValid = false;  // grounded where it was put, or not
+        w.rescues = uint8_t(w.rescues + 1);
+        w.rescueTs = now;
     }
 
     // The bearing the next ledge probe starts from: where the last one ran out of path searches

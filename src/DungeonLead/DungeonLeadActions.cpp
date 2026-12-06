@@ -2606,6 +2606,11 @@ void DungeonLead::RecoverStrandedMembers(PlayerbotAI* botAI, DungeonLeadState& s
         }
     }
 
+    // A bot that fell through the world is put back (DungeonLeadKernel::ObserveFall): the run back
+    // below only brings the dead and the stragglers, and a leader with no ground under it fails
+    // every path.
+    DungeonLead::RescueFallenMembers(botAI, st);
+
     // Bringing them back is the run back's (DungeonLead::RunBackMembers): resurrection in place,
     // release, the ghost's walk to the portal and the walk to the party.
     DungeonLead::RunBackMembers(botAI, st);
