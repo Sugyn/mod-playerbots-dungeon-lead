@@ -422,8 +422,7 @@ struct DungeonLeadState
     uint32 sampleStep = 0;
     uint32 escalationDeferSince = 0;  // recovery escalation waiting for the leader to be on the ground
     uint32 lastEventTs = 0;         // getMSTime() of this session's last v2 event
-    uint32 livenessMoveTs = 0;      // last time the leader moved kLivenessMoveYd from the mark below
-    float livenessX = 0.f, livenessY = 0.f, livenessZ = 0.f;
+    DungeonLeadKernel::LivenessMark livenessMove;  // the stall watch's movement clock (LivenessSinceMove)
     // Fight watch (DungeonLeadKernel::FightWatchApplies): the last event that says a fight moved on
     // (FightCountsEvent: a kill), the last time the enemies holding it lost health (FightDamageProgress)
     // and that function's mark. All restart while the fight is not watched.
@@ -505,6 +504,9 @@ struct DungeonLeadState
     std::vector<ObjectGuid> fightUnits;
     std::vector<ObjectGuid> fightDead;
     std::vector<ObjectGuid> fleeReported;  // mob_fleeing written once per unit and fight
+    // Units that went into evade mode (DungeonLeadKernel::NoteEvade): when, how often, and the fight
+    // the unit_evaded event was last written for. Read by the pull gates (EvadeVerdictFor).
+    std::vector<DungeonLeadKernel::EvadeEntry> evaded;
     // Route bosses in this fight and the lowest health each has had (fight_ended reports them).
     struct FightBoss
     {

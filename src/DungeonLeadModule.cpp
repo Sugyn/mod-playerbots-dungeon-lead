@@ -363,6 +363,20 @@ namespace
         }
     };
 
+    // The core's evade hook: a hostile creature of a dungeon went into evade mode. Only noted here (any
+    // map's update thread); the session reads it in the guard pass (DungeonLead::ObserveEvades).
+    class DungeonLeadUnitScript : public UnitScript
+    {
+    public:
+        DungeonLeadUnitScript() : UnitScript("DungeonLeadUnitScript", true, {UNITHOOK_ON_UNIT_ENTER_EVADE_MODE}) {}
+
+        void OnUnitEnterEvadeMode(Unit* unit, uint8 evadeReason) override
+        {
+            if (unit)
+                DungeonLead::NoteCreatureEvade(unit->ToCreature(), evadeReason);
+        }
+    };
+
     class DungeonLeadMapScript : public AllMapScript
     {
     public:
@@ -382,4 +396,5 @@ void AddDungeonLeadScripts()
     new DungeonLeadWorldScript();
     new DungeonLeadMapScript();
     new DungeonLeadPlayerScript();
+    new DungeonLeadUnitScript();
 }

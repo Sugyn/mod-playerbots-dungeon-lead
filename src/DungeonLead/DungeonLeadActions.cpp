@@ -1109,20 +1109,12 @@ bool DungeonLead::WatchSessionLiveness(PlayerbotAI* botAI, DungeonLeadState& st,
     // (a door, a step's event wait and a bot's run back run beside it), and the leader's movement is
     // no progress in it. The exemption for the session's real player is the same.
     bool const fightWatched = DungeonLeadKernel::FightWatchApplies(st.state, st.paused, waitsForPlayer);
-    float const dx = bot->GetPositionX() - st.livenessX, dy = bot->GetPositionY() - st.livenessY,
-                dz = bot->GetPositionZ() - st.livenessZ;
-    if (!(watched || fightWatched) || !st.livenessMoveTs ||
-        dx * dx + dy * dy + dz * dz >= DungeonLeadKernel::kLivenessMoveYd * DungeonLeadKernel::kLivenessMoveYd)
-    {
-        st.livenessMoveTs = now;
-        st.livenessX = bot->GetPositionX();
-        st.livenessY = bot->GetPositionY();
-        st.livenessZ = bot->GetPositionZ();
-    }
+    // the leader counts as moving when it left its spot, not when it turned or circled in place
+    uint32 const sinceMove = DungeonLeadKernel::LivenessSinceMove(
+        st.livenessMove, watched || fightWatched, bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ(), now);
     if (!watched || !st.lastEventTs)
         st.lastEventTs = now;
     uint32 const sinceEvent = getMSTimeDiff(st.lastEventTs, now);
-    uint32 const sinceMove = getMSTimeDiff(st.livenessMoveTs, now);
 
     // The fight's clocks: the last event that says the fight moved on, and the last time the
     // enemies holding it lost health for good. Restarted while no fight is watched.
@@ -1489,6 +1481,106 @@ void DungeonLead::ObserveCombatEvidence(PlayerbotAI* botAI, DungeonLeadState& st
     st.healerCasts = healersNow;
     st.healerCastsTs = evidenceNow;
     ReportHeldPickups(botAI, st, group, evidenceNow);
+}
+
+namespace
+{
+    // Evades the core reported (UnitScript hook, written by any map's update thread) that no guard pass
+    // has taken yet.
+    struct EvadeNote
+    {
+        ObjectGuid guid;
+        uint32 mapId = 0;
+        uint32 instanceId = 0;
+        uint32 ts = 0;
+        uint8 reason = 0;
+    };
+    std::mutex g_evadeMutex;
+    std::vector<EvadeNote> g_evadeNotes;
+    constexpr std::size_t kEvadeNotesMax = 64;
+    constexpr uint32 kEvadeNoteMaxAgeMs = 10000;
+}
+
+void DungeonLead::NoteCreatureEvade(Creature const* creature, uint8 reason)
+{
+    if (!creature || !creature->IsInWorld() || creature->IsControlledByPlayer())
+        return;
+    Map const* map = creature->FindMap();
+    if (!map || !map->IsDungeon())
+        return;
+    EvadeNote note;
+    note.guid = creature->GetGUID();
+    note.mapId = creature->GetMapId();
+    note.instanceId = creature->GetInstanceId();
+    note.ts = getMSTime();
+    note.reason = reason;
+    std::lock_guard<std::mutex> lock(g_evadeMutex);
+    if (g_evadeNotes.size() >= kEvadeNotesMax)
+        g_evadeNotes.erase(g_evadeNotes.begin());
+    g_evadeNotes.push_back(note);
+}
+
+void DungeonLead::ObserveEvades(PlayerbotAI* botAI, DungeonLeadState& st)
+{
+    using DungeonLeadKernel::JsonLine;
+    Player* bot = botAI->GetBot();
+    if (!bot->IsInWorld())
+        return;
+    std::vector<EvadeNote> mine;
+    {
+        uint32 const now = getMSTime();
+        std::lock_guard<std::mutex> lock(g_evadeMutex);
+        // what no session takes is dropped
+        g_evadeNotes.erase(std::remove_if(g_evadeNotes.begin(), g_evadeNotes.end(),
+                                          [&](EvadeNote const& n) { return getMSTimeDiff(n.ts, now) > kEvadeNoteMaxAgeMs; }),
+                           g_evadeNotes.end());
+        for (auto it = g_evadeNotes.begin(); it != g_evadeNotes.end();)
+        {
+            if (it->mapId == bot->GetMapId() && it->instanceId == bot->GetInstanceId())
+            {
+                mine.push_back(*it);
+                it = g_evadeNotes.erase(it);
+            }
+            else
+                ++it;
+        }
+    }
+    for (EvadeNote const& n : mine)
+    {
+        Creature* c = ObjectAccessor::GetCreature(*bot, n.guid);
+        if (!c || !c->IsAlive() || !c->IsHostileTo(bot))
+            continue;
+        bool const report = DungeonLeadKernel::NoteEvade(st.evaded, n.guid.GetRawValue(), n.ts, st.fightId);
+        if (!report)
+            continue;
+        RecordEventV2(botAI, "unit_evaded",
+                      JsonLine()
+                          .Str("name", c->GetName())
+                          .Num("entry", uint32_t(c->GetEntry()))
+                          .Num("spawn", uint32_t(c->GetSpawnId()))
+                          .Str("why", DungeonLeadKernel::EvadeReasonName(n.reason))
+                          .Num("count", DungeonLeadKernel::EvadeCount(st.evaded, n.guid.GetRawValue()))
+                          .Num("left_out_ms", DungeonLeadKernel::kEvadeLeftOutMs)
+                          .Num("fight_id", uint32_t(st.fightId))
+                          .Num("x", c->GetPositionX())
+                          .Num("y", c->GetPositionY())
+                          .Num("z", c->GetPositionZ())
+                          .Done());
+    }
+}
+
+DungeonLeadKernel::EvadeVerdict DungeonLead::EvadeVerdictFor(Player* bot, DungeonLeadState const& st, Unit const* unit)
+{
+    Creature const* c = unit ? unit->ToCreature() : nullptr;
+    if (!c)
+        return DungeonLeadKernel::EvadeVerdict::Fine;
+    DungeonLeadKernel::EvadeFacts facts;
+    facts.evading = c->IsInEvadeMode();
+    if (Unit* victim = c->GetVictim())
+        if (Player* victimPlayer = victim->GetCharmerOrOwnerPlayerOrPlayerItself())
+            facts.attacksParty = victimPlayer == bot || bot->IsInSameGroupWith(victimPlayer);
+    facts.msSinceEvade = DungeonLeadKernel::MsSinceEvade(st.evaded, c->GetGUID().GetRawValue(), getMSTime());
+    return DungeonLeadKernel::JudgeEvade(facts);
 }
 
 void DungeonLead::RecordCampaign(std::string const& json)
@@ -2669,6 +2761,7 @@ void DungeonLead::GuardActiveSessions()
         }
         DungeonLead::SamplePosition(botAI, st);
         DungeonLead::ObserveCombatEvidence(botAI, st, group);
+        DungeonLead::ObserveEvades(botAI, st);
 
         // Dead party bots - leader included - come back the way players do (DungeonRunBack.cpp):
         // a resurrection in place, or release, a ghost's walk to the portal and the walk to the party.

@@ -201,6 +201,18 @@ namespace DungeonLead
     // combat_unit_joined / mob_died / fight_ended from the party's attackers, member_died /
     // member_revived from the party. Reads only what the units already hold; no world scans.
     void ObserveCombatEvidence(PlayerbotAI* botAI, DungeonLeadState& st, Group* group);
+    // From GuardActiveSessions() (world thread), right after it: the hostile creatures of the leader's
+    // instance that the core sent into evade mode since the last pass (NoteCreatureEvade) go into the
+    // session's memory of evading units (`DungeonLeadState::evaded`) and are written once per unit and
+    // fight as "unit_evaded".
+    void ObserveEvades(PlayerbotAI* botAI, DungeonLeadState& st);
+    // The core's evade hook (UnitScript, any map thread): remembers that a creature of a dungeon went
+    // into evade mode, for ObserveEvades. `reason` is CreatureAI::EvadeReason.
+    void NoteCreatureEvade(Creature const* creature, uint8 reason);
+    // Whether `unit` is a target for the leader's pulls and the target plan as far as evading goes:
+    // not while it is in evade mode, and for the leader's own pulls not for a while after it went into
+    // evade mode (DungeonLeadKernel::JudgeEvade). A unit that beats the party is always Fine.
+    DungeonLeadKernel::EvadeVerdict EvadeVerdictFor(Player* bot, DungeonLeadState const& st, Unit const* unit);
     // One validation campaign manifest line (DungeonLeadCampaigns.jsonl).
     void RecordCampaign(std::string const& json);
     // "startdungeon debug" verbose dump (position/distances every wait), plain file, no logger config

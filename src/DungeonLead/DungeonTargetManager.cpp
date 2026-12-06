@@ -156,6 +156,8 @@ bool DungeonTargetManager::Update(PlayerbotAI* botAI)
                 continue;
             if (DungeonLeadKernel::StuckIgnored(st.stuckIgnored, guid.GetRawValue()))
                 continue;  // left out of the combat rule (DungeonStuckEnemy): no mark, no plan
+            if (DungeonLead::EvadeVerdictFor(bot, st, c) == DungeonLeadKernel::EvadeVerdict::Evading)
+                continue;  // in evade mode (it beats nobody): no mark, no plan, until it is out of it
             float const d = c->GetExactDist(ax, ay, az);
             bool const runningForHelp = inCombat && c->IsInCombat() && IsRunningForHelp(c);
             // a mob running for help is the first kill target while it is within the leash radius of

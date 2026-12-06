@@ -99,9 +99,9 @@ void DungeonLeadStrategy::InitMultipliers(std::vector<Multiplier*>& multipliers)
 namespace
 {
     // Whether the leader's own pull (the grind strategy's "attack anything") is held back for the
-    // target it has chosen: too far from the leader, or the party is waiting at a talk NPC, and the
-    // target is not beating the party already (DungeonLeadKernel::DecideOwnPull). Said once every ten
-    // seconds.
+    // target it has chosen: too far from the leader, the party is waiting at a talk NPC, or the target
+    // evades or evaded a moment ago, and the target is not beating the party already
+    // (DungeonLeadKernel::DecideOwnPull). Said once every ten seconds.
     bool OwnPullHeld(PlayerbotAI* botAI, DungeonLeadState const& st, Action* action)
     {
         Player* bot = botAI->GetBot();
@@ -115,6 +115,8 @@ namespace
         if (Unit* victim = target->GetVictim())
             if (Player* victimPlayer = victim->GetCharmerOrOwnerPlayerOrPlayerItself())
                 facts.attacksParty = victimPlayer == bot || bot->IsInSameGroupWith(victimPlayer);
+        // a unit that evades, or evaded right after the party engaged it a moment ago, is not pulled
+        facts.evade = DungeonLead::EvadeVerdictFor(bot, st, target);
         if (DungeonRoute const* route = st.lfgId ? sDungeonRouteMgr.GetByLfgId(st.lfgId) : nullptr)
             if (st.stepIndex < route->steps.size())
             {

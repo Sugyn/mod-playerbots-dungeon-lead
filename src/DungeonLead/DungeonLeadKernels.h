@@ -1222,14 +1222,41 @@ namespace DungeonLeadKernel
     // and a session waiting for its real player (`waitsForPlayer`, LivenessWaitsForPlayer). A
     // fight is watched by its own, longer limit (kFightStallMs, FightWatchApplies below).
     constexpr uint32_t kSessionStallMs = 5 * 60 * 1000;
-    constexpr float kLivenessMoveYd = 2.0f;
+    // Movement for this watch is displacement: the leader has moved when it stands kLivenessMoveYd
+    // or more from where the movement clock was last restarted. Turning or circling in place (around a
+    // unit that evades, along a wall) does not leave that spot and does not restart the clock.
+    constexpr float kLivenessMoveYd = 5.0f;
+    struct LivenessMark
+    {
+        uint32_t ts = 0;  // when the movement clock was last restarted (0 = never)
+        float x = 0.0f, y = 0.0f, z = 0.0f;
+    };
+    inline bool LeftSpot(LivenessMark const& m, float x, float y, float z)
+    {
+        float const dx = x - m.x, dy = y - m.y, dz = z - m.z;
+        return dx * dx + dy * dy + dz * dz >= kLivenessMoveYd * kLivenessMoveYd;
+    }
+    // The movement clock of one pass: restarted at the leader's position while nothing is watched,
+    // the first time, and when it left its spot. Returns the time since the restart.
+    inline uint32_t LivenessSinceMove(LivenessMark& m, bool watching, float x, float y, float z, uint32_t now)
+    {
+        if (!watching || !m.ts || LeftSpot(m, x, y, z))
+        {
+            m.ts = now;
+            m.x = x;
+            m.y = y;
+            m.z = z;
+        }
+        return now - m.ts;
+    }
     // Walk ticks of a step's event wait closer than this belong to one wait (a talk step asks every
     // 5 s); a longer gap was a fight or a recovery.
     constexpr uint32_t kEventWaitGapMs = 15000;
     // Events a session writes over and over while it only waits, holds or flaps between two
     // readings, whatever it is stuck on: the wait report (every 10 s while the party is not ready),
     // a pack or pull that flips between two states, a hold, a target plan or a crowd control mark
-    // renewed for an enemy that keeps evading or reappearing, the guard repairing the strategies.
+    // renewed for an enemy that keeps evading or reappearing (and the report of the evade itself),
+    // the guard repairing the strategies.
     // None of them moves the route on, so none of them keeps a stuck session alive. The waits that
     // are bounded on their own stay exempt from the watch by other means (LivenessBoundedWait,
     // LivenessApplies), not by these events: a door (DoorWaitSeconds), a step's event
@@ -1245,7 +1272,7 @@ namespace DungeonLeadKernel
                event == "combat_unit_joined" || event == "mob_fleeing" || event == "cc_outcome" ||
                event == "cc_landed" || event == "cc_released" ||
                event == "dead_member_state" || event == "strategy_restored" || event == "pull_gate" ||
-               event == "boss_state" || event == "boss_state_conflict";
+               event == "boss_state" || event == "boss_state_conflict" || event == "unit_evaded";
     }
     // Events that say nothing has moved on do not count as progress: diagnostics, position samples
     // and path decisions of a leader that stands (or re-paths) in place, the player's comings and
@@ -2005,6 +2032,112 @@ namespace DungeonLeadKernel
         return s != LeadState::Combat && s != LeadState::BossCombat;
     }
 
+    // ---- units that evade ----
+    //
+    // A creature the core's script sends into evade mode (a boss that evades when its pre-requisite
+    // encounter is not done, a unit that cannot reach its target) is no target for a pull for as long
+    // as it evades, and one that evaded right after the party engaged it is left out of the leader's
+    // own pulls for a while: the leader pulls it again and again otherwise, the unit evades every time,
+    // and the walk never gets on. A unit that beats a member of the party is never judged by this.
+    constexpr uint32_t kEvadeLeftOutMs = 60000;          // how long a unit that evaded is left out of own pulls
+    constexpr uint32_t kEvadeForgetMs = 10 * 60 * 1000;  // an evade older than this is forgotten
+    constexpr std::size_t kEvadeBookMax = 32;
+    constexpr uint32_t kEvadeNever = 0xFFFFFFFFu;         // no evade known
+
+    enum class EvadeVerdict : uint8_t
+    {
+        Fine,     // nothing known against it
+        Evading,  // in evade mode now
+        LeftOut,  // evaded within kEvadeLeftOutMs
+    };
+
+    struct EvadeFacts
+    {
+        bool evading = false;       // the unit is in evade mode now
+        bool attacksParty = false;  // its victim is the leader or a player of its group
+        uint32_t msSinceEvade = kEvadeNever;  // since the unit last went into evade mode
+    };
+
+    inline EvadeVerdict JudgeEvade(EvadeFacts const& f)
+    {
+        if (f.attacksParty)
+            return EvadeVerdict::Fine;
+        if (f.evading)
+            return EvadeVerdict::Evading;
+        return f.msSinceEvade < kEvadeLeftOutMs ? EvadeVerdict::LeftOut : EvadeVerdict::Fine;
+    }
+
+    // The first candidate, in order of preference, that is not evading now (-1: every one evades, the
+    // pull waits). A unit that evaded a while ago stays a target here: the route may need it.
+    inline int FirstNotEvading(std::vector<EvadeVerdict> const& verdicts)
+    {
+        for (std::size_t i = 0; i < verdicts.size(); ++i)
+            if (verdicts[i] != EvadeVerdict::Evading)
+                return int(i);
+        return -1;
+    }
+
+    // The session's memory of the units that evaded: when the last time was, how often, and the fight
+    // the evade was last reported for (an evade is reported once per unit and fight).
+    struct EvadeEntry
+    {
+        uint64_t id = 0;
+        uint32_t ts = 0;
+        uint32_t count = 0;
+        uint32_t reportedFight = 0xFFFFFFFFu;
+    };
+
+    // Returns whether this evade is to be reported (the first of the unit in this fight).
+    inline bool NoteEvade(std::vector<EvadeEntry>& book, uint64_t id, uint32_t now, uint32_t fightId)
+    {
+        book.erase(std::remove_if(book.begin(), book.end(),
+                                  [&](EvadeEntry const& e) { return e.id != id && now - e.ts >= kEvadeForgetMs; }),
+                   book.end());
+        auto it = std::find_if(book.begin(), book.end(), [&](EvadeEntry const& e) { return e.id == id; });
+        if (it == book.end())
+        {
+            if (book.size() >= kEvadeBookMax)
+                book.erase(book.begin());  // the oldest
+            book.push_back(EvadeEntry());
+            it = book.end() - 1;
+            it->id = id;
+        }
+        it->ts = now;
+        ++it->count;
+        bool const report = it->reportedFight != fightId;
+        it->reportedFight = fightId;
+        return report;
+    }
+
+    inline uint32_t MsSinceEvade(std::vector<EvadeEntry> const& book, uint64_t id, uint32_t now)
+    {
+        for (EvadeEntry const& e : book)
+            if (e.id == id)
+                return now - e.ts;
+        return kEvadeNever;
+    }
+
+    inline uint32_t EvadeCount(std::vector<EvadeEntry> const& book, uint64_t id)
+    {
+        for (EvadeEntry const& e : book)
+            if (e.id == id)
+                return e.count;
+        return 0;
+    }
+
+    // The core's evade reasons (CreatureAI::EvadeReason) as written in the event.
+    inline char const* EvadeReasonName(uint8_t reason)
+    {
+        switch (reason)
+        {
+            case 0: return "no_hostiles";
+            case 1: return "boundary";
+            case 2: return "sequence_break";
+            case 3: return "no_path";
+            default: return "other";
+        }
+    }
+
     // The leader's own pulls: the grind strategy's "attack anything" walks the leader to a hostile
     // creature it sees - chosen by its distance to the nearest member of the party, so it can stand a
     // hundred yards from the leader - and opens a fight there. On a ship or across a cove that is a
@@ -2022,6 +2155,8 @@ namespace DungeonLeadKernel
         Allowed,
         TooFar,   // the target is beyond the reach of an opportunistic pull
         TalkNpc,  // the party is at the NPC of a talk step
+        Evading,  // the target is in evade mode right now
+        LeftOut,  // the target went into evade mode right after the party engaged it, a short while ago
     };
 
     inline char const* ToString(OwnPull p)
@@ -2031,6 +2166,8 @@ namespace DungeonLeadKernel
             case OwnPull::Allowed: return "allowed";
             case OwnPull::TooFar:  return "too_far";
             case OwnPull::TalkNpc: return "talk_npc";
+            case OwnPull::Evading: return "evading";
+            case OwnPull::LeftOut: return "evaded";
         }
         return "unknown";
     }
@@ -2041,12 +2178,17 @@ namespace DungeonLeadKernel
         float reachYd = 0.0f;        // how far an opportunistic pull may reach (the pull range)
         bool talkNpcNear = false;    // the step is a talk step and its NPC is alive within kTalkNpcHoldYd
         bool attacksParty = false;   // the target's victim is the leader or a player of its group
+        EvadeVerdict evade = EvadeVerdict::Fine;  // JudgeEvade of the target
     };
 
     inline OwnPull DecideOwnPull(OwnPullFacts const& f)
     {
         if (f.targetYd < 0.0f || f.attacksParty)
             return OwnPull::Allowed;
+        if (f.evade == EvadeVerdict::Evading)
+            return OwnPull::Evading;
+        if (f.evade == EvadeVerdict::LeftOut)
+            return OwnPull::LeftOut;
         if (f.talkNpcNear)
             return OwnPull::TalkNpc;
         return f.targetYd > f.reachYd ? OwnPull::TooFar : OwnPull::Allowed;
