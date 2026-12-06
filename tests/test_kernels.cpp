@@ -3855,6 +3855,370 @@ namespace
         Check(PartiesLeft(plenty, need, 0) == 0, "no classes: no parties");
     }
 
+
+    void TestPartyChat()
+    {
+        // ---- the words: whole message, exact, case-insensitive, trailing marks
+        auto const kind = [](char const* msg) { return ParseChatWord(msg).kind; };
+        for (char const* w : {"oom", "mana", "drinking"})
+            Check(kind(w) == ChatWord::Rest, "oom, mana and drinking ask for time");
+        Check(kind("ready") == ChatWord::Ready, "ready ends it");
+        Check(kind("go") == ChatWord::None && kind("Go!") == ChatWord::None && kind("GO.") == ChatWord::None,
+              "go is no word: mod-playerbots turns it into an order for every bot");
+        Check(kind("OOM") == ChatWord::Rest && kind("Drinking") == ChatWord::Rest && kind("GO") == ChatWord::None &&
+                  kind("rEaDy") == ChatWord::Ready,
+              "any case");
+        Check(kind("oom!") == ChatWord::Rest && kind("ready.") == ChatWord::Ready && kind("READY!!!") == ChatWord::Ready &&
+                  kind("mana...") == ChatWord::Rest && kind("oom.!") == ChatWord::Rest,
+              "a run of full stops and exclamation marks after the word");
+        Check(kind("  oom  ") == ChatWord::Rest && kind("\tready\t") == ChatWord::Ready, "spaces around it");
+        Check(kind("oom pls") == ChatWord::None && kind("I am oom") == ChatWord::None && kind("ready ready") == ChatWord::None &&
+                  kind("ready to go") == ChatWord::None && kind("no oom") == ChatWord::None,
+              "a word inside a sentence is not the word");
+        Check(kind("ready?") == ChatWord::None && kind("mana?") == ChatWord::None, "a question is not a command");
+        Check(kind("") == ChatWord::None && kind("!") == ChatWord::None && kind("   ") == ChatWord::None && kind(".") == ChatWord::None,
+              "nothing, or marks alone");
+        Check(kind("oomm") == ChatWord::None && kind("g") == ChatWord::None && kind("goo") == ChatWord::None &&
+                  kind("drink") == ChatWord::None && kind("drinkin") == ChatWord::None && kind("rdy") == ChatWord::None &&
+                  kind("o om") == ChatWord::None && kind("oo!m") == ChatWord::None,
+              "near misses are not words");
+        Check(kind("oom\n") == ChatWord::None && kind("oom\n!") == ChatWord::None, "no control characters inside");
+        Check(kind("!oom") == ChatWord::None && kind("/oom") == ChatWord::None && kind("#p oom") == ChatWord::None,
+              "a prefix is not the word");
+        Check(std::string(ParseChatWord("OOM!").word) == "oom" && std::string(ParseChatWord(" Ready. ").word) == "ready",
+              "the word is reported in lower case, without the marks");
+        Check(kind("\xc3\x96om") == ChatWord::None && kind("o\xc3\xb6m") == ChatWord::None, "ASCII only");
+        Check(kind("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa") == ChatWord::None,
+              "a long line is no word");
+
+        // ---- which chat: party (and a party leader's), not raid, not addon traffic
+        Check(IsPartyChatType(0x02, false) && IsPartyChatType(0x33, false), "party chat, and the party leader's");
+        Check(!IsPartyChatType(0x03, false) && !IsPartyChatType(0x28, false) && !IsPartyChatType(0x00, false) &&
+                  !IsPartyChatType(0x07, false),
+              "raid, raid leader, say and whisper are not party chat");
+        Check(!IsPartyChatType(0x02, true), "addon traffic is no one speaking");
+
+        // ---- who may command
+        ChatWordFacts player;
+        player.word = ChatWord::Rest;
+        player.sessionHasPlayer = true;
+        player.senderIsSessionPlayer = true;
+        Check(DecideChatWord(player) == ChatWhy::Accepted, "the session's own player asking for time: accepted");
+        ChatWordFacts bot = player;
+        bot.senderIsBot = true;
+        bot.senderIsSessionPlayer = false;
+        Check(DecideChatWord(bot) == ChatWhy::Bot, "a bot is never heard");
+        ChatWordFacts botReady = bot;
+        botReady.word = ChatWord::Ready;
+        botReady.holdOn = true;
+        Check(DecideChatWord(botReady) == ChatWhy::Bot, "not even to end a hold");
+        ChatWordFacts other = player;
+        other.senderIsSessionPlayer = false;
+        Check(DecideChatWord(other) == ChatWhy::OtherPlayer, "another real player of the group is not heard");
+        ChatWordFacts otherReady = other;
+        otherReady.word = ChatWord::Ready;
+        otherReady.holdOn = true;
+        Check(DecideChatWord(otherReady) == ChatWhy::OtherPlayer, "nor can they end a hold");
+        ChatWordFacts nobody = player;
+        nobody.sessionHasPlayer = false;
+        nobody.senderIsSessionPlayer = false;
+        Check(DecideChatWord(nobody) == ChatWhy::NoSessionPlayer, "a session nobody asked for listens to no one");
+        ChatWordFacts off = player;
+        off.featureOn = false;
+        Check(DecideChatWord(off) == ChatWhy::FeatureOff, "switched off: nothing is heard");
+        ChatWordFacts offReady = off;
+        offReady.word = ChatWord::Ready;
+        offReady.holdOn = true;
+        Check(DecideChatWord(offReady) == ChatWhy::FeatureOff, "also not to end a hold");
+        ChatWordFacts dead = player;
+        dead.senderAlive = false;
+        Check(DecideChatWord(dead) == ChatWhy::PlayerDead, "a dead player asks for nothing: the hold for the dead is its own");
+        ChatWordFacts again = player;
+        again.holdOn = true;
+        Check(DecideChatWord(again) == ChatWhy::AlreadyHolding, "a second 'oom' does not start the bound over");
+        ChatWordFacts back = player;
+        back.alreadyRecovered = true;
+        Check(DecideChatWord(back) == ChatWhy::Recovered && ChatAccepted(ChatWhy::Recovered),
+              "'oom' from a player with their mana back who stands: heard, nothing to wait for");
+        back.holdOn = true;
+        Check(DecideChatWord(back) == ChatWhy::AlreadyHolding, "a hold that is on stays the first answer");
+        ChatWordFacts backBot = back;
+        backBot.holdOn = false;
+        backBot.senderIsBot = true;
+        backBot.senderIsSessionPlayer = false;
+        Check(DecideChatWord(backBot) == ChatWhy::Bot, "who may speak comes before any of it");
+        Check(ChatAccepted(ChatWhy::Accepted) && !ChatAccepted(ChatWhy::Bot) && !ChatAccepted(ChatWhy::NoHold) &&
+                  !ChatAccepted(ChatWhy::AlreadyHolding),
+              "only a word that changed or answered something is accepted");
+        {
+            PlayerRestFacts full;
+            full.manaPct = 100.0f;
+            Check(PlayerRestRecovered(full), "full mana and standing: recovered at once");
+            full.sitting = true;
+            Check(!PlayerRestRecovered(full), "sitting: not yet");
+        }
+        // refused words are recorded once a minute for each word and reason
+        Check(ChatRejectDue(false, 0), "the first refused word is recorded");
+        Check(!ChatRejectDue(true, kChatRejectGapMs - 1) && ChatRejectDue(true, kChatRejectGapMs),
+              "the same refused word again within a minute is not");
+        ChatWordFacts ready = player;
+        ready.word = ChatWord::Ready;
+        Check(DecideChatWord(ready) == ChatWhy::NoHold, "'ready' with nothing held has nothing to release");
+        ready.holdOn = true;
+        Check(DecideChatWord(ready) == ChatWhy::Accepted, "'ready' ends the hold");
+        ChatWordFacts readyDead = ready;
+        readyDead.senderAlive = false;
+        Check(DecideChatWord(readyDead) == ChatWhy::Accepted, "and is heard from a player who fell over since");
+        ChatWordFacts none;
+        Check(DecideChatWord(none) == ChatWhy::NotAWord, "no word, no verdict");
+        for (ChatWhy w : {ChatWhy::Accepted, ChatWhy::Recovered, ChatWhy::FeatureOff, ChatWhy::Bot, ChatWhy::OtherPlayer, ChatWhy::NoSessionPlayer,
+                          ChatWhy::PlayerDead, ChatWhy::AlreadyHolding, ChatWhy::NoHold, ChatWhy::NotAWord})
+            Check(std::string(ToString(w)) != "?", "every verdict has a name");
+
+        // ---- the hold: start, recovery, release, bound
+        PlayerRestFacts sitting;
+        sitting.manaPct = 10.0f;
+        sitting.sitting = true;
+        PlayerRestHold h;
+        Check(StepPlayerRest(h, sitting, 2000) == PlayerRestEnd::None && !h.on, "no hold, nothing to step");
+        Check(ReleasePlayerRest(h) == PlayerRestEnd::None, "nothing to release");
+        StartPlayerRest(h);
+        Check(h.on && h.totalMs == 0 && h.heldMs == 0, "a fresh hold");
+        Check(StepPlayerRest(h, sitting, 2000) == PlayerRestEnd::None && h.on, "drinking at 10%: held");
+        PlayerRestFacts standingLow = sitting;
+        standingLow.sitting = false;
+        Check(StepPlayerRest(h, standingLow, 2000) == PlayerRestEnd::None && h.on,
+              "standing at 10% (before sitting down, or after getting up too soon): still held");
+        PlayerRestFacts sitHigh = sitting;
+        sitHigh.manaPct = 100.0f;
+        Check(StepPlayerRest(h, sitHigh, 2000) == PlayerRestEnd::None && h.on,
+              "full mana but still sitting: held until standing");
+        PlayerRestFacts atLine = standingLow;
+        atLine.manaPct = kPlayerRestManaPct - 0.5f;
+        Check(StepPlayerRest(h, atLine, 2000) == PlayerRestEnd::None && h.on, "just under the line: held");
+        atLine.manaPct = kPlayerRestManaPct;
+        Check(StepPlayerRest(h, atLine, 2000) == PlayerRestEnd::Recovered && !h.on, "at the line and standing: over");
+        Check(h.totalMs == 10000 && h.heldMs == 10000, "the time it lasted is counted");
+        Check(StepPlayerRest(h, atLine, 2000) == PlayerRestEnd::None && h.totalMs == 10000, "an ended hold counts nothing");
+
+        // "ready" ends it at once, whatever the mana is
+        StartPlayerRest(h);
+        Check(StepPlayerRest(h, sitting, 2000) == PlayerRestEnd::None, "held");
+        Check(ReleasePlayerRest(h) == PlayerRestEnd::Released && !h.on, "'ready' releases it");
+        Check(ReleasePlayerRest(h) == PlayerRestEnd::None, "once");
+
+        // a player without a mana pool waits only to stand
+        PlayerRestFacts rogue;
+        rogue.usesMana = false;
+        rogue.manaPct = 0.0f;
+        rogue.sitting = true;
+        StartPlayerRest(h);
+        Check(StepPlayerRest(h, rogue, 2000) == PlayerRestEnd::None, "no mana pool, sitting: held");
+        rogue.sitting = false;
+        Check(StepPlayerRest(h, rogue, 2000) == PlayerRestEnd::Recovered, "no mana pool, standing: nothing to wait for");
+
+        // the bound: counted in the time the party stands out of a fight
+        StartPlayerRest(h);
+        PlayerRestEnd end = PlayerRestEnd::None;
+        uint32_t passes = 0;
+        for (; passes < 1000 && end == PlayerRestEnd::None; ++passes)
+            end = StepPlayerRest(h, sitting, 2000);
+        Check(end == PlayerRestEnd::Timeout && !h.on && passes * 2000 == kPlayerRestMaxMs, "90 s of waiting, then the party goes on");
+        Check(kPlayerRestMaxMs == 90000, "the bound is 90 seconds");
+        StartPlayerRest(h);
+        for (uint32_t t = 0; t < kPlayerRestMaxMs - 2000; t += 2000)
+            Check(StepPlayerRest(h, sitting, 2000) == PlayerRestEnd::None, "inside the bound: held");
+        Check(StepPlayerRest(h, sitting, 2000) == PlayerRestEnd::Timeout, "the bound");
+
+        // a fight that is running is not affected: it does not count toward the bound and does not end it
+        StartPlayerRest(h);
+        PlayerRestFacts fight = standingLow;
+        fight.partyInCombat = true;
+        fight.manaPct = 100.0f;  // even full mana does not end it in a fight: it is judged when the fight is over
+        bool heldThrough = true;
+        for (int i = 0; i < 200; ++i)  // 400 s of fighting
+            heldThrough = heldThrough && StepPlayerRest(h, fight, 2000) == PlayerRestEnd::None && h.on;
+        Check(heldThrough && h.heldMs == 0 && h.totalMs == 400000, "a long fight neither uses up the bound nor ends the hold");
+        PlayerRestFacts over = sitting;
+        for (uint32_t t = 0; t < kPlayerRestMaxMs - 2000; t += 2000)
+            StepPlayerRest(h, over, 2000);
+        Check(h.on, "the bound still has its 90 s once the fight is over");
+        Check(StepPlayerRest(h, over, 2000) == PlayerRestEnd::Timeout, "and runs out then");
+        StartPlayerRest(h);
+        Check(StepPlayerRest(h, fight, 2000) == PlayerRestEnd::None, "a word said in a fight waits for it to end");
+        fight.partyInCombat = false;
+        Check(StepPlayerRest(h, fight, 2000) == PlayerRestEnd::Recovered, "mana is back when it is over: the hold ends at once");
+
+        // the player is gone: the waits for an absent player take over
+        StartPlayerRest(h);
+        PlayerRestFacts gone = sitting;
+        gone.playerPresent = false;
+        Check(StepPlayerRest(h, gone, 2000) == PlayerRestEnd::PlayerGone && !h.on, "dead, offline or left: the hold ends");
+        StartPlayerRest(h);
+        gone.partyInCombat = true;
+        Check(StepPlayerRest(h, gone, 2000) == PlayerRestEnd::PlayerGone, "also in a fight");
+
+        // a new word after the end starts a fresh hold with a fresh bound
+        StartPlayerRest(h);
+        for (int i = 0; i < 10; ++i)
+            StepPlayerRest(h, sitting, 2000);
+        StartPlayerRest(h);
+        Check(h.on && h.heldMs == 0 && h.totalMs == 0, "starting again starts the clock over");
+
+        // ---- what the readiness says
+        {
+            ReadinessPolicy const p;
+            PartyFacts f;
+            f.hasGroup = true;
+            f.master.assigned = true;
+            f.master.online = true;
+            f.master.alive = true;
+            f.master.inGroup = true;
+            f.master.sameMap = true;
+            f.master.distance = 10.0f;
+            auto member = [](bool self, bool master, bool bot, bool healer)
+            {
+                PartyMemberFacts m;
+                m.isSelf = self;
+                m.isMaster = master;
+                m.isBot = bot;
+                m.isHealerBySpec = healer;
+                m.isHealerRole = healer;
+                m.alive = true;
+                m.online = true;
+                m.sameMap = true;
+                m.distance = 10.0f;
+                return m;
+            };
+            f.members = {member(true, false, true, false), member(false, true, false, false), member(false, false, true, true),
+                         member(false, false, true, false)};
+            Check(EvaluateReadiness(f, p, ReadyPurpose::Walk).status == ReadyStatus::Ready &&
+                      EvaluateReadiness(f, p, ReadyPurpose::Pull).status == ReadyStatus::Ready,
+                  "a party that is ready");
+            f.playerRest = true;
+            Readiness const walk = EvaluateReadiness(f, p, ReadyPurpose::Walk);
+            Readiness const pull = EvaluateReadiness(f, p, ReadyPurpose::Pull);
+            Check(walk.status == ReadyStatus::PlayerResting && pull.status == ReadyStatus::PlayerResting,
+                  "the player's hold stops the walk and the pull");
+            Check(walk.offender == 1 && pull.offender == 1, "and names the player");
+            Check(std::string(ToString(ReadyStatus::PlayerResting)).find("mana") != std::string::npos, "named");
+            Check(RecoveryFor(ReadyStatus::PlayerResting, true) == RecoveryReason::None,
+                  "a wait the player asked for is no recovery: no bound but its own");
+
+            // a fight that is running is not affected: the walk's fight check comes first, and a pull
+            // that is under way is the class AI's
+            PartyFacts fighting = f;
+            fighting.members[2].inCombat = true;
+            Check(EvaluateReadiness(fighting, p, ReadyPurpose::Walk).status == ReadyStatus::PartyInCombat,
+                  "in a fight the party is in combat, not waiting");
+            // what comes before it keeps its place
+            PartyFacts masterDead = f;
+            masterDead.master.alive = false;
+            Check(EvaluateReadiness(masterDead, p, ReadyPurpose::Walk).status == ReadyStatus::MasterUnavailable,
+                  "a player who died meanwhile is the other wait's");
+            PartyFacts healerDrinks = f;
+            healerDrinks.members[2].sitting = true;
+            Check(EvaluateReadiness(healerDrinks, p, ReadyPurpose::Walk).status == ReadyStatus::Drinking,
+                  "a bot drinking is reported first");
+            PartyFacts lowMana = f;
+            lowMana.members[2].manaPct = 5.0f;
+            Check(EvaluateReadiness(lowMana, p, ReadyPurpose::Pull).status == ReadyStatus::LowHealerMana,
+                  "the healer's mana is reported first");
+            // the player drinking themselves: the status that already exists
+            PartyFacts playerDrinks = f;
+            playerDrinks.playerRest = false;
+            playerDrinks.members[1].sitting = true;
+            Check(EvaluateReadiness(playerDrinks, p, ReadyPurpose::Walk).status == ReadyStatus::Drinking,
+                  "a player sitting with a drink is waited for without a word as well");
+            // without the hold nothing changes
+            PartyFacts off = f;
+            off.playerRest = false;
+            Check(EvaluateReadiness(off, p, ReadyPurpose::Pull).status == ReadyStatus::Ready, "no hold, no wait");
+        }
+        Check(!LivenessCountsEvent("player_chat"), "what the player says and the hold's start and end are no progress of the leader");
+
+        // ---- the healer that drinks
+        {
+            PartyFacts f;
+            f.hasGroup = true;
+            auto member = [](bool self, bool master, bool bot, bool healer, bool sitting)
+            {
+                PartyMemberFacts m;
+                m.isSelf = self;
+                m.isMaster = master;
+                m.isBot = bot;
+                m.isHealerRole = healer;
+                m.isHealerBySpec = healer;
+                m.alive = true;
+                m.sameMap = true;
+                m.sitting = sitting;
+                return m;
+            };
+            f.members = {member(true, false, true, false, false), member(false, true, false, true, true),
+                         member(false, false, true, false, true), member(false, false, true, true, true)};
+            Check(HealerDrinkSpeaker(f, ReadyStatus::Drinking) == 3,
+                  "the healer bot that is drinking speaks, not the player and not a damage dealer");
+            Check(HealerDrinkSpeaker(f, ReadyStatus::LowHealerMana) == 3, "also while the wait is the healer's mana");
+            Check(HealerDrinkSpeaker(f, ReadyStatus::LowHealth) == -1 && HealerDrinkSpeaker(f, ReadyStatus::PlayerResting) == -1 &&
+                      HealerDrinkSpeaker(f, ReadyStatus::Ready) == -1,
+                  "no other wait is the healer's");
+            PartyFacts standing = f;
+            standing.members[3].sitting = false;
+            Check(HealerDrinkSpeaker(standing, ReadyStatus::LowHealerMana) == -1,
+                  "a healer that does not drink does not say it does");
+            PartyFacts dps = f;
+            dps.members[3].isHealerRole = false;
+            Check(HealerDrinkSpeaker(dps, ReadyStatus::Drinking) == -1, "a damage dealer drinking is not the healer's line");
+            PartyFacts away = f;
+            away.members[3].sameMap = false;
+            Check(HealerDrinkSpeaker(away, ReadyStatus::Drinking) == -1, "a healer on another map says nothing");
+            PartyFacts gm = f;
+            gm.members[3].gameMaster = true;
+            Check(HealerDrinkSpeaker(gm, ReadyStatus::Drinking) == -1, "nor does a game master");
+            PartyFacts playerHealer = f;
+            playerHealer.members[3].isBot = false;
+            Check(HealerDrinkSpeaker(playerHealer, ReadyStatus::Drinking) == -1, "a real player is no bot to speak for");
+            PartyFacts self = f;
+            self.members[0].isHealerRole = true;
+            self.members[0].sitting = true;
+            Check(HealerDrinkSpeaker(self, ReadyStatus::Drinking) == 3, "the leader is not the healer that is waited for");
+        }
+        {
+            HealerDrinkWait w;
+            Check(!StepHealerDrink(w, true, 2000, true, false, 0), "a first look at a wait: too soon to say anything");
+            Check(StepHealerDrink(w, true, 2000, true, false, 0), "after the blip time it says so");
+            Check(!StepHealerDrink(w, true, 2000, true, true, 0), "once per wait");
+            Check(!StepHealerDrink(w, true, 60000, true, true, 70000), "also in a long wait");
+            Check(!StepHealerDrink(w, false, 2000, true, true, 70000) && w.waitedMs == 0 && !w.told, "a pass without it ends the wait");
+            Check(!StepHealerDrink(w, true, 2000, true, true, 10000) && !StepHealerDrink(w, true, 2000, true, true, 12000),
+                  "a new wait within a minute of the last words says nothing");
+            Check(StepHealerDrink(w, true, 2000, true, true, kHealerDrinkTellMs), "a minute after the last time it may again");
+            HealerDrinkWait quiet;
+            Check(!StepHealerDrink(quiet, true, 2000, false, false, 0) && !StepHealerDrink(quiet, true, 2000, false, false, 0) &&
+                      !StepHealerDrink(quiet, true, 30000, false, false, 0) && !quiet.told,
+                  "with nobody to read it, nothing is said");
+            Check(StepHealerDrink(quiet, true, 2000, true, false, 0), "and when somebody joins, the wait still gets its line");
+            HealerDrinkWait blip;
+            StepHealerDrink(blip, true, 2000, true, false, 0);
+            Check(!StepHealerDrink(blip, false, 2000, true, false, 0) && !StepHealerDrink(blip, true, 2000, true, false, 0),
+                  "a wait of one pass is a blip, and a gap starts the count over");
+        }
+
+        // ---- the simulated player's words go through the same reader
+        for (uint32_t roll = 0; roll < 20; ++roll)
+        {
+            Check(ParseChatWord(SimRestSay(roll)).kind == ChatWord::Rest, "every way the simulated player asks for time is read");
+            Check(ParseChatWord(SimReadySay(roll)).kind == ChatWord::Ready, "and every way it says it is ready");
+            Check(SimRestManaPct(roll) >= 5 && SimRestManaPct(roll) <= 25 && float(SimRestManaPct(roll)) < kPlayerRestManaPct,
+                  "it runs out of mana well under the line");
+        }
+        Check(std::string(ToString(SimAction::Rest)) == "rest", "the action is named");
+        Check(std::string(ToString(PlayerRestEnd::Released)) == "ready_word" && std::string(ToString(PlayerRestEnd::Timeout)) == "timeout" &&
+                  std::string(ToString(PlayerRestEnd::Recovered)) == "recovered" &&
+                  std::string(ToString(PlayerRestEnd::PlayerGone)) == "player_gone",
+              "the ends are named for the record");
+    }
+
     void TestSimPlayer()
     {
         Check(ChooseSimAction(0, false) == SimAction::Lag, "lowest draws: lag");
@@ -3863,12 +4227,16 @@ namespace
         Check(ChooseSimAction(140, false) == SimAction::Die, "then die");
         Check(ChooseSimAction(160, false) == SimAction::Logout, "then log out");
         Check(ChooseSimAction(175, false) == SimAction::Leave, "then leave the group");
-        Check(ChooseSimAction(178, false) == SimAction::Follow, "most draws: play along");
+        Check(ChooseSimAction(178, false) == SimAction::Rest, "then run out of mana");
+        Check(ChooseSimAction(227, false) == SimAction::Rest && ChooseSimAction(228, false) == SimAction::Follow,
+              "most draws: play along");
+        Check(ChooseSimAction(200, true) == SimAction::Follow, "no sitting down to drink in a fight");
         Check(ChooseSimAction(0, true) == SimAction::Follow, "no lagging off in a fight");
         Check(ChooseSimAction(160, true) == SimAction::Follow, "no logout in a fight");
         Check(ChooseSimAction(140, true) == SimAction::Die, "dying in a fight is fine");
         // at the default scale every absence stays under two minutes, below any session bound for a missing player
-        for (SimAction a : {SimAction::Lag, SimAction::Still, SimAction::Away, SimAction::Die, SimAction::Logout})
+        for (SimAction a : {SimAction::Lag, SimAction::Still, SimAction::Away, SimAction::Die, SimAction::Logout,
+                            SimAction::Rest})
             Check(SimActionMs(a, 999) < 120000 && SimActionMs(a, 999, 100) < 120000,
                   "at the default scale an absence stays under two minutes");
         // the default scale reproduces the unscaled durations exactly (earlier seeds replay as before)
@@ -3877,7 +4245,7 @@ namespace
             bool same = true;
             for (Range r : {Range{SimAction::Lag, 20000, 60000}, Range{SimAction::Still, 10000, 30000},
                             Range{SimAction::Away, 30000, 90000}, Range{SimAction::Die, 15000, 50000},
-                            Range{SimAction::Logout, 30000, 90000}})
+                            Range{SimAction::Logout, 30000, 90000}, Range{SimAction::Rest, 15000, 45000}})
                 for (uint32_t roll = 0; roll < 1000; ++roll)
                     same = same && SimActionMs(r.a, roll) == r.lo + (r.hi - r.lo) * roll / 1000 &&
                            SimActionMs(r.a, roll, 100) == SimActionMs(r.a, roll);
@@ -3895,7 +4263,9 @@ namespace
         Check(SimActionMs(SimAction::Lag, 0) == 20000 && SimActionMs(SimAction::Follow, 500) == 0, "durations");
         Check(kSimDecideMs == 60000, "the script decides once a minute");
         Check(kSimChances[0] + kSimChances[1] + kSimChances[2] + kSimChances[3] + kSimChances[4] + kSimChances[5] == 178,
-              "the script's chances (per mille) add up to what the draws above rely on");
+              "the script's chances (per mille) before the rest add up to what the draws above rely on");
+        Check(kSimChances[6] == 50 && SimActionMs(SimAction::Rest, 0, 600) == 90000,
+              "the rest is drawn at 50 per mille, and at scale 600 it can pass the hold's bound");
         Check(RouteSimEvent(true, true) == SimEventRoute::Write && RouteSimEvent(true, false) == SimEventRoute::Write,
               "an event whose session leader resolves is written");
         Check(RouteSimEvent(false, true) == SimEventRoute::Hold,
@@ -5275,6 +5645,7 @@ int main()
     TestRejoinBounds();
     TestLivenessWaitsForPlayer();
     TestPlayerHold();
+    TestPartyChat();
     TestChestUse();
     TestFightWatch();
     TestStuckEnemy();

@@ -231,6 +231,17 @@ including a validation party with a simulated player, and never to a bot-only se
 a ghost running back and an offline player stay the absence wait's business. `player_hold` events record start and
 end.
 
+The session's player can also ask for time in party chat (`AiPlayerbot.DungeonLead.PartyChat`). The core's
+group chat hook hears every party message of a real player, and of a bot character that sends one as a chat
+packet (the simulated player of a validation party does); a message that is exactly one of the words is queued
+for the world thread, which judges it against the session: only the player the session was started for is
+obeyed, never a bot or another player, and every word, accepted or not, is a `player_chat` event.
+`oom`, `mana` or `drinking` start a hold that is the readiness's `PlayerResting` - the walk and the pull wait
+for it - and ends when the player's mana is back at 80% and they are not eating or drinking, at 90 s of waiting
+out of a fight (a fight that is running neither ends it nor counts), when the player is gone, or at `ready`;
+the leader says so in party chat when the time runs out and the player is on their feet (a player who still sits is waited for by the `Drinking` readiness as before). The same pass lets a bot healer that the leader
+waits for say once that it is drinking. The hold is no recovery reason and no progress for the stall watch.
+
 What a session writes over and over while it only waits or flaps - the wait report, pack and pull state
 changes, holds, target plans and crowd control marks, the strategy repair of the guard - is no progress and
 does not keep the watch quiet; the waits that have their own bound (a door, a step's event, a bot's run back, a

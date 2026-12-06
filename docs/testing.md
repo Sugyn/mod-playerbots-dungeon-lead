@@ -9,7 +9,8 @@ need any of it, and its settings should stay at their defaults.
   same time) with fresh bot-only test parties and writes one result line per dungeon. Details,
   requirements and the maturity levels: [tools/live_validation](../tools/live_validation/README.md).
 - **Simulated player.** A bot in a validation party can play a seeded, scripted "player": it
-  follows, lags behind, stands still, goes away, dies, logs out and back in, or leaves the group.
+  follows, lags behind, stands still, goes away, dies, logs out and back in, leaves the group, or
+  runs out of mana and says so in party chat (`oom`, later `ready`), as a client would send it.
   The module treats it like a real player. This lets a campaign test the party's wait for a player
   without a human.
 - **Dungeon finder start.** With a simulated player, a validation party can join the dungeon finder

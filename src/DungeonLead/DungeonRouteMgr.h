@@ -325,6 +325,15 @@ struct DungeonLeadState
     uint32 playerHoldSince = 0;
     uint32 playerHoldTellTs = 0;   // the last time the party said why it waits
     bool playerHoldTold = false;   // ... and whether that was for this hold
+    // Party chat of the session's player (DungeonLead::StepPartyChat): the hold "oom" starts (the
+    // readiness reads it through DungeonPartyState), the time of the last pass, when the party last
+    // said something about the hold; the wait of a bot healer that drinks and when it last said so.
+    DungeonLeadKernel::PlayerRestHold playerRest;
+    uint32 partyChatStepTs = 0;
+    uint32 playerRestTellTs = 0;
+    DungeonLeadKernel::HealerDrinkWait healerDrink;
+    std::vector<std::pair<std::string, uint32>> chatRejectTs;  // "word/reason" -> when a refused word was last recorded
+    uint32 healerDrinkTellTs = 0;
     bool farFromMasterTold = false;  // one-shot "We're waiting for you!" until the player catches up
     std::string spreadOffenderTold;  // name of the last bot we pinged about for a too-spread group, "" if none
     int32 announcedStep = -1;        // one-shot "heading to X" per step, not spammed every tick

@@ -38,6 +38,9 @@ behaviour and does not always land.
 close and has mana, nobody is dead, eating or drinking, and the party is together. It then moves on. A
 party without a healer is not held up by a healer's mana.
 
+**Out of mana?** Type `oom` in party chat and the party holds until you are back; see
+[Asking the party to wait](#asking-the-party-to-wait).
+
 **After a wipe.** A wipe is counted when the leading tank bot dies. The run is not given up at once. By
 default, dead bots are resurrected by a party member or walk back from the graveyard (an owner can
 switch this off). The party gathers, and the run goes on from the last group that was cleared. If you
@@ -54,6 +57,31 @@ tried again for a set number of rounds; if it still fails, the run ends as parti
 carries, or with a lever; otherwise the tank waits for the door to open. Some dungeon events are done
 too, such as talking to a character or using an object. Some keys only a real player can use. The tank
 tells you then, and waits.
+
+## Asking the party to wait
+
+Type one of these words in **party chat** (`/p`). The whole message must be the word: any case is
+fine, and full stops or exclamation marks after it too (`OOM!`, `ready.`), but not a sentence and not a
+question (`ready?` is a question, not an order).
+
+| You type | What happens |
+|---|---|
+| `oom`, `mana` or `drinking` | The tank holds the walk and the next pull. It goes on when your mana is back at 80% and you are not eating or drinking, or after 90 seconds, whichever comes first (it says so when the time is up and you are on your feet). A class without mana waits only until you are standing. If your mana is back already, the word changes nothing. |
+| `ready` | The wait ends at once. |
+
+- Only you are heard: the player the run belongs to. A bot, or another player in the group, saying
+  the same words changes nothing. Raid chat, whispers and `/say` are not heard either.
+- A fight that is already running is not affected, and the time of a fight does not count toward the
+  90 seconds. The tank says once that it waits for you, at most once a minute.
+- The hold of the word lasts 90 seconds at most. A player who still sits with a drink after that is
+  waited for as before: the party waits for anyone who is eating or drinking, without a word. The
+  word is for the moments before you sit down, and for getting your mana back without a drink.
+- When the party waits for a bot healer that is drinking, the healer says so once in party chat
+  ("Drinking - back in a moment"), at most once a minute.
+- mod-playerbots reads `ready` as a ready check, so each bot also whispers its own readiness to you;
+  that is harmless. `go` is not a release word: it is a mod-playerbots command that sends every bot
+  walking to the nearest NPC or player, so do not type it during a run.
+- `AiPlayerbot.DungeonLead.PartyChat = 0` turns all of this off ([configuration](configuration.md)).
 
 ## How a run ends
 

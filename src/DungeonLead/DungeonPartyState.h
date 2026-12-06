@@ -49,6 +49,10 @@ namespace DungeonPartyState
     bool HeldOnlyByIgnored(Player* leader, Player* member);
     DungeonLeadKernel::ReadinessPolicy Policy();  // from DungeonLeadConfig
 
+    // Sitting with a food or drink regeneration aura: what the readiness counts as eating or drinking
+    // (a character that only sits down does not hold the party).
+    bool IsEatingOrDrinking(Player* member);
+
     // The way from `member` to the leader along the navmesh by the member's own path search: -1 when
     // it cannot be measured, DungeonLeadKernel::kUnreachableYd when there is no way, else its length.
     float WayToLeader(Player* member, Player* leader);
