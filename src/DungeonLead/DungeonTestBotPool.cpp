@@ -7,6 +7,7 @@
  */
 
 #include "DungeonTestBotPool.h"
+#include "AiFactory.h"
 #include "DungeonSimPlayer.h"
 #include "LFGMgr.h"
 #include "DungeonLeadActions.h"
@@ -144,8 +145,10 @@ namespace
     // skills/spells/quests/equipment pipeline (see PlayerbotFactory.cpp) rather than
     // re-implementing its dozens of sub-steps. For Tank/Healer, overrides just the one piece that
     // needs to be deterministic instead of random (the talent spec) and re-runs InitEquipment()
-    // once more so gear matches the FINAL spec. For Dps, leaves Randomize()'s own spec choice as-is
-    // (pure-DPS classes don't need one optimized spec the way Tank/Healer do).
+    // once more so gear matches the FINAL spec. For Dps, keeps Randomize()'s spec when it is a damage
+    // spec; one that tanks or heals (a Protection warrior, a Holy priest) is replaced by a damage
+    // spec of the class (DpsSpecNoFor) unless ValidationDpsSpec is 0, which leaves the randomizer's
+    // choice as it was.
     void PrepareProfile(Player* bot, DungeonLead::TestBotRole role, uint32 targetLevel)
     {
         PlayerbotFactory factory(bot, targetLevel);
@@ -156,6 +159,18 @@ namespace
             RoleClassSpec const rc = ClassSpecFor(role);
             PlayerbotFactory::InitTalentsBySpecNo(bot, rc.specNo, /*reset*/ true);
             factory.InitEquipment(false, false);
+        }
+        else if (sDungeonLeadConfig.dungeonLeadValidationDpsSpec)
+        {
+            int const specNo = DungeonLeadKernel::DpsSpecNoFor(bot->getClass(), AiFactory::GetPlayerSpecTab(bot),
+                                                               PlayerbotAI::IsTank(bot, /*bySpec*/ true));
+            if (specNo != DungeonLeadKernel::kKeepSpec)
+            {
+                LOG_INFO("playerbots.dungeonlead", "[DungeonLead][TestBotPool] {} dps slot: spec set to premade {}",
+                         bot->GetName(), specNo);
+                PlayerbotFactory::InitTalentsBySpecNo(bot, specNo, /*reset*/ true);
+                factory.InitEquipment(false, false);
+            }
         }
 
         if (PlayerbotAI* botAI = GET_PLAYERBOT_AI(bot))
@@ -176,9 +191,10 @@ namespace
     // bot's current AI *strategy* (ContainsStrategy(STRATEGY_TYPE_HEAL)), which can lag behind the
     // talent change PrepareProfile() just applied. bySpec=true checks AiFactory::GetPlayerSpecTab()
     // against the real talent tab (WARRIOR_TAB_PROTECTION=2, PRIEST_TAB_HOLY=1, matching the specNo
-    // values ClassSpecFor() uses) - the same state InitTalentsBySpecNo() just set. Dps: no role
-    // check (any spec is valid DPS), but if the requested class has a known CC spell (see
-    // CcSpellFor), that spell must actually be known.
+    // values ClassSpecFor() uses) - the same state InitTalentsBySpecNo() just set. Dps: with
+    // ValidationDpsSpec the spec must be neither a tank's nor a healer's (a spec the change could
+    // not set fails the bot instead of seating a second tank); and if the requested class has a
+    // known CC spell (see CcSpellFor), that spell must actually be known.
     bool VerifyReady(Player* bot, DungeonLead::TestBotRole role)
     {
         PlayerbotAI* botAI = GET_PLAYERBOT_AI(bot);
@@ -189,6 +205,11 @@ namespace
             return PlayerbotAI::IsTank(bot, /*bySpec*/ true);
         if (role == DungeonLead::TestBotRole::Healer)
             return PlayerbotAI::IsHeal(bot, /*bySpec*/ true);
+
+        if (sDungeonLeadConfig.dungeonLeadValidationDpsSpec &&
+            !DungeonLeadKernel::DpsSpecReady(PlayerbotAI::IsTank(bot, /*bySpec*/ true),
+                                             PlayerbotAI::IsHeal(bot, /*bySpec*/ true)))
+            return false;
 
         uint32 const ccSpell = CcSpellFor(bot->getClass());
         return ccSpell == 0 || bot->HasSpell(ccSpell);

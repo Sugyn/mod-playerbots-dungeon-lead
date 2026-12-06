@@ -53,6 +53,7 @@ Use the full name with the prefix `AiPlayerbot.DungeonLead.`; where the file goe
 | `AiPlayerbot.DungeonLead.ValidationRepeat` | 1 | 0-1000 | passes over a validation campaign's dungeon list; 0 = until stopped |
 | `AiPlayerbot.DungeonLead.ValidationAutostart` | `""` | - | LFG ids of a validation campaign started 2 minutes after the server starts; empty = off |
 | `AiPlayerbot.DungeonLead.ValidationQueue` | 0 | 0 / 1 | validation parties go through the dungeon finder as one group (needs `QueueAutoStart` 1 and `ValidationSimPlayer` 1 or 2) |
+| `AiPlayerbot.DungeonLead.ValidationDpsSpec` | 1 | 0 / 1 | 1 = a validation party's damage dealers get a damage spec (a warrior is Arms or Fury, never Protection; a priest is Shadow, a paladin Retribution, a shaman not Restoration, a druid not Restoration or the bear) and a bot whose spec stays a tank's or healer's is not used; 0 = the randomizer's choice, as before |
 | `AiPlayerbot.DungeonLead.ValidationSimPlayer` | 0 | 0-2 | 1 / 2 = a validation party's first dps / healer plays a simulated player that the module treats like a real one |
 | `AiPlayerbot.DungeonLead.ValidationSimPlayerSeed` | 0 | 0-2147483647 | seed of the simulated player's script; 0 = from the clock |
 | `AiPlayerbot.DungeonLead.ValidationSimAbsenceScale` | 100 | 100-2000 | the simulated player's absences last this percent of the script's own; 100 = unchanged |
