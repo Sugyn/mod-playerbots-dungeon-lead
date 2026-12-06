@@ -136,6 +136,16 @@ bool DungeonRecoveryController::Update(PlayerbotAI* botAI, DungeonPartySnapshot 
     RecoveryReason const observed = DungeonLeadKernel::RecoveryObservedFor(
         eligible ? Observe(botAI, party, pullHoldExpired, who) : RecoveryReason::None, party.facts);
 
+    // A fight is not waiting: a recovery kept open through one starts its clocks over when the fight
+    // is over (DungeonLeadKernel::RestartAfterFight), so a long fight cannot use up the windows or
+    // the episode cap of a wait that began before it.
+    if (DungeonLeadKernel::RestartAfterFight(st.recovery, DungeonLeadKernel::IsFightState(st.state), now))
+        DungeonLead::RecordEventV2(botAI, "recovery_clock_restart",
+                                   DungeonLeadKernel::JsonLine()
+                                       .Str("reason", DungeonLeadKernel::ToString(st.recovery.reason))
+                                       .Str("state", DungeonLeadKernel::ToString(st.state))
+                                       .Done());
+
     // An ordinary wait (eating, drinking, healing up) does not run through a fight: its clock would
     // be long past the abort mark when the fight ends. It starts afresh after the fight if still
     // needed.
@@ -427,9 +437,24 @@ bool DungeonRecoveryController::Update(PlayerbotAI* botAI, DungeonPartySnapshot 
                     brought = it->second;
             st.outcome = DungeonRunOutcome::Failed;
             st.failureDomain = DungeonFailureDomain::Recovery;
-            st.failureReason = observed == RecoveryReason::LeadershipLost ? DungeonFailureReason::InternalInvariant
-                               : limit != DungeonLeadKernel::StragglerLimit::None ? DungeonFailureReason::StragglerLimit
-                                                                                   : DungeonFailureReason::PlayerMissing;
+            // player_missing only when the reason concerns the session's player (the master, or a member
+            // that is no bot); a bot's reason is a recovery that timed out
+            switch (DungeonLeadKernel::RecoveryFailureFor(observed, limit != DungeonLeadKernel::StragglerLimit::None,
+                                                          who && !IsBotMember(who)))
+            {
+                case DungeonLeadKernel::RecoveryFailure::InternalInvariant:
+                    st.failureReason = DungeonFailureReason::InternalInvariant;
+                    break;
+                case DungeonLeadKernel::RecoveryFailure::StragglerLimit:
+                    st.failureReason = DungeonFailureReason::StragglerLimit;
+                    break;
+                case DungeonLeadKernel::RecoveryFailure::PlayerMissing:
+                    st.failureReason = DungeonFailureReason::PlayerMissing;
+                    break;
+                case DungeonLeadKernel::RecoveryFailure::RecoveryTimeout:
+                    st.failureReason = DungeonFailureReason::RecoveryTimeout;
+                    break;
+            }
             DungeonLead::RecordEvent(botAI, "recovery_failed", detail,
                                      DungeonLeadKernel::JsonLine()
                                          .Str("reason", DungeonLeadKernel::ToString(observed))

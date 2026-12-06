@@ -1235,6 +1235,71 @@ bool DungeonLead::WatchSessionLiveness(PlayerbotAI* botAI, DungeonLeadState& st,
     return true;
 }
 
+namespace
+{
+    // Who opened the fight (docs/telemetry-schema-v2.md, fight_opener): of the members engaged with
+    // the fight's first unit when the fight was first seen, the one DungeonLeadKernel::PickFightOpener
+    // ranks first - with its distance to the unit and to the leader, and whether the current step has a
+    // stand spot and the leader stands on it. One event per fight, from the combat manager's books
+    // (Unit::IsInCombatWith) and the members' victims; nothing is scanned.
+    void RecordFightOpener(PlayerbotAI* botAI, DungeonLeadState const& st, Group* group, Creature* unit)
+    {
+        using DungeonLeadKernel::JsonLine;
+        Player* bot = botAI->GetBot();
+        std::vector<Player*> members;
+        std::vector<DungeonLeadKernel::OpenerFact> facts;
+        Unit* const unitVictim = unit->GetVictim();
+        for (GroupReference* ref = group->GetFirstMember(); ref; ref = ref->next())
+        {
+            Player* member = ref->GetSource();
+            if (!member || member->GetMapId() != bot->GetMapId())
+                continue;
+            DungeonLeadKernel::OpenerFact f;
+            f.alive = member->IsAlive();
+            f.inCombatWithUnit = member->IsInCombatWith(unit);
+            f.attacksUnit = member->GetVictim() == unit;
+            f.unitAttacksIt = unitVictim && unitVictim->GetCharmerOrOwnerPlayerOrPlayerItself() == member;
+            f.distToUnit = member->GetExactDist(unit);
+            members.push_back(member);
+            facts.push_back(f);
+        }
+        int const pick = DungeonLeadKernel::PickFightOpener(facts);
+        Player* opener = pick >= 0 ? members[size_t(pick)] : nullptr;
+
+        bool hasStand = false;
+        float standDist = -1.0f;
+        if (DungeonRoute const* route = st.lfgId ? sDungeonRouteMgr.GetByLfgId(st.lfgId) : nullptr)
+            if (st.stepIndex < route->steps.size() && route->steps[st.stepIndex].hasStand)
+            {
+                DungeonRouteStep const& step = route->steps[st.stepIndex];
+                hasStand = true;
+                standDist = bot->GetExactDist(step.standX, step.standY, step.standZ);
+            }
+
+        JsonLine j;
+        j.Num("fight_id", uint32_t(st.fightId))
+            .Str("unit", unit->GetName())
+            .Num("entry", uint32_t(unit->GetEntry()))
+            .Num("unit_dist_leader", bot->GetExactDist(unit))
+            .Num("engaged", DungeonLeadKernel::OpenerCandidates(facts))
+            .Bool("stand", hasStand)
+            .Bool("leader_at_stand", DungeonLeadKernel::LeaderOnStandSpot(hasStand, standDist,
+                                                                         sDungeonLeadConfig.dungeonLeadArriveDistance))
+            .Num("leader_dist_stand", standDist);
+        if (opener)
+        {
+            j.Str("name", opener->GetName())
+                .Str("role", PlayerbotAI::IsTank(opener) ? "tank" : PlayerbotAI::IsHeal(opener) ? "healer" : "dps")
+                .Bool("leader", opener == bot)
+                .Bool("attacks_unit", facts[size_t(pick)].attacksUnit)
+                .Bool("victim_of_unit", facts[size_t(pick)].unitAttacksIt)
+                .Num("dist_unit", facts[size_t(pick)].distToUnit)
+                .Num("dist_leader", opener == bot ? 0.0f : bot->GetExactDist(opener));
+        }
+        DungeonLead::RecordEventV2(botAI, "fight_opener", j.Done());
+    }
+}
+
 void DungeonLead::ObserveCombatEvidence(PlayerbotAI* botAI, DungeonLeadState& st, Group* group)
 {
     using DungeonLeadKernel::JsonLine;
@@ -1369,6 +1434,7 @@ void DungeonLead::ObserveCombatEvidence(PlayerbotAI* botAI, DungeonLeadState& st
                           .Num("other_mana_pct", brought.otherManaPct)
                           .Num("since_wipe_ms", DungeonLeadKernel::SinceWipeMs(st.wipeCount, st.lastWipeTs, getMSTime()))
                           .Done());
+        RecordFightOpener(botAI, st, group, attackers.front().first);
     }
     DungeonRoute const* const fightRoute = st.lfgId ? sDungeonRouteMgr.GetByLfgId(st.lfgId) : nullptr;
     for (auto const& [c, victim] : attackers)

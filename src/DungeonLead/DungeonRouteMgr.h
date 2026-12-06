@@ -145,7 +145,10 @@ enum class DungeonFailureReason : uint8
     LeaderDisconnected,
     // A party bot was brought to the leader again and again (DungeonLeadKernel::StragglerLimitHit):
     // the party cannot be kept together.
-    StragglerLimit
+    StragglerLimit,
+    // A recovery ran out its windows on a bot's reason (a straggler, a lost or dead member, a wait
+    // for a bot's mana or health): no player is missing. See DungeonLeadKernel::RecoveryFailureFor.
+    RecoveryTimeout
 };
 
 char const* ToString(DungeonRunOutcome v);

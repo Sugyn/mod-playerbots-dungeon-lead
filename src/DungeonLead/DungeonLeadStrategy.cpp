@@ -123,6 +123,8 @@ namespace
                 DungeonRouteStep const& step = route->steps[st.stepIndex];
                 facts.talkNpcNear = step.kind == DungeonRouteKind::Talk && step.entry &&
                                     bot->FindNearestCreature(step.entry, DungeonLeadKernel::kTalkNpcHoldYd, /*alive*/ true);
+                // the step's fight is opened from its stand spot by the pull controller, not by a pull of the leader's own
+                facts.standStep = step.hasStand;
             }
         DungeonLeadKernel::OwnPull const verdict = DungeonLeadKernel::DecideOwnPull(facts);
         if (verdict == DungeonLeadKernel::OwnPull::Allowed)

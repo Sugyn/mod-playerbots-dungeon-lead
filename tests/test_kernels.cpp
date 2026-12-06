@@ -2666,6 +2666,91 @@ namespace
         Check(DecideRecovery(RecoveryReason::PersistentWait, 152500 - 1000, 152500 - 1000, policy) == RecoveryStep::Abort,
               "control: a wait kept open through the fight is past the abort mark");
 
+        // The measured sequence: a straggler recovery opens, a 232 s fight runs, and after it another
+        // reason (a healer low on mana) is seen. Nothing waited through the fight.
+        {
+            constexpr uint32_t t0 = 667100;
+            // control: the clocks left running through the fight abort on the first pass with another reason
+            RecoveryTimers old;
+            ObserveRecovery(old, RecoveryReason::PartyFragmented, t0, 7);
+            Check(ObserveRecovery(old, RecoveryReason::PersistentWait, 905000), "the other reason starts a recovery");
+            Check(DecideRecovery(old.reason, 909100 - old.reasonSince, 909100 - old.episodeSince, policy) == RecoveryStep::Abort,
+                  "control: without the restart the episode cap (240 s) ends it 4 s into the new reason");
+
+            RecoveryTimers r;
+            ObserveRecovery(r, RecoveryReason::PartyFragmented, t0, 7);
+            Check(!RestartAfterFight(r, false, t0 + 2000), "before the fight nothing restarts");
+            for (uint32_t now = 669000; now < 903000; now += 2000)  // the fight: the controller is not eligible
+                Check(!RestartAfterFight(r, true, now), "no restart while the fight runs");
+            Check(r.reasonSince == t0 && r.episodeSince == t0, "the fight does not touch the clocks");
+            Check(RestartAfterFight(r, false, 903000), "the first pass after the fight restarts them");
+            Check(r.reasonSince == 903000 && r.episodeSince == 903000 && r.step == RecoveryStep::None, "reason, episode and step start over");
+            Check(!RestartAfterFight(r, false, 905000), "once per fight");
+            Check(ObserveRecovery(r, RecoveryReason::PersistentWait, 905000), "persistent_wait is a new recovery");
+            Check(DecideRecovery(r.reason, 909100 - r.reasonSince, 909100 - r.episodeSince, policy) == RecoveryStep::Act,
+                  "the run goes on 8 s after the boss died");
+            Check(DecideRecovery(r.reason, 905000 + 60000 - r.reasonSince, 905000 + 60000 - r.episodeSince, policy) == RecoveryStep::Escalate &&
+                      DecideRecovery(r.reason, 905000 + 120000 - r.reasonSince, 905000 + 120000 - r.episodeSince, policy) == RecoveryStep::Abort,
+                  "the new reason has its own full windows, and still ends by them");
+
+            // the same reason after the fight restarts as well
+            RecoveryTimers same;
+            ObserveRecovery(same, RecoveryReason::PartyFragmented, t0, 7);
+            RestartAfterFight(same, true, 700000);
+            Check(RestartAfterFight(same, false, 903000), "a recovery that goes on after the fight restarts too");
+            Check(!ObserveRecovery(same, RecoveryReason::PartyFragmented, 904000, 7) &&
+                      DecideRecovery(same.reason, 904000 - same.reasonSince, 904000 - same.episodeSince, policy) == RecoveryStep::Act,
+                  "and acts afresh");
+
+            // flapping between reasons without a fight is still bounded by the shared cap
+            RecoveryTimers flap;
+            uint32_t now = 1000;
+            ObserveRecovery(flap, RecoveryReason::PartyFragmented, now);
+            for (int i = 0; i < 9; ++i)  // 270 s
+            {
+                now += 30000;
+                ObserveRecovery(flap, i % 2 ? RecoveryReason::PartyFragmented : RecoveryReason::PersistentWait, now);
+            }
+            Check(DecideRecovery(flap.reason, now - flap.reasonSince, now - flap.episodeSince, policy) == RecoveryStep::Abort,
+                  "reasons that flap are capped as one episode");
+
+            // nothing open: a fight leaves no mark, and a closed recovery is not restarted
+            RecoveryTimers none;
+            RestartAfterFight(none, true, 1000);
+            Check(!none.fightSeen && !RestartAfterFight(none, false, 2000), "no recovery open: nothing to restart");
+            RecoveryTimers closed;
+            ObserveRecovery(closed, RecoveryReason::PartyFragmented, 1000);
+            RestartAfterFight(closed, true, 2000);
+            ObserveRecovery(closed, RecoveryReason::None, 3000);
+            Check(!closed.fightSeen && !RestartAfterFight(closed, false, 4000), "a recovery that closed in the fight leaves no restart behind");
+
+            Check(IsFightState(LeadState::Combat) && IsFightState(LeadState::BossCombat) && !IsFightState(LeadState::PostCombat) &&
+                      !IsFightState(LeadState::WaitingReady) && !IsFightState(LeadState::Recovery),
+                  "a fight is Combat or BossCombat");
+            Check(LivenessRepeatEvent("recovery_clock_restart") && !LivenessCountsEvent("recovery_clock_restart"),
+                  "the restart is no progress of the session");
+        }
+
+        // The failure label: player_missing is the session's player
+        {
+            using R = RecoveryReason;
+            using F = RecoveryFailure;
+            Check(RecoveryFailureFor(R::PersistentWait, false, false) == F::RecoveryTimeout, "a bot healer's mana is no missing player");
+            Check(RecoveryFailureFor(R::PartyFragmented, false, false) == F::RecoveryTimeout, "a bot straggler is no missing player");
+            Check(RecoveryFailureFor(R::MemberLost, false, false) == F::RecoveryTimeout && RecoveryFailureFor(R::MemberDead, false, false) == F::RecoveryTimeout,
+                  "a bot lost or dead is no missing player");
+            Check(RecoveryFailureFor(R::MasterUnavailable, false, false) == F::PlayerMissing &&
+                      RecoveryFailureFor(R::MasterTooFar, false, false) == F::PlayerMissing,
+                  "the player dead, gone or too far is a missing player");
+            Check(RecoveryFailureFor(R::PersistentWait, false, true) == F::PlayerMissing &&
+                      RecoveryFailureFor(R::PartyFragmented, false, true) == F::PlayerMissing,
+                  "a reason whose subject is a real player is about the player");
+            Check(RecoveryFailureFor(R::PartyFragmented, true, false) == F::StragglerLimit, "the straggler limit keeps its label");
+            Check(RecoveryFailureFor(R::LeadershipLost, false, false) == F::InternalInvariant, "leadership lost keeps its label");
+            Check(std::string(ToString(F::RecoveryTimeout)) == "recovery_timeout" && std::string(ToString(F::PlayerMissing)) == "player_missing",
+                  "the labels the failure reasons are written with");
+        }
+
         Check(!WalkBackFromEntrance(true, 5, true, 150.0f), "150 yd exactly -> resume directly");
         Check(WalkBackFromEntrance(true, 5, true, 150.5f), "past 150 yd on an anchor route -> walk back");
         Check(!WalkBackFromEntrance(false, 5, true, 630.0f), "no anchors -> resume directly however far");
@@ -3927,6 +4012,51 @@ namespace
         Check(DpsSpecReady(false, false), "a damage spec is ready");
         Check(!DpsSpecReady(true, false), "a tank is not a ready damage dealer");
         Check(!DpsSpecReady(false, true), "a healer is not a ready damage dealer");
+    }
+
+    void TestBossOutOfPackScan()
+    {
+        BossScanFacts f;
+        f.boss = true;
+        // the Gashra row with Krik'thir standing 18 yd from it: a boss, not the row's, not fighting
+        Check(BossOutOfPackScan(f), "a boss near a pack row is left out of the row's scan");
+        // the candidate that stays: Gashra himself is no boss, so he is in the scan
+        BossScanFacts gashra;
+        Check(!BossOutOfPackScan(gashra), "a creature that is no boss is in the scan");
+        // boss rows are unchanged
+        f.bossRow = true;
+        Check(!BossOutOfPackScan(f), "a boss row's scan keeps its bosses");
+        f.bossRow = false;
+        // a row about the very creature (an event or stand-spot row on a boss's entry)
+        f.ownEntry = true;
+        Check(!BossOutOfPackScan(f), "a row's own creature is in its scan even when it is a boss");
+        f.ownEntry = false;
+        // a boss that already fights the party belongs to the fight
+        f.engagedWithParty = true;
+        Check(!BossOutOfPackScan(f), "a boss that fights the party stays in the scan");
+        // the plan with the boss out: the pack's own members rank, not the boss
+        std::vector<TargetCandidate> cs;
+        TargetCandidate gash;
+        gash.id = 1;
+        gash.elite = true;
+        gash.distToAnchor = 0.f;
+        TargetCandidate krik;
+        krik.id = 2;
+        krik.boss = true;
+        krik.elite = true;
+        krik.distToAnchor = 18.f;
+        cs = {gash, krik};
+        Check(PickTargetPlan(cs, TargetPlan{}, false).primary == 2, "with the boss in the scan the boss is the primary (why it is left out)");
+        BossScanFacts kf;
+        kf.boss = true;
+        cs.clear();
+        if (!BossOutOfPackScan(kf))
+            cs.push_back(krik);
+        cs.insert(cs.begin(), gash);
+        Check(cs.size() == 1 && PickTargetPlan(cs, TargetPlan{}, false).primary == 1, "with the boss out the row's own unit is the primary");
+        // a row whose only creature in the scan is the boss: no plan, no pull of the boss
+        cs.clear();
+        Check(PickTargetPlan(cs, TargetPlan{}, false).primary == 0, "with nothing else in the scan there is no primary");
     }
 
     void TestPartyChat()
@@ -5816,6 +5946,80 @@ void TestOwnPull()
     Check(std::string(ToString(OwnPull::TooFar)) == "too_far" && std::string(ToString(OwnPull::TalkNpc)) == "talk_npc",
           "the reasons have names for the event");
     Check(kTalkNpcHoldYd > 30.0f && kTalkNpcHoldYd < 100.0f, "the NPC's neighbourhood is wider than a pull and is no region");
+
+    // a step with a stand spot: its fight is opened from the spot (Drak'Tharon Keep, Novos)
+    {
+        OwnPullFacts s;
+        s.reachYd = 30.0f;
+        s.standStep = true;
+        s.targetYd = 8.0f;
+        Check(DecideOwnPull(s) == OwnPull::StandSpot, "Novos 8 yd from the leader on the way to the spot is not pulled by the leader");
+        s.targetYd = 29.0f;
+        Check(DecideOwnPull(s) == OwnPull::StandSpot, "nor within the pull range from the spot's side of the room");
+        s.targetYd = 55.0f;
+        Check(DecideOwnPull(s) == OwnPull::StandSpot, "and a far target is held for the step, not for the distance");
+        s.attacksParty = true;
+        Check(DecideOwnPull(s) == OwnPull::Allowed, "a creature that already attacks the party is engaged, spot or not");
+        s.attacksParty = false;
+        s.targetYd = -1.0f;
+        Check(DecideOwnPull(s) == OwnPull::Allowed, "no target, nothing to hold");
+        s.targetYd = 8.0f;
+        s.evade = EvadeVerdict::Evading;
+        Check(DecideOwnPull(s) == OwnPull::Evading, "an evading target keeps the reason it had");
+        s.evade = EvadeVerdict::Fine;
+        s.standStep = false;
+        Check(DecideOwnPull(s) == OwnPull::Allowed, "the same target on a step without a spot is pulled as before");
+        s.targetYd = 45.0f;
+        Check(DecideOwnPull(s) == OwnPull::TooFar, "and the range still applies there");
+        Check(std::string(ToString(OwnPull::StandSpot)) == "stand_spot", "the reason has a name for the event");
+    }
+}
+
+void TestFightOpener()
+{
+    auto const fact = [](bool alive, bool inCombat, bool attacks, bool victim, float dist) {
+        OpenerFact f;
+        f.alive = alive;
+        f.inCombatWithUnit = inCombat;
+        f.attacksUnit = attacks;
+        f.unitAttacksIt = victim;
+        f.distToUnit = dist;
+        return f;
+    };
+    // Novos opened from afar: the healer is its victim and in combat with it, the others are not
+    {
+        std::vector<OpenerFact> const m = {fact(true, false, false, false, 50.0f),  // leader, 50 yd
+                                           fact(true, true, false, true, 44.0f),    // healer: engaged, the victim
+                                           fact(true, false, false, false, 47.0f)};
+        Check(PickFightOpener(m) == 1, "the one engaged with the unit opened it, not the leader who stands 50 yd away");
+        Check(OpenerCandidates(m) == 1, "a single candidate");
+    }
+    // a ranged opener beats a healer that is only in combat with the unit
+    {
+        std::vector<OpenerFact> const m = {fact(true, true, false, false, 12.0f), fact(true, true, true, false, 35.0f)};
+        Check(PickFightOpener(m) == 1, "a member that attacks the unit ranks above one that is only in combat with it");
+        Check(OpenerCandidates(m) == 2, "two candidates are said to be two");
+    }
+    // equals: the nearest to the unit, then the first in the group's order
+    {
+        std::vector<OpenerFact> const m = {fact(true, true, true, false, 30.0f), fact(true, true, true, false, 8.0f),
+                                           fact(true, true, true, false, 8.0f)};
+        Check(PickFightOpener(m) == 1, "among equals the nearest to the unit, the first of two at the same distance");
+    }
+    // the victim of the unit with no combat ref is the last resort; the dead never open
+    {
+        std::vector<OpenerFact> const m = {fact(false, true, true, true, 2.0f), fact(true, false, false, true, 20.0f)};
+        Check(PickFightOpener(m) == 1, "a dead member does not open a fight; the unit's victim is the last resort");
+        Check(OpenerCandidates(m) == 1, "and counts as the one candidate");
+        Check(PickFightOpener({fact(true, false, false, false, 5.0f)}) == -1, "nobody engaged: no opener");
+        Check(PickFightOpener({}) == -1 && OpenerCandidates({}) == 0, "no members: no opener");
+    }
+    // the leader and the stand spot
+    Check(!LeaderOnStandSpot(false, -1.0f, 8.0f), "a step without a spot has no leader on it");
+    Check(LeaderOnStandSpot(true, 2.9f, 8.0f) && LeaderOnStandSpot(true, 3.0f, 8.0f), "the leader at the spot (the spot's arrival distance)");
+    Check(!LeaderOnStandSpot(true, 3.5f, 8.0f), "a leader 3.5 yd from the spot has not reached it");
+    Check(!LeaderOnStandSpot(true, 36.0f, 8.0f), "a leader on its way to the spot is not on it");
+    Check(LivenessRepeatEvent("fight_opener") && !LivenessCountsEvent("fight_opener"), "the record is no progress of the session");
 }
 
 void TestEvadingUnits()
@@ -6370,6 +6574,7 @@ int main()
     TestLeaderOffGround();
     TestPartyTeam();
     TestDpsSpec();
+    TestBossOutOfPackScan();
     TestQueueStart();
     TestSimPlayer();
     TestRunBack();
@@ -6390,6 +6595,7 @@ int main()
     TestRouteWaypointFallback();
     TestSessionHygiene();
     TestOwnPull();
+    TestFightOpener();
     TestEvadingUnits();
     TestLivenessMove();
     TestSkipAfterWipe();
