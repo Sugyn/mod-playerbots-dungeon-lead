@@ -15,6 +15,7 @@
 #include "ObjectGuid.h"
 
 #include <functional>
+#include <memory>
 #include <mutex>
 #include <string>
 #include <map>
@@ -513,6 +514,36 @@ struct DungeonLeadState
     };
     std::vector<FightBoss> fightBosses;
     std::vector<std::pair<ObjectGuid, bool>> memberAlive;
+    // Evidence for the telemetry of a death (DungeonLead::ObserveCombatEvidence, one sample per guard
+    // pass): each member's health over the last seconds and the units that held it, and what the
+    // healers were casting. Nothing here decides anything.
+    struct MemberWatch
+    {
+        ObjectGuid guid;
+        DungeonLeadKernel::HealthRing health;
+        std::vector<DungeonLeadKernel::DeathUnit> units;
+        uint32 unitsTs = 0;
+    };
+    std::vector<MemberWatch> memberWatch;
+    struct HealerCastNote
+    {
+        std::string name;
+        bool alive = false;
+        uint32 spell = 0;
+        ObjectGuid target;
+        std::string targetName;
+        uint32 manaPct = 0;
+    };
+    std::vector<HealerCastNote> healerCasts;  // of the previous guard pass
+    uint32 healerCastsTs = 0;
+    // The tank's refused pickups (DungeonLeadMultiplier writes it from the bot's own update, the
+    // guard pass reads it), behind its own lock.
+    struct HoldBook
+    {
+        std::mutex mtx;
+        DungeonLeadKernel::HoldLedger ledger;
+    };
+    std::shared_ptr<HoldBook> holdBook = std::make_shared<HoldBook>();
     // The session's one authoritative state - only DungeonLeadBrain::TransitionTo changes it.
     // Starting: leadership requested, not observed yet. Stopping: strategies restored, handback
     // not observed yet. Everything in between is an active session (see DungeonLeadBrain).

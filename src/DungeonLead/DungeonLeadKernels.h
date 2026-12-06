@@ -22,6 +22,7 @@
 #include <cstdint>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace DungeonLeadKernel
@@ -1239,7 +1240,8 @@ namespace DungeonLeadKernel
     inline bool LivenessRepeatEvent(std::string_view event)
     {
         return event == "waiting" || event == "pack_state" || event == "pack_resolution" || event == "pull_state" ||
-               event == "leash_hold" || event == "target_plan" || event == "mark_moon" ||
+               event == "leash_hold" || event == "pickup_hold" || event == "pickup_hold_end" ||
+               event == "target_plan" || event == "mark_moon" ||
                event == "combat_unit_joined" || event == "mob_fleeing" || event == "cc_outcome" ||
                event == "cc_landed" || event == "cc_released" ||
                event == "dead_member_state" || event == "strategy_restored" || event == "pull_gate" ||
@@ -2815,6 +2817,212 @@ namespace DungeonLeadKernel
     inline bool BossAnchorAtHome(bool anchorSet, float anchorDistToBossHome, float bossLeash)
     {
         return !anchorSet || anchorDistToBossHome <= bossLeash;
+    }
+
+    // ---------------------------------------------------------------------------------------
+    // Evidence for held pickups and for deaths (telemetry only: nothing here decides anything
+    // the party does)
+    // ---------------------------------------------------------------------------------------
+
+    // What a chase without a pickup bound would do with a target the tank now holds back from:
+    // follow any mob that beats a party member or runs for help, wherever it stands, and
+    // anything else only within the leash radius of the anchor.
+    inline bool UnboundedChaseFollows(LeashFacts const& f, bool runningForHelp, float leashRadius)
+    {
+        if (!f.anchorSet || !f.inCombat || !f.hasTarget || f.targetAttackingParty || runningForHelp)
+            return true;
+        return f.targetDistFromAnchor <= leashRadius;
+    }
+
+    // One refused pickup, kept from its first refusal until it is reported: a refusal is repeated
+    // on every action evaluation, the report is one start and one end per unit and fight.
+    struct HeldPickup
+    {
+        uint64_t unitId = 0;
+        uint32_t unitEntry = 0;
+        std::string unitName;
+        uint64_t victimId = 0;  // the party member the unit was beating, 0 = none
+        std::string victimName;
+        uint32_t fightId = 0;
+        uint32_t firstMs = 0;
+        uint32_t lastMs = 0;
+        uint32_t refusals = 0;
+        int64_t victimDiedAfterMs = -1;  // the victim's death, from the first refusal, within kHoldFateMs
+        bool reported = false;
+    };
+
+    constexpr uint32_t kHoldQuietMs = 4000;     // no refusal for this long: the hold has ended
+    constexpr uint32_t kHoldFateMs = 30000;     // how long the victim's fate is followed
+    constexpr uint32_t kHoldMaxAgeMs = 90000;   // a hold still refused after this is reported anyway
+    constexpr size_t kHoldLedgerCap = 24;       // units tracked at once
+
+    enum class HoldReportWhy : uint8_t { None, Quiet, FightOver, MaxAge };
+
+    inline char const* ToString(HoldReportWhy w)
+    {
+        switch (w)
+        {
+            case HoldReportWhy::Quiet: return "quiet";
+            case HoldReportWhy::FightOver: return "fight_over";
+            case HoldReportWhy::MaxAge: return "max_age";
+            default: return "none";
+        }
+    }
+
+    // When a hold is reported: when its fight is over, when it has been quiet and its victim's fate
+    // is known (kHoldFateMs after the first refusal), or when it has lasted the maximum. A refusal
+    // before the fight's units were seen is booked under the number the fight will get (one above
+    // the current one): that number is a guess, so the hold waits for its fight (or the maximum
+    // age) and is not taken for one of a fight that is over.
+    inline HoldReportWhy HoldDue(HeldPickup const& h, uint32_t nowMs, uint32_t currentFightId, bool fightOpen)
+    {
+        if (h.reported)
+            return HoldReportWhy::None;
+        uint32_t const age = uint32_t(nowMs - h.firstMs);
+        if (h.fightId > currentFightId)
+            return age >= kHoldMaxAgeMs ? HoldReportWhy::MaxAge : HoldReportWhy::None;
+        if (h.fightId != currentFightId || !fightOpen)
+            return HoldReportWhy::FightOver;
+        if (age >= kHoldMaxAgeMs)
+            return HoldReportWhy::MaxAge;
+        if (age >= kHoldFateMs && uint32_t(nowMs - h.lastMs) >= kHoldQuietMs)
+            return HoldReportWhy::Quiet;
+        return HoldReportWhy::None;
+    }
+
+    class HoldLedger
+    {
+    public:
+        // A refusal of `unitId` in `fightId`. True only for the first of that unit in that fight
+        // (the one to write a start event for): the rate limit. A full ledger takes no new unit.
+        bool Note(uint64_t unitId, uint32_t unitEntry, std::string const& unitName, uint64_t victimId,
+                  std::string const& victimName, uint32_t fightId, uint32_t nowMs)
+        {
+            for (HeldPickup& h : _holds)
+                if (h.unitId == unitId && h.fightId == fightId)
+                {
+                    h.lastMs = nowMs;
+                    ++h.refusals;
+                    return false;
+                }
+            if (_holds.size() >= kHoldLedgerCap)
+                return false;
+            HeldPickup h;
+            h.unitId = unitId;
+            h.unitEntry = unitEntry;
+            h.unitName = unitName;
+            h.victimId = victimId;
+            h.victimName = victimName;
+            h.fightId = fightId;
+            h.firstMs = h.lastMs = nowMs;
+            h.refusals = 1;
+            _holds.push_back(h);
+            return true;
+        }
+
+        // A party member died: the holds that were about its beating learn it, within the window.
+        void NoteMemberDeath(uint64_t memberId, uint32_t nowMs)
+        {
+            for (HeldPickup& h : _holds)
+                if (memberId && h.victimId == memberId && h.victimDiedAfterMs < 0 && uint32_t(nowMs - h.firstMs) <= kHoldFateMs)
+                    h.victimDiedAfterMs = int64_t(uint32_t(nowMs - h.firstMs));
+        }
+
+        // The holds that are due now, each once. A reported hold stays in the ledger while its fight
+        // is the current one (or a guessed one, for twice the maximum age), so a hold that starts
+        // again is not announced again.
+        std::vector<std::pair<HeldPickup, HoldReportWhy>> TakeDue(uint32_t nowMs, uint32_t currentFightId, bool fightOpen)
+        {
+            std::vector<std::pair<HeldPickup, HoldReportWhy>> out;
+            for (HeldPickup& h : _holds)
+                if (HoldReportWhy const why = HoldDue(h, nowMs, currentFightId, fightOpen); why != HoldReportWhy::None)
+                {
+                    h.reported = true;
+                    out.emplace_back(h, why);
+                }
+            _holds.erase(std::remove_if(_holds.begin(), _holds.end(),
+                                        [&](HeldPickup const& h)
+                                        {
+                                            return h.reported && (h.fightId < currentFightId ||
+                                                                  (h.fightId > currentFightId &&
+                                                                   uint32_t(nowMs - h.firstMs) > 2 * kHoldMaxAgeMs));
+                                        }),
+                         _holds.end());
+            return out;
+        }
+
+        size_t Size() const { return _holds.size(); }
+
+    private:
+        std::vector<HeldPickup> _holds;
+    };
+
+    // A party member's health over the last seconds, one sample per guard pass: a small ring, so
+    // a death can say how it went down.
+    constexpr size_t kHealthRingSize = 8;
+    constexpr uint32_t kHealthWindowMs = 10000;
+    constexpr uint32_t kHealthSampleMinMs = 1500;
+
+    struct HealthSample
+    {
+        uint32_t ts = 0;
+        uint8_t pct = 0;
+    };
+
+    class HealthRing
+    {
+    public:
+        // True when the sample was taken (not within kHealthSampleMinMs of the previous one).
+        bool Push(uint32_t nowMs, float healthPct)
+        {
+            if (_count && uint32_t(nowMs - _s[(_next + kHealthRingSize - 1) % kHealthRingSize].ts) < kHealthSampleMinMs)
+                return false;
+            _s[_next].ts = nowMs;
+            _s[_next].pct = uint8_t(std::min(100.0f, std::max(0.0f, healthPct)));
+            _next = (_next + 1) % kHealthRingSize;
+            _count = std::min(_count + 1, kHealthRingSize);
+            return true;
+        }
+        // The samples of the last `windowMs`, oldest first.
+        std::vector<HealthSample> Recent(uint32_t nowMs, uint32_t windowMs) const
+        {
+            std::vector<HealthSample> out;
+            for (size_t i = 0; i < _count; ++i)
+            {
+                HealthSample const& s = _s[(_next + kHealthRingSize - _count + i) % kHealthRingSize];
+                if (uint32_t(nowMs - s.ts) <= windowMs)
+                    out.push_back(s);
+            }
+            return out;
+        }
+        void Clear() { _count = 0; _next = 0; }
+
+    private:
+        HealthSample _s[kHealthRingSize];
+        size_t _next = 0;
+        size_t _count = 0;
+    };
+
+    // A unit that had a party member as its victim, or the member on its threat list.
+    constexpr size_t kDeathUnitsCap = 6;
+    struct DeathUnit
+    {
+        uint64_t id = 0;
+        uint32_t entry = 0;
+        std::string name;
+        float distAnchor = -1.0f;  // from the fight's anchor, -1 = no anchor
+        bool beating = false;      // it was attacking the member (otherwise: only on its threat list)
+    };
+
+    // The units to report: those beating the member first, then those that only hold it on their
+    // threat list, as many as the cap allows.
+    inline std::vector<DeathUnit> CapDeathUnits(std::vector<DeathUnit> units, size_t cap = kDeathUnitsCap)
+    {
+        std::stable_sort(units.begin(), units.end(),
+                         [](DeathUnit const& a, DeathUnit const& b) { return a.beating && !b.beating; });
+        if (units.size() > cap)
+            units.resize(cap);
+        return units;
     }
 
     // ---------------------------------------------------------------------------------------

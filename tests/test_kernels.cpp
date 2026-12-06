@@ -2845,7 +2845,7 @@ namespace
         for (char const* repeat : {"waiting", "pack_state", "pack_resolution", "pull_state", "leash_hold", "target_plan",
                                    "mark_moon", "combat_unit_joined", "mob_fleeing", "cc_outcome", "cc_landed",
                                    "cc_released", "dead_member_state", "strategy_restored", "pull_gate",
-                                   "boss_state", "boss_state_conflict"})
+                                   "boss_state", "boss_state_conflict", "pickup_hold", "pickup_hold_end"})
             Check(LivenessRepeatEvent(repeat) && !LivenessCountsEvent(repeat),
                   (std::string("a repeating wait or flap report is not progress: ") + repeat).c_str());
         for (char const* progress : {"state_transition", "mob_died", "boss_killed", "pull_start", "pull_established",
@@ -3275,7 +3275,8 @@ namespace
         Check(!FightCountsEvent("member_died") && !FightCountsEvent("member_revived") && !FightCountsEvent("state_transition") &&
                   !FightCountsEvent("pack_state") && !FightCountsEvent("pull_state") && !FightCountsEvent("fight_started"),
               "nor are deaths of members, state, pack and pull changes");
-        Check(!FightCountsEvent("waiting") && !FightCountsEvent("leash_hold") && !FightCountsEvent("dead_member_state"),
+        Check(!FightCountsEvent("waiting") && !FightCountsEvent("leash_hold") && !FightCountsEvent("dead_member_state") &&
+                  !FightCountsEvent("pickup_hold") && !FightCountsEvent("pickup_hold_end"),
               "nor is what repeats while a fight stands still");
         Check(!FightCountsEvent("position_sample") && !FightCountsEvent("walk_blocked") && !FightCountsEvent("path_decision") &&
                   !FightCountsEvent("player_absence_start"),
@@ -4796,6 +4797,149 @@ namespace
     };
 }
 
+void TestPickupEvidence()
+{
+    std::printf("held pickups and death evidence\n");
+    {
+        // an unbounded chase: a mob beating a member or running for help is followed
+        // anywhere, anything else only within the leash radius
+        LeashFacts f;
+        f.anchorSet = f.inCombat = f.hasTarget = true;
+        f.targetDistFromAnchor = 70.0f;
+        Check(!UnboundedChaseFollows(f, false, 30.0f), "a stand-off mob far out was not followed");
+        Check(UnboundedChaseFollows(f, true, 30.0f), "a mob running for help was");
+        f.targetAttackingParty = true;
+        Check(UnboundedChaseFollows(f, false, 30.0f), "a mob beating a member was, wherever it stood");
+        f.targetAttackingParty = false;
+        f.targetDistFromAnchor = 25.0f;
+        Check(UnboundedChaseFollows(f, false, 30.0f), "inside the leash radius it was");
+        f.anchorSet = false;
+        f.targetDistFromAnchor = 99.0f;
+        Check(UnboundedChaseFollows(f, false, 30.0f), "without an anchor everything was");
+    }
+    {
+        HoldLedger l;
+        uint32_t const t0 = 1000;
+        Check(l.Note(11, 100, "Enforcer", 5, "Healer", 3, t0), "the first refusal of a unit in a fight is announced");
+        Check(!l.Note(11, 100, "Enforcer", 5, "Healer", 3, t0 + 50) && !l.Note(11, 100, "Enforcer", 5, "Healer", 3, t0 + 100),
+              "its repeats are not");
+        Check(l.Note(12, 100, "Enforcer", 5, "Healer", 3, t0 + 100), "another unit is");
+        Check(l.Size() == 2, "two holds are kept");
+        HoldLedger other;
+        other.Note(11, 100, "Enforcer", 5, "Healer", 3, t0);
+        Check(other.Note(11, 100, "Enforcer", 5, "Healer", 4, t0 + 10), "the same unit in another fight is announced again");
+
+        // not due while it goes on, and not before the victim's fate was followed
+        Check(l.TakeDue(t0 + 5000, 3, true).empty(), "a short hold in an open fight is not reported yet");
+        l.Note(11, 100, "Enforcer", 5, "Healer", 3, t0 + 29000);
+        l.NoteMemberDeath(5, t0 + 12000);
+        l.NoteMemberDeath(5, t0 + 20000);
+        auto first = l.TakeDue(t0 + 31000, 3, true);
+        Check(first.size() == 1 && first[0].first.unitId == 12 && first[0].second == HoldReportWhy::Quiet,
+              "the hold quiet for 4 s and 30 s old is reported, the one refused 2 s ago is not over");
+        auto due = l.TakeDue(t0 + 36000, 3, true);
+        Check(due.size() == 1 && due[0].first.unitId == 11 && due[0].second == HoldReportWhy::Quiet,
+              "the other one 7 s later");
+        Check(!due.empty() && due[0].first.victimDiedAfterMs == 12000,
+              "the victim's death is kept from the hold's first refusal (12 s in), the later mention does not change it");
+        Check(!due.empty() && due[0].first.refusals == 4 && due[0].first.lastMs == t0 + 29000,
+              "refusals and the last one are kept");
+        Check(l.TakeDue(t0 + 40000, 3, true).empty(), "each hold is reported once");
+        Check(!l.Note(11, 100, "Enforcer", 5, "Healer", 3, t0 + 41000),
+              "a hold that starts again after its report is not announced again");
+        // the fight is over: what is left is reported, and the reported ones of earlier fights are dropped
+        l.Note(13, 100, "Cultist", 0, "", 4, t0 + 50000);
+        auto over = l.TakeDue(t0 + 51000, 4, false);
+        Check(over.size() == 1 && over[0].second == HoldReportWhy::FightOver && over[0].first.fightId == 4,
+              "a closed fight reports its holds whatever their age");
+        Check(l.Size() == 1, "the reported holds of the earlier fight are gone");
+    }
+    {
+        HoldLedger l;
+        l.Note(1, 1, "a", 0, "", 1, 0);
+        l.NoteMemberDeath(0, 1000);
+        auto due = l.TakeDue(100000, 1, true);
+        Check(due.size() == 1 && due[0].second == HoldReportWhy::MaxAge, "a hold refused to the end is reported at the maximum age");
+        Check(!due.empty() && due[0].first.victimDiedAfterMs == -1, "a hold about no member has no victim fate");
+        HeldPickup h;
+        h.fightId = 2;
+        h.firstMs = 0xFFFFFF00u;
+        h.lastMs = 0xFFFFFF00u;
+        Check(HoldDue(h, 0xFFFFFF00u + 31000u, 2, true) == HoldReportWhy::Quiet, "the clock wraps");
+        h.reported = true;
+        Check(HoldDue(h, 0xFFFFFF00u + 31000u, 3, false) == HoldReportWhy::None, "a reported hold is never due again");
+        {
+            // refusals booked under a fight number that is only a guess (one above the current, which is
+            // closed): announced once over many passes, reported when the fight opens or at the maximum age
+            HoldLedger g;
+            uint32_t announced = 0, reports = 0;
+            for (uint32_t pass = 0; pass < 5; ++pass)
+            {
+                uint32_t const t = 1000 + pass * 2000;
+                announced += g.Note(7, 1, "u", 3, "m", 4, t) ? 1 : 0;
+                reports += uint32_t(g.TakeDue(t + 100, 3, false).size());
+            }
+            Check(announced == 1 && reports == 0, "a guessed fight number: one announcement, no report while it waits");
+            Check(g.Size() == 1, "the hold is kept");
+            Check(g.TakeDue(20000, 4, true).empty(), "its fight opens: not due yet");
+            auto fo = g.TakeDue(30000, 4, false);
+            Check(fo.size() == 1 && fo[0].second == HoldReportWhy::FightOver, "and over: reported");
+
+            HoldLedger m;
+            m.Note(7, 1, "u", 0, "", 4, 0);
+            Check(m.TakeDue(kHoldMaxAgeMs - 1, 3, false).empty(), "a guessed hold is not due before the maximum age");
+            auto mx = m.TakeDue(kHoldMaxAgeMs, 3, false);
+            Check(mx.size() == 1 && mx[0].second == HoldReportWhy::MaxAge, "at the maximum age it is");
+            Check(!m.Note(7, 1, "u", 0, "", 4, kHoldMaxAgeMs + 10) && m.TakeDue(kHoldMaxAgeMs + 20, 3, false).empty(),
+                  "reported, it is kept and not announced again");
+            m.TakeDue(2 * kHoldMaxAgeMs + 1, 3, false);
+            Check(m.Size() == 0, "after twice the maximum age a reported guess is dropped");
+        }
+        HoldLedger full;
+        for (uint64_t i = 1; i <= kHoldLedgerCap; ++i)
+            Check(full.Note(i, 1, "u", 0, "", 1, 0), "the ledger takes units up to its cap");
+        Check(!full.Note(999, 1, "u", 0, "", 1, 0) && full.Size() == kHoldLedgerCap, "a unit beyond the cap is dropped");
+        Check(!full.Note(1, 1, "u", 0, "", 1, 10), "a unit it knows is still counted, not announced");
+    }
+    {
+        HealthRing r;
+        Check(r.Recent(0, kHealthWindowMs).empty(), "nothing sampled: nothing to report");
+        Check(r.Push(1000, 100.0f) && !r.Push(1500, 90.0f), "samples closer than the minimum are skipped");
+        Check(r.Push(3000, 80.0f) && r.Push(5000, 55.4f) && r.Push(7000, 130.0f) && r.Push(9000, -4.0f),
+              "a sample every pass is taken");
+        auto s = r.Recent(10000, kHealthWindowMs);
+        Check(s.size() == 5 && s[0].ts == 1000 && s[0].pct == 100 && s[2].pct == 55 && s[3].pct == 100 && s[4].pct == 0,
+              "oldest first, truncated, held to 0-100");
+        auto recent = r.Recent(10000, 4000);
+        Check(recent.size() == 2 && recent[0].ts == 7000, "only the window");
+        for (uint32_t t = 11000; t < 11000 + 12 * 2000; t += 2000)
+            r.Push(t, 50.0f);
+        s = r.Recent(40000, 60000);
+        Check(s.size() == kHealthRingSize, "the ring holds its size and drops the oldest");
+        Check(s.front().ts == 11000 + 4 * 2000 && s.back().ts == 11000 + 11 * 2000, "the newest samples stay");
+        HealthRing w;
+        w.Push(0xFFFFFFF0u, 70.0f);
+        w.Push(0xFFFFFFF0u + 2000u, 60.0f);
+        Check(w.Recent(0xFFFFFFF0u + 3000u, kHealthWindowMs).size() == 2, "the clock wraps here too");
+        w.Clear();
+        Check(w.Recent(5, kHealthWindowMs).empty(), "cleared");
+    }
+    {
+        std::vector<DeathUnit> u;
+        for (int i = 0; i < 5; ++i)
+        {
+            DeathUnit d;
+            d.id = uint64_t(i + 1);
+            d.beating = i >= 3;
+            u.push_back(d);
+        }
+        auto c = CapDeathUnits(u, 4);
+        Check(c.size() == 4 && c[0].id == 4 && c[1].id == 5 && c[2].id == 1 && c[3].id == 2,
+              "units beating the member come first, the rest in order, capped");
+        Check(CapDeathUnits(u).size() == 5 && CapDeathUnits({}).empty(), "under the cap all stay; none is none");
+    }
+}
+
 void TestFightVitals()
 {
     std::printf("fight vitals\n");
@@ -5767,6 +5911,7 @@ int main()
     TestFightWatch();
     TestStuckEnemy();
     TestFightVitals();
+    TestPickupEvidence();
     TestTalkTargetGone();
     TestValidationRefill();
     TestSpawnSpots();
