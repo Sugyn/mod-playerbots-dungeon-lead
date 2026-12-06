@@ -555,6 +555,8 @@ namespace
     void ApplyLeaderFollowerStrategies(PlayerbotAI* botAI, Group* group, bool logWipeDetection = false)
     {
         Player* bot = botAI->GetBot();
+        bool const keepAvoidAoe = DungeonLeadKernel::SessionKeepsAvoidAoe(sDungeonLeadConfig.dungeonLeadAvoidAoe,
+                                                                         sPlayerbotAIConfig.AutoAvoidAoe);
         for (GroupReference* ref = group->GetFirstMember(); ref; ref = ref->next())
         {
             Player* member = ref->GetSource();
@@ -576,7 +578,8 @@ namespace
             };
             auto canCreate = [memberAI](char const* n) { return memberAI->GetAiObjectContext()->GetStrategy(n) != nullptr; };
             std::vector<OwnedStrategy> const followerNonCombat = AvailableStrategies(FollowerNonCombatStrategies(), canCreate);
-            std::vector<OwnedStrategy> const followerCombat = AvailableStrategies(FollowerCombatStrategies(), canCreate);
+            std::vector<OwnedStrategy> const followerCombat =
+                AvailableStrategies(WithAvoidAoe(FollowerCombatStrategies(), keepAvoidAoe), canCreate);
             std::vector<OwnedStrategy> const followerDead = AvailableStrategies(DeadStrategies(), canCreate);
             bool const formationWiped = fv && fv->Save() != "leader";
             std::string const nonCombat = logWipeDetection
@@ -622,7 +625,8 @@ namespace
         };
         auto leaderCanCreate = [botAI](char const* n) { return botAI->GetAiObjectContext()->GetStrategy(n) != nullptr; };
         std::vector<OwnedStrategy> const ownNonCombat = AvailableStrategies(LeaderNonCombatStrategies(), leaderCanCreate);
-        std::vector<OwnedStrategy> const ownCombat = AvailableStrategies(LeaderCombatStrategies(), leaderCanCreate);
+        std::vector<OwnedStrategy> const ownCombat =
+            AvailableStrategies(WithAvoidAoe(LeaderCombatStrategies(), keepAvoidAoe), leaderCanCreate);
         std::vector<OwnedStrategy> const ownDead = AvailableStrategies(DeadStrategies(), leaderCanCreate);
         std::string const leaderNonCombat = logWipeDetection
             ? StrategyDelta(ownNonCombat, leaderHas(BOT_STATE_NON_COMBAT))
@@ -3249,6 +3253,99 @@ DungeonRoute const* DungeonLeadNextAction::ResolveRoute(DungeonLeadState& st)
     return route;
 }
 
+namespace
+{
+    // The completed-encounter mask of the instance the session runs in (false when the bot is not in
+    // it, or the map has no instance script). Read on the map's own thread or after the map updates.
+    bool InstanceEncounterMask(Player* bot, DungeonLeadState const& st, uint32& mask)
+    {
+        Map* map = bot->GetMap();
+        if (!map || !map->IsDungeon() || map->GetInstanceId() != st.instanceId)
+            return false;
+        InstanceScript* script = bot->GetInstanceScript();
+        if (!script)
+            return false;
+        mask = script->GetCompletedEncounterMask();
+        return true;
+    }
+
+    // A boss spawn of the row alive in the map (the spawn store holds every creature of an instance).
+    bool BossSpawnAlive(Map* map, DungeonRouteStep const& step)
+    {
+        Map::CreatureBySpawnIdContainer& store = map->GetCreatureBySpawnIdStore();
+        for (uint32 spawnId : step.bossSpawnIds)
+        {
+            auto const range = store.equal_range(spawnId);
+            if (std::any_of(range.first, range.second, [](auto const& kv) { return kv.second && kv.second->IsAlive(); }))
+                return true;
+        }
+        return false;
+    }
+
+    std::string BossStatePayload(DungeonRouteStep const& step, size_t index, DungeonLeadKernel::BossStateFacts const& f,
+                                 DungeonLeadKernel::BossStateVerdict verdict)
+    {
+        return DungeonLeadKernel::JsonLine()
+            .Str("name", step.boss)
+            .Num("step", uint32_t(index))
+            .Num("entry", uint32_t(step.entry))
+            .Num("bit", int32_t(f.encounterBit))
+            .Str("verdict", DungeonLeadKernel::ToString(verdict))
+            .Bool("alive_in_map", f.aliveInMap)
+            .Num("alive_seen", f.aliveSeen)
+            .Num("spawns", uint32_t(step.bossSpawnIds.size()))
+            .Done();
+    }
+
+    // Writes a row's verdict when it differs from the last one written; a conflict also gets its own event.
+    void TellBossState(PlayerbotAI* botAI, DungeonLeadState& st, DungeonRouteStep const& step, size_t index,
+                       DungeonLeadKernel::BossStateFacts const& f, DungeonLeadKernel::BossStateVerdict verdict)
+    {
+        if (verdict == DungeonLeadKernel::BossStateVerdict::Unmapped || index >= st.bossStateTold.size() ||
+            !DungeonLeadKernel::BossStateChanged(st.bossStateTold[index], verdict))
+            return;
+        st.bossStateTold[index] = DungeonLeadKernel::BossStateTold(verdict);
+        std::string const payload = BossStatePayload(step, index, f, verdict);
+        DungeonLead::RecordEventV2(botAI, "boss_state", payload);
+        if (verdict == DungeonLeadKernel::BossStateVerdict::Conflict)
+        {
+            LOG_INFO("playerbots.dungeonlead", "[DungeonLead] {} boss '{}': the instance credits it as done, yet one is alive",
+                     botAI->GetBot()->GetName(), step.boss);
+            DungeonLead::RecordEventV2(botAI, "boss_state_conflict", payload);
+        }
+    }
+}
+
+void DungeonLead::SyncBossStates(PlayerbotAI* botAI, DungeonLeadState& st, DungeonRoute const& route)
+{
+    Player* bot = botAI->GetBot();
+    if (!DungeonLeadKernel::BossStateSyncAllowed(!st.fightUnits.empty(), bot->IsInCombat()))
+        return;
+    uint32 mask = 0;
+    if (!InstanceEncounterMask(bot, st, mask))
+        return;
+    if (st.bossStateTold.size() != route.steps.size())
+        st.bossStateTold.assign(route.steps.size(), 0);
+    for (size_t i = 0; i < route.steps.size(); ++i)
+    {
+        DungeonRouteStep const& step = route.steps[i];
+        if (step.encounterBit < 0)
+            continue;
+        DungeonLeadKernel::BossStateFacts f;
+        f.encounterBit = step.encounterBit;
+        f.completedMask = mask;
+        f.aliveInMap = BossSpawnAlive(bot->GetMap(), step);
+        DungeonLeadKernel::BossStateVerdict const verdict = DungeonLeadKernel::DecideBossState(f);
+        TellBossState(botAI, st, step, i, f, verdict);
+        // A summoned boss has no spawn to look at: the walk settles it only on sight (TrackPack).
+        if (DungeonLeadKernel::BossStateClears(verdict) && !step.bossSpawnIds.empty() &&
+            !sDungeonRouteMgr.IsStepKilled(st.instanceId, step.entry))
+            sDungeonRouteMgr.MarkStepKilled(st.instanceId, step.entry);
+        else if (DungeonLeadKernel::BossStateUnmarks(verdict) && sDungeonRouteMgr.IsStepKilled(st.instanceId, step.entry))
+            sDungeonRouteMgr.ClearStepKilled(st.instanceId, step.entry);
+    }
+}
+
 void DungeonLead::SetPackState(PlayerbotAI* botAI, DungeonLeadState& st, DungeonPack const& pack,
                                DungeonLeadKernel::PackState next)
 {
@@ -3302,6 +3399,40 @@ DungeonPackSighting DungeonLead::TrackPack(PlayerbotAI* botAI, DungeonLeadState&
                                            .Str("name", pack.name)
                                            .Num("entry", uint32_t(pack.expectedEntries.empty() ? 0 : pack.expectedEntries.front()))
                                            .Done());
+        }
+    }
+    // A boss the instance credits as done, with nothing of it alive or found: done, wherever the
+    // leader stands (the memory above only knows kills it saw).
+    if (pack.bossPack && !sighting.observation.rememberedKilled && prev != DungeonLeadKernel::PackState::Cleared &&
+        prev != DungeonLeadKernel::PackState::Skipped && sighting.observation.found == 0 &&
+        pack.id >= 1 && DungeonLeadKernel::BossStateSyncAllowed(!st.fightUnits.empty(), botAI->GetBot()->IsInCombat()))
+    {
+        DungeonRoute const* route = st.lfgId ? sDungeonRouteMgr.GetByLfgId(st.lfgId) : nullptr;
+        uint32 mask = 0;
+        if (route && pack.id <= route->steps.size() && InstanceEncounterMask(botAI->GetBot(), st, mask))
+        {
+            size_t const index = pack.id - 1;
+            DungeonRouteStep const& step = route->steps[index];
+            if (st.bossStateTold.size() != route->steps.size())
+                st.bossStateTold.assign(route->steps.size(), 0);
+            DungeonLeadKernel::BossStateFacts f;
+            f.encounterBit = step.encounterBit;
+            f.completedMask = mask;
+            f.aliveSeen = sighting.observation.alive;
+            f.aliveInMap = BossSpawnAlive(botAI->GetBot()->GetMap(), step);
+            DungeonLeadKernel::BossStateVerdict const verdict = DungeonLeadKernel::DecideBossState(f);
+            TellBossState(botAI, st, step, index, f, verdict);
+            if (DungeonLeadKernel::BossStateClears(verdict))
+            {
+                sighting.observation.rememberedKilled = true;
+                DungeonLead::RecordEventV2(botAI, "pack_killed_by_state",
+                                           DungeonLeadKernel::JsonLine()
+                                               .Num("pack_id", uint32_t(pack.id))
+                                               .Str("name", pack.name)
+                                               .Num("entry", uint32_t(step.entry))
+                                               .Num("bit", int32_t(step.encounterBit))
+                                               .Done());
+            }
         }
     }
     SetPackState(botAI, st, pack, DungeonLeadKernel::DecidePackState(prev, sighting.observation));
@@ -3869,6 +4000,9 @@ bool DungeonLeadNextAction::Execute(Event /*event*/)
         return false;
     }
 
+    if (route)
+        DungeonLead::SyncBossStates(botAI, st, *route);
+
     // advance to the next step that is worth walking to
     uint32 const stepBefore = st.stepIndex;
     while (st.stepIndex < route->steps.size())
@@ -4115,6 +4249,44 @@ bool DungeonLeadNextAction::Execute(Event /*event*/)
                      stillAlive ? "target alive but not progressing (needs an interaction this module can't do)"
                                 : "nothing at destination");
             DungeonLead::RecordEvent(botAI, stillAlive ? "stuck_alive" : "not_found", step.boss);
+            if (!stillAlive && step.NodeType() == DungeonRouteNodeType::Boss)
+            {
+                // what the world says about a boss that is not there, for the record only
+                uint32 spawnsTotal = 0, spawnsAlive = 0, spawnsCorpse = 0, respawnPending = 0;
+                Map* map = bot->GetMap();
+                time_t const now = GameTime::GetGameTime().count();
+                for (uint32 spawnId : step.bossSpawnIds)
+                {
+                    auto const range = map->GetCreatureBySpawnIdStore().equal_range(spawnId);
+                    for (auto it = range.first; it != range.second; ++it)
+                    {
+                        if (!it->second)
+                            continue;
+                        ++spawnsTotal;
+                        if (it->second->IsAlive())
+                            ++spawnsAlive;
+                        else
+                            ++spawnsCorpse;
+                    }
+                    if (map->GetCreatureRespawnTime(spawnId) > now)
+                        ++respawnPending;
+                }
+                uint32 mask = 0;
+                bool const haveMask = InstanceEncounterMask(bot, st, mask);
+                DungeonLead::RecordEventV2(botAI, "boss_absent_diag",
+                                           DungeonLeadKernel::JsonLine()
+                                               .Str("name", step.boss)
+                                               .Num("step", uint32_t(st.stepIndex))
+                                               .Num("entry", uint32_t(step.entry))
+                                               .Num("bit", int32_t(step.encounterBit))
+                                               .Bool("done", haveMask && DungeonLeadKernel::EncounterDone(mask, step.encounterBit))
+                                               .Num("spawn_ids", uint32_t(step.bossSpawnIds.size()))
+                                               .Num("spawns_loaded", spawnsTotal)
+                                               .Num("spawns_alive", spawnsAlive)
+                                               .Num("spawns_corpse", spawnsCorpse)
+                                               .Num("respawn_pending", respawnPending)
+                                               .Done());
+            }
             DungeonLead::FailObjective(botAI, st, step, DungeonFailureDomain::Navigation,
                                        DungeonFailureReason::ObjectiveTimeout, stillAlive ? "stuck_alive" : "not_found");
         }

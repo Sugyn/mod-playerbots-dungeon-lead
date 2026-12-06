@@ -1242,7 +1242,8 @@ namespace DungeonLeadKernel
                event == "leash_hold" || event == "target_plan" || event == "mark_moon" ||
                event == "combat_unit_joined" || event == "mob_fleeing" || event == "cc_outcome" ||
                event == "cc_landed" || event == "cc_released" ||
-               event == "dead_member_state" || event == "strategy_restored" || event == "pull_gate";
+               event == "dead_member_state" || event == "strategy_restored" || event == "pull_gate" ||
+               event == "boss_state" || event == "boss_state_conflict";
     }
     // Events that say nothing has moved on do not count as progress: diagnostics, position samples
     // and path decisions of a leader that stands (or re-paths) in place, the player's comings and
@@ -2523,6 +2524,135 @@ namespace DungeonLeadKernel
     {
         return killedAtSpot && !packEngaged && aliveSeen == 0 && leaderDistToPack <= kRememberedKillTrustRange;
     }
+
+    // ---------------------------------------------------------------------------------------
+    // Boss state from the instance
+    // ---------------------------------------------------------------------------------------
+    //
+    // None of the vanilla 5-man instance scripts defines boss states, so the only instance-wide
+    // record of a finished boss is the completed-encounter mask: bit `encounterIndex` of a
+    // DungeonEncounter row is set when its credit creature dies to a player. The mask is evidence
+    // for "done" and nothing else - it says nothing about a boss being alive, in progress or absent -
+    // and a living creature of the entry always outranks it.
+
+    constexpr int kNoEncounterBit = -1;
+    constexpr int kEncounterBits = 32;
+
+    // What a route row's note says about its encounter: nothing (the bit is derived from the row's
+    // own entry), `encounter=-` (no instance state for this row), or `encounter=<creditEntry>` (the
+    // encounter whose credit creature is that entry, when it differs from the row's). A malformed
+    // token disables the row: a doubtful mapping must never skip a boss.
+    enum class EncounterNoteKind : uint8_t
+    {
+        Derive,
+        Disabled,
+        Entry,
+    };
+
+    struct EncounterNote
+    {
+        EncounterNoteKind kind = EncounterNoteKind::Derive;
+        uint32_t entry = 0;
+    };
+
+    inline EncounterNote ParseEncounterNote(std::string_view note)
+    {
+        EncounterNote out;
+        std::string_view const key = "encounter=";
+        size_t const at = note.find(key);
+        if (at == std::string_view::npos)
+            return out;
+        size_t i = at + key.size();
+        if (i < note.size() && note[i] == '-')
+        {
+            out.kind = EncounterNoteKind::Disabled;
+            return out;
+        }
+        uint64_t value = 0;
+        size_t digits = 0;
+        for (; i < note.size() && note[i] >= '0' && note[i] <= '9' && digits < 10; ++i, ++digits)
+            value = value * 10 + uint64_t(note[i] - '0');
+        // the number ends the token: the end of the note, a space or one of ";,)"
+        bool const ended = i >= note.size() || note[i] == ' ' || note[i] == ';' || note[i] == ',' || note[i] == ')';
+        if (!digits || value == 0 || value > 0xFFFFFFFFull || !ended)
+        {
+            out.kind = EncounterNoteKind::Disabled;
+            return out;
+        }
+        out.kind = EncounterNoteKind::Entry;
+        out.entry = uint32_t(value);
+        return out;
+    }
+
+    // The credit entry a boss row is looked up by: its own, the note's, or none.
+    inline uint32_t EncounterCreditEntry(EncounterNote const& note, uint32_t rowEntry)
+    {
+        switch (note.kind)
+        {
+            case EncounterNoteKind::Derive:   return rowEntry;
+            case EncounterNoteKind::Entry:    return note.entry;
+            case EncounterNoteKind::Disabled: return 0;
+        }
+        return 0;
+    }
+
+    inline bool EncounterDone(uint32_t completedMask, int bit)
+    {
+        return bit >= 0 && bit < kEncounterBits && ((completedMask >> unsigned(bit)) & 1u) != 0;
+    }
+
+    enum class BossStateVerdict : uint8_t
+    {
+        Unmapped,  // the row has no encounter: the instance says nothing about it
+        NotDone,   // the encounter is not credited (the boss may be alive, absent or in progress)
+        Done,      // credited, and nothing of the entry is alive
+        Conflict,  // credited, yet a creature of the entry is alive
+    };
+
+    inline char const* ToString(BossStateVerdict v)
+    {
+        switch (v)
+        {
+            case BossStateVerdict::Unmapped:  return "unmapped";
+            case BossStateVerdict::NotDone:   return "not_done";
+            case BossStateVerdict::Done:      return "done";
+            case BossStateVerdict::Conflict:  return "conflict";
+        }
+        return "unmapped";
+    }
+
+    struct BossStateFacts
+    {
+        int encounterBit = kNoEncounterBit;
+        uint32_t completedMask = 0;
+        uint32_t aliveSeen = 0;      // living units of the entry the pack observation found
+        bool aliveInMap = false;     // a living creature at one of the entry's static spawns
+    };
+
+    inline BossStateVerdict DecideBossState(BossStateFacts const& f)
+    {
+        if (f.encounterBit < 0 || f.encounterBit >= kEncounterBits)
+            return BossStateVerdict::Unmapped;
+        if (!EncounterDone(f.completedMask, f.encounterBit))
+            return BossStateVerdict::NotDone;
+        return f.aliveSeen > 0 || f.aliveInMap ? BossStateVerdict::Conflict : BossStateVerdict::Done;
+    }
+
+    // Only a Done verdict settles a step; Conflict leaves it to the fight.
+    inline bool BossStateClears(BossStateVerdict v) { return v == BossStateVerdict::Done; }
+
+    // A conflict also takes back a kill the memory holds: a boss that is alive again (a respawn after
+    // its credit) is fought, so a living boss is never skipped, also after the mask was read.
+    inline bool BossStateUnmarks(BossStateVerdict v) { return v == BossStateVerdict::Conflict; }
+
+    // The mask is read where no fight is running: a kill that the fight evidence is about to
+    // record (its own `boss_killed`) is not pre-empted, and a step is never settled under a fight.
+    inline bool BossStateSyncAllowed(bool fightOpen, bool inCombat) { return !fightOpen && !inCombat; }
+
+    // A row's verdict is written to the telemetry when it changes (`told` holds the last verdict
+    // written plus one, 0 = nothing written yet).
+    inline bool BossStateChanged(uint8_t told, BossStateVerdict now) { return told != uint8_t(uint8_t(now) + 1); }
+    inline uint8_t BossStateTold(BossStateVerdict v) { return uint8_t(uint8_t(v) + 1); }
 
     // ---------------------------------------------------------------------------------------
     // Combat anchor and leash
@@ -4353,6 +4483,22 @@ namespace DungeonLeadKernel
     {
         static std::vector<OwnedStrategy> const v = {{"dungeon lead", true}, {"cc", true}, {"mark rti", true}};
         return v;
+    }
+
+    // mod-playerbots adds its `avoid aoe` combat strategy (a bot standing in a harmful ground effect
+    // steps out of it) only to a bot whose master is a real player, so a party without one has none.
+    // A session owns it when the module's switch is on and the server's own (`Playerbots.AutoAvoidAoe`)
+    // does not forbid it; otherwise the bot's own set is left alone.
+    inline bool SessionKeepsAvoidAoe(bool moduleSwitch, bool serverAutoAvoidAoe)
+    {
+        return moduleSwitch && serverAutoAvoidAoe;
+    }
+
+    inline std::vector<OwnedStrategy> WithAvoidAoe(std::vector<OwnedStrategy> owned, bool keep)
+    {
+        if (keep)
+            owned.push_back({"avoid aoe", true});
+        return owned;
     }
 
     // A talk NPC that offers no option yet is waiting on its event; a creature of that event can

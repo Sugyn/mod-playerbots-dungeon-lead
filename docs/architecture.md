@@ -42,6 +42,12 @@ startdungeon -> Starting -> (active states) -> Stopping -> gone
   generation, and a queued request of an old generation is rejected when it finally runs.
 - Before anything changes, every member's formation and strategy set is snapshotted; `Stop()`
   restores them exactly, by GUID, also for members that have left or a leader that disconnected.
+- Besides follow, crowd control and the leader strategy, a session keeps mod-playerbots' `avoid aoe` combat
+  strategy on for every bot (`AiPlayerbot.DungeonLead.AvoidAoe`): mod-playerbots adds it only to a bot whose
+  master is a real player, so a party without one - a validation party - had none. Nothing of the module's
+  own movement (the leash and the combat anchor only decide whether a target is chased, `follow` waits only
+  while the player lies dead) moves a bot into the ground effect it left. It is not added when
+  `Playerbots.AutoAvoidAoe` is 0, and the snapshot restore takes it off again when the bot did not have it.
 - A guard pass every ~2 s (world thread) re-asserts the session's strategies on every bot, because
   a group change makes mod-playerbots reset bot AI asynchronously. Only components that actually
   differ are changed.
@@ -296,6 +302,33 @@ leader stands at its spot (or, when it was seen in this round, where it was last
 from there), with no such door open, is waited for one minute, then the step fails through the objective retry
 rounds. Zul'Farrak's crew despawns together 156 seconds after the pyramid's last wave if nobody has talked to
 them: the clock the talk steps there run against.
+
+## Boss state from the instance
+
+The vanilla 5-man instance scripts define no boss states, so `GetBossState` and
+`IsEncounterInProgress` say nothing about them. What the instance does record is the
+completed-encounter mask: the bit of a boss's DungeonEncounter is set when its kill-credit creature
+(`instance_encounters`, credit type 0) dies to a player, and it is saved with the instance. A boss row
+of the route maps to that bit when the route table is loaded: its own entry is the credit creature, and
+`encounter=<entry>` in its note names another (Sneed's Shredder: Sneed). A boss with no encounter row
+resolves to nothing and works as before; `encounter=-` in its note (Scarlet Commander Mograine, Sandfury
+Executioner) only records that for `tools/validate_routes.py`.
+
+`data/boss_encounters.tsv` lists the encounters of every route map for that validator (a boss row that
+resolves to none and says nothing is a warning; a named credit entry that no encounter has is an error).
+It is generated, not edited: `tools/gen_boss_encounters.py` joins the server's `DungeonEncounter.dbc` with
+the credit type 0 rows of `instance_encounters` (a dump, or `mysql -N -B -e "SELECT entry, creditType,
+creditEntry FROM instance_encounters" <world database>`); run it again when the world database or the DBC
+changes or a route gets a map it did not have.
+
+The mask is evidence for "done" and nothing else; it says nothing about a boss that is alive, in
+progress or absent. A boss it credits, with nothing of it alive at its static spawns or seen, is
+remembered as killed (the memory of kills the walk already keeps), read where no fight is running: the
+walk passes it without going there, and a boss pack the leader reaches is done at once instead of
+after the not-found wait. A living creature of the entry always wins: a credited boss with one alive
+is a `boss_state_conflict`, the remembered kill is taken back and it is fought. A boss that is absent without a credit is waited for as before;
+`boss_absent_diag` records what the map holds of it. In a fresh instance, where the memory already
+knows every kill, nothing changes except the `boss_state` events.
 
 ## Threads
 

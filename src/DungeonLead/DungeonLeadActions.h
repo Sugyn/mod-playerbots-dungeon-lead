@@ -72,6 +72,9 @@ namespace DungeonLead
     // Observe the current pack, update its state, lock its members once it engages, and (debug
     // mode) record how it was resolved. Used by the route walk and the pull controller alike.
     DungeonPackSighting TrackPack(PlayerbotAI* botAI, DungeonLeadState& st, DungeonPack const& pack);
+    // The route's bosses that the instance credits as done, with nothing of them alive: remembered as
+    // killed, so the walk passes them (DungeonLeadKernel::DecideBossState). Writes `boss_state`.
+    void SyncBossStates(PlayerbotAI* botAI, DungeonLeadState& st, DungeonRoute const& route);
     void CheckCcMark(PlayerbotAI* botAI);
 
     // One-shot diagnostic: runs the EXACT same PathGenerator call MoveRouteTo() uses, from `bot`'s

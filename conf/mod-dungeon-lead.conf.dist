@@ -326,6 +326,18 @@ AiPlayerbot.DungeonLead.RezOrder = 1
 
 AiPlayerbot.DungeonLead.PartyChat = 1
 
+#    AiPlayerbot.DungeonLead.AvoidAoe
+#        Description: 1 = the session keeps mod-playerbots' `avoid aoe` combat strategy on for every
+#                      bot of the party, the leader included: a bot standing in a harmful ground effect
+#                      (a persistent area aura, a damaging trap or trigger) steps out of it. mod-playerbots
+#                      adds it only to bots whose master is a real player, so a party without one (a
+#                      validation party) otherwise has none. Not added when `Playerbots.AutoAvoidAoe`
+#                      is 0 (the server owner's choice); put back as it was when the session ends.
+#                      0 = the session leaves the strategy as the bot has it. Read at server start.
+#        Default:     1
+
+AiPlayerbot.DungeonLead.AvoidAoe = 1
+
 #    AiPlayerbot.DungeonLead.ValidationParallel
 #        Description: How many dungeons `.dungeonlead validate` runs at the same time, each with its
 #                      own test party of 5 bots (also capped by CanaryMaxConcurrent). Range 1-50.
