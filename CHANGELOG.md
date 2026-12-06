@@ -6,6 +6,8 @@ while the module is in alpha.
 
 ## [Unreleased]
 
+## [0.19.0-alpha] - 2026-12-06
+
 ### Added
 
 - Telemetry only: `pickup_hold` / `pickup_hold_end` events for refused pickups, and `member_died` with the member's last health, the units that held it and the healers' casts.
