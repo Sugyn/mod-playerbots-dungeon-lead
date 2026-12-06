@@ -4396,6 +4396,34 @@ namespace
         Check(!SkipAbsentOptional(true, true, true), "alive somewhere in the instance: go for it");
         Check(!SkipAbsentOptional(false, true, false), "a boss is never skipped this way");
         Check(!SkipAbsentOptional(true, false, false), "spawn points unknown (a trash entry): the normal walk");
+
+        // The chosen spot is kept while it has a live unit.
+        Check(ChooseSpawnSpot(0, {true, true, true}, {10.f, 62.f, 65.f}) == 0, "current live: stay");
+        Check(ChooseSpawnSpot(2, {true, true, true}, {10.f, 62.f, 5.f}) == 2, "current live: stay even when another is nearer");
+        {
+            // Two live spots far apart: repeated choices never toggle, whatever the distances do.
+            std::vector<bool> const live{true, false, true};
+            size_t cur = 0;
+            bool toggled = false;
+            for (float d = 0.f; d < 100.f; d += 7.f)
+            {
+                size_t const next = ChooseSpawnSpot(cur, live, {60.f + d, 5.f, 62.f - d});
+                toggled = toggled || next != cur;
+                cur = next;
+            }
+            Check(!toggled && cur == 0, "two live spots: no toggling between them");
+            cur = 2;
+            for (float d = 0.f; d < 100.f; d += 7.f)
+                cur = ChooseSpawnSpot(cur, live, {10.f, 5.f, 200.f - d});
+            Check(cur == 2, "two live spots: starting on the second, it stays there");
+        }
+        Check(ChooseSpawnSpot(0, {false, true, true}, {5.f, 40.f, 30.f}) == 2, "current dead: the nearest live spot");
+        Check(ChooseSpawnSpot(1, {true, false, true}, {20.f, 1.f, 20.f}) == 0, "current dead, tie: the lower index");
+        Check(ChooseSpawnSpot(2, {true, false, false}, {70.f, 1.f, 1.f}) == 0, "the only live spot is taken");
+        Check(ChooseSpawnSpot(1, {false, false, false}, {1.f, 2.f, 3.f}) == 1, "none live: unchanged");
+        Check(ChooseSpawnSpot(0, {}, {}) == 0, "no spots: unchanged");
+        Check(ChooseSpawnSpot(5, {false, true}, {1.f, 2.f}) == 1, "current out of range: the nearest live spot");
+        Check(ChooseSpawnSpot(5, {false, false}, {1.f, 2.f}) == 5, "current out of range, none live: unchanged");
     }
 
     void TestRouteWaypointFallback()

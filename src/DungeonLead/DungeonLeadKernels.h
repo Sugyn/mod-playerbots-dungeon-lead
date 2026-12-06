@@ -2632,6 +2632,33 @@ namespace DungeonLeadKernel
         return foundAtSpot == 0 && spotIndex + 1 < spotCount;
     }
 
+    // The spawn point of a row the walk is on, for a row with several (`live[i]`: point i has a
+    // living creature; `dist[i]`: straight distance from the leader to point i). The current point
+    // is kept while it has a living creature, so two live points never take turns as the
+    // destination; once it has none, the nearest live point is taken (the lowest index on a tie).
+    // No live point at all: the current one stays (a current index out of range is returned as is).
+    inline size_t ChooseSpawnSpot(size_t current, std::vector<bool> const& live, std::vector<float> const& dist)
+    {
+        if (current < live.size() && live[current])
+            return current;
+        size_t best = current;
+        bool found = false;
+        float bestDist = 0.f;
+        for (size_t i = 0; i < live.size(); ++i)
+        {
+            if (!live[i])
+                continue;
+            float const d = i < dist.size() ? dist[i] : 0.f;
+            if (!found || d < bestDist)
+            {
+                best = i;
+                bestDist = d;
+                found = true;
+            }
+        }
+        return best;
+    }
+
     // An optional named mob none of whose spawn points has a living creature in the instance is
     // skipped at once (the instance holds all its creatures from the start). A mandatory one is
     // never skipped this way; nor a mob whose spawn points are unknown.

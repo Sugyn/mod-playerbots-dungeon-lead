@@ -18,6 +18,7 @@ while the module is in alpha.
 
 - A creature in evade mode is no longer chosen as a pull target (the leader's own pull, the pull controller's target, the target plan's candidates), and one that goes into evade mode right after the party engaged it is left out of the leader's own pulls for 60 seconds, so the leader walks on with its route instead of pulling it again and again; the pull controller takes the pack's next member when its first choice evades. A creature that beats a member of the party is never affected. Example: Utgarde Keep's Dragonflayer Forge Masters, where the third evades on engage unless the second was engaged. A `unit_evaded` event records each such unit once per fight, and `pull_gate` names the new reasons `evading` and `evaded`.
 - The stall watch counts the leader as moving only when it leaves a 5 yard spot (it was 2 yards from the position where the movement clock was last restarted, which a leader turning or circling in place kept resetting), so a leader that circles around a unit it cannot pull ends as `session_stalled` after the 5 minutes; `ms_since_move` in the event is the time since the leader last left that spot.
+- A route row with several spawn points keeps the point the walk is on while it has a living creature, and moves to the nearest point with one only when it has none, instead of the destination changing between two live points on every tick.
 
 ## [0.19.0-alpha] - 2026-12-06
 
