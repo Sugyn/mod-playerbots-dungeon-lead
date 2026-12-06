@@ -37,8 +37,17 @@ struct DungeonPack
     float probeRadius = 0.f;          // how far from that position a creature still belongs to it
     bool bossPack = false;
     bool optional = false;
+    // The row names a spot where the party holds the fight (DungeonRouteStep::hasStand)
+    bool hasStand = false;
+    float standX = 0.f, standY = 0.f, standZ = 0.f;
 
     bool Exists() const { return id != 0; }
+    // Packs the pull controller works: pulls and bosses, and any row with a stand spot (an event
+    // row whose unit is fought from the spot is pulled like trash, from it)
+    bool Pulled() const
+    {
+        return Exists() && (type == DungeonRouteNodeType::Pull || type == DungeonRouteNodeType::Boss || hasStand);
+    }
 };
 
 // Kept deliberately small (no scripting engine): where to tank a boss and how far the tank may

@@ -6,6 +6,10 @@ while the module is in alpha.
 
 ## [Unreleased]
 
+### Added
+
+- A route row (boss, required or event) can name the spot where the party holds its fight with `stand=<x>/<y>/<z>` in its note. The leader walks to the spot instead of to the unit, makes the pull from it, and the fight is anchored there, so the leash is measured from the spot. While the row's unit cannot be attacked (not selectable, not attackable or immune) the party waits at the spot, makes no pull at it and fights only what comes to it; a unit that stands out of reach of the spot is fought as before, and the lulls between the waves of that wait are not counted as the pack resetting. The pull from the spot is the ranged pull only, with no melee fallback (a refused order fails the try), and the hold at the spot is bounded: 4 minutes with no pull under way (no line of sight to the unit, the unit beyond `PullRange`) fail the objective. Rows without the token behave as before. Telemetry: the `stand_spot`, `stand_hold_start` and `stand_hold_timeout` events and the `combat_anchor_set` kind `stand`; `tools/validate_routes.py` checks the token.
+
 ### Changed
 
 - The route digest of the run context includes each row's note, since note tokens (`encounter=`, `confirm=state`) change what a step does; a note change now shows as a route change when runs are compared (the digest of unchanged route data differs once from earlier builds).
@@ -17,6 +21,7 @@ while the module is in alpha.
 - Drak'Tharon Keep (normal): the ghoul den before Trollgore is pulled in two groups from the mouth of the corridor (a path anchor and two route steps, plus an optional step for the east group) instead of being walked into, and path anchors split the leg from King Dred to Tharon'ja (update `0015_dtk_ghoul_den.sql`; restart the worldserver after applying it).
 - Mana-Tombs (normal): 22 more optional pack steps for the groups that stand on the way (after Pandemonius, on the approach to Tavarok, in the west corridor, in the antechamber and the two Mana Leech packs before Nexus-Prince Shaffar), so each is pulled with the readiness check instead of being met by walking into it (update `0016_mt_pack_rows.sql`; restart the worldserver after applying it).
 - The Nexus (normal): the four Mage Hunter groups before Telestra and the Azure Enforcer group before Anomalus are optional route steps, and path anchors split the legs from Telestra to Anomalus and from Anomalus to Ormorok, where a single path query ends short (update `0017_nexus_pack_rows.sql`; restart the worldserver after applying it).
+- Drak'Tharon Keep (normal and heroic): the party holds the Novos fight at a spot 27 yards south of him on the same floor, outside his Arcane Field, instead of walking up to him (`stand=-379/-765/28.5` in the row's note; update `0018_dtk_novos_stand.sql`, restart the worldserver after applying it). A module build without stand spots ignores the note.
 - A `use` row whose note says `confirm=state` (the three Containment Spheres of The Nexus) counts as done only when the object it used has left its spawn state, an object that is out of its spawn state already counts as done, and the leader otherwise waits for the object to become selectable instead of using it in vain (the world ignores such a use silently); `tools/validate_routes.py` checks the token.
 
 ### Fixed

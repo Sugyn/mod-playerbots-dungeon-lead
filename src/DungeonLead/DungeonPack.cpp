@@ -63,6 +63,10 @@ DungeonPack DungeonPacks::ForStep(DungeonRoute const& route, uint32_t stepIndex,
     }
     pack.probeRadius = kPackProbeRange;
     pack.bossPack = type == DungeonRouteNodeType::Boss;
+    pack.hasStand = step.hasStand;
+    pack.standX = step.standX;
+    pack.standY = step.standY;
+    pack.standZ = step.standZ;
     pack.optional = !step.IsMandatory();
     return pack;
 }

@@ -3853,6 +3853,8 @@ void DungeonLead::ResetStepState(DungeonLeadState& st)
     st.pullNoSightSince = 0;
     st.pullPatrolSince = 0;
     st.pullStopSince = 0;
+    st.standIdleMs = st.standIdleLastTs = 0;
+    st.standHoldTold = false;
     st.anchorSet = false;
     st.anchorFightId = 0;
     st.targetPrimary = st.targetSecondary = st.targetCc = ObjectGuid::Empty;
@@ -4383,6 +4385,18 @@ bool DungeonLeadNextAction::Execute(Event /*event*/)
         std::ostringstream headingOut;
         headingOut << "Dungeon lead: heading to " << step.boss << " (" << ToString(step.NodeType()) << ")";
         botAI->TellMasterNoFacing(headingOut);
+        // the step names where the party holds its fight: the walk goes there, not to the unit
+        if (step.hasStand)
+            DungeonLead::RecordEventV2(botAI, "stand_spot",
+                                       DungeonLeadKernel::JsonLine()
+                                           .Str("name", step.boss)
+                                           .Num("step", uint32_t(st.stepIndex))
+                                           .Num("entry", uint32_t(step.entry))
+                                           .Num("x", step.standX)
+                                           .Num("y", step.standY)
+                                           .Num("z", step.standZ)
+                                           .Num("row_dist", std::hypot(step.standX - step.x, step.standY - step.y))
+                                           .Done());
     }
 
     if (step.NodeType() == DungeonRouteNodeType::Door)
@@ -4438,6 +4452,10 @@ bool DungeonLeadNextAction::Execute(Event /*event*/)
         if (sighting.firstAlive)
             dest = WorldPosition(sighting.firstAlive);  // prefer the live creature position
     }
+    // A step with a stand spot walks to the spot, wherever the unit is: the fight is held there (the
+    // party waits at it while the unit cannot be attacked, DungeonLeadKernel::StandHoldsParty).
+    if (step.hasStand)
+        dest = WorldPosition(bot->GetMapId(), step.standX, step.standY, step.standZ, 0.f);
     if (st.packState == DungeonLeadKernel::PackState::Cleared && pack.Exists())
     {
         std::ostringstream out;
@@ -4479,7 +4497,10 @@ bool DungeonLeadNextAction::Execute(Event /*event*/)
     }
 
     float dist = bot->GetExactDist(dest.GetPositionX(), dest.GetPositionY(), dest.GetPositionZ());
-    if (dist <= sDungeonLeadConfig.dungeonLeadArriveDistance)
+    // a stand spot is reached closer than ArriveDistance: the party is held at it, away from the unit
+    float const arriveDist = step.hasStand ? DungeonLeadKernel::StandArriveYd(sDungeonLeadConfig.dungeonLeadArriveDistance)
+                                           : sDungeonLeadConfig.dungeonLeadArriveDistance;
+    if (dist <= arriveDist)
     {
         if (!pack.Exists())
         {
@@ -4510,6 +4531,54 @@ bool DungeonLeadNextAction::Execute(Event /*event*/)
                               .Done());
             return true;
         }
+        // The leader holds at a stand spot with the row's unit alive: the hold is bounded, since nothing
+        // else bounds it (the walk clock is for boss and pull rows, and a living unit exempts the step
+        // from the stuck check below). Time at the spot with no pull under way counts; a fight starts
+        // it over (DungeonLeadKernel::AdvanceStandIdle).
+        if (pack.hasStand && sighting.observation.alive > 0)
+        {
+            uint32 const nowTs = getMSTime();
+            st.standIdleMs = DungeonLeadKernel::AdvanceStandIdle(
+                st.standIdleMs, st.standIdleLastTs ? getMSTimeDiff(st.standIdleLastTs, nowTs) : 0,
+                DungeonLeadKernel::StandPullIdle(st.pullState));
+            st.standIdleLastTs = nowTs;
+            Creature const* unit = sighting.firstAlive;
+            if (!st.standHoldTold)
+            {
+                st.standHoldTold = true;
+                LOG_INFO("playerbots.dungeonlead", "[DungeonLead] {} holds at the stand spot of step {} '{}'",
+                         bot->GetName(), step.step, step.boss);
+                DungeonLead::RecordEventV2(botAI, "stand_hold_start",
+                                           DungeonLeadKernel::JsonLine()
+                                               .Str("name", step.boss)
+                                               .Num("step", uint32_t(st.stepIndex))
+                                               .Num("entry", uint32_t(step.entry))
+                                               .Num("unit_dist", unit ? bot->GetExactDist(unit) : -1.f)
+                                               .Bool("unit_los", unit && bot->IsWithinLOSInMap(unit))
+                                               .Num("limit_ms", DungeonLeadKernel::kStandIdleMaxMs)
+                                               .Done());
+            }
+            if (DungeonLeadKernel::StandIdleExpired(st.standIdleMs))
+            {
+                LOG_INFO("playerbots.dungeonlead",
+                         "[DungeonLead] {} step {} '{}': {} s at the stand spot with nothing under way, giving up",
+                         bot->GetName(), step.step, step.boss, st.standIdleMs / IN_MILLISECONDS);
+                DungeonLead::RecordEventV2(botAI, "stand_hold_timeout",
+                                           DungeonLeadKernel::JsonLine()
+                                               .Str("name", step.boss)
+                                               .Num("step", uint32_t(st.stepIndex))
+                                               .Num("entry", uint32_t(step.entry))
+                                               .Num("idle_ms", st.standIdleMs)
+                                               .Str("pull_state", DungeonLeadKernel::ToString(st.pullState))
+                                               .Bool("hold", st.standHold)
+                                               .Num("unit_dist", unit ? bot->GetExactDist(unit) : -1.f)
+                                               .Bool("unit_los", unit && bot->IsWithinLOSInMap(unit))
+                                               .Done());
+                DungeonLead::FailObjective(botAI, st, step, DungeonFailureDomain::PullPlanning,
+                                           DungeonFailureReason::ObjectiveTimeout, "stand_hold_timeout");
+                return true;
+            }
+        }
         if (!st.arrivedTold)
         {
             st.arrivedTold = true;
@@ -4522,8 +4591,7 @@ bool DungeonLeadNextAction::Execute(Event /*event*/)
         }
         // A live pull/boss pack is the pull controller's (bounded attempts and fights); this timeout
         // is for what it can't handle - an interaction it can't perform, or nothing there at all.
-        else if (!((pack.type == DungeonRouteNodeType::Pull || pack.type == DungeonRouteNodeType::Boss) &&
-                   sighting.observation.alive > 0) &&
+        else if (!(pack.Pulled() && sighting.observation.alive > 0) &&
                  GetMSTimeDiffToNow(st.arrivedTs) >= sDungeonLeadConfig.dungeonLeadStuckSeconds * IN_MILLISECONDS)
         {
             // A step whose target is found and stays alive - e.g. a friendly NPC that needs a

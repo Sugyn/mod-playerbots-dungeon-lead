@@ -555,7 +555,7 @@ Legend: `spawn` = static spawn in `creature` table (entry + x/y/z resolved), `sc
 3. **Ghoul Tormentor** — entry 26621 @ (-329.3, -658.4, 11.0) — den far group: Tormentors with a Ghoul/Soulmage/Warrior and a patrolling Belcher; pulled after the near group
 4. **Ghoul Tormentor** *(optional)* — entry 26621 @ (-307.0, -667.6, 10.5) — den east group of 3, 18 yd from the path to Trollgore
 5. **Trollgore** — entry 26630 @ (-266.2, -660.1, 26.5)
-6. **Novos the Summoner** **[event]** — entry 26631 @ (-379.3, -737.7, 27.3) — waves
+6. **Novos the Summoner** **[event]** — entry 26631 @ (-379.3, -737.7, 27.3) — waves; stand=-379/-765/28.5
 7. **King Dred** — entry 27483 @ (-544.9, -697, 30.3)
 8. **Drak'Tharon Keep path Dred to Tharon'ja 1** *(optional)* — entry 1 @ (-511.0, -720.0, 30.0) — path anchor; navmesh route from King Dred to Tharon'ja is 722 yd and 68 polygons long (offline A* on mmtile polygons)
 9. **Drak'Tharon Keep path Dred to Tharon'ja 2** *(optional)* — entry 1 @ (-479.0, -666.0, 55.0) — path anchor; navmesh route from King Dred to Tharon'ja is 722 yd and 68 polygons long (offline A* on mmtile polygons)

@@ -191,29 +191,51 @@ bool DungeonLeadBrain::Update(PlayerbotAI* botAI, DungeonPartySnapshot const& pa
         bool const fightAnchor = !DungeonLeadKernel::ReanchorFight(st.anchorSet, st.anchorFightId, st.fightId, fightOpen);
         if (t.next == LeadState::Combat && !fightAnchor)
         {
+            // a fight that begins at the stand spot of the step is held there, with the unit of the
+            // step within the leash radius of it; any other fight is held where it began
+            float const leash = sDungeonLeadConfig.dungeonLeadCombatLeashRadius;
+            bool const atStand = st.standCurrent &&
+                                 DungeonLeadKernel::StandHoldsFight(
+                                     true, std::hypot(bot->GetPositionX() - st.standX, bot->GetPositionY() - st.standY),
+                                     st.standUnitYd, leash);
             st.anchorSet = true;
-            st.anchorX = bot->GetPositionX();
-            st.anchorY = bot->GetPositionY();
-            st.anchorZ = bot->GetPositionZ();
+            st.anchorX = atStand ? st.standX : bot->GetPositionX();
+            st.anchorY = atStand ? st.standY : bot->GetPositionY();
+            st.anchorZ = atStand ? st.standZ : bot->GetPositionZ();
             st.anchorRadius = 0.f;  // CombatLeashRadius
             st.anchorFightId = DungeonLeadKernel::AnchorFightId(st.fightId, fightOpen);
-            DungeonLead::RecordEventV2(botAI, "combat_anchor_set",
-                                       DungeonLeadKernel::JsonLine()
-                                           .Str("kind", "fight_start")
-                                           .Num("x", st.anchorX)
-                                           .Num("y", st.anchorY)
-                                           .Num("z", st.anchorZ)
-                                           .Num("radius", sDungeonLeadConfig.dungeonLeadCombatLeashRadius)
-                                           .Done());
+            DungeonLeadKernel::JsonLine j;
+            j.Str("kind", atStand ? "stand" : "fight_start")
+                .Num("x", st.anchorX)
+                .Num("y", st.anchorY)
+                .Num("z", st.anchorZ)
+                .Num("radius", leash);
+            if (atStand)
+                j.Num("unit_dist", st.standUnitYd);
+            DungeonLead::RecordEventV2(botAI, "combat_anchor_set", j.Done());
         }
         else if (t.next == LeadState::BossCombat && st.bossLeash > 0.f)
         {
             // A boss fight is held where the boss lives, with the boss leash - also when it starts
             // out of a fight with its trash next to it; a fight that runs farther away stays there.
             // (only the anchor of this very fight counts, not an earlier fight's)
+            // A boss row with a stand spot holds it at the spot instead, as long as the boss is within
+            // the leash radius of it; a boss out of reach of the spot is fought as any other.
             float const fightDist = fightAnchor ? std::hypot(st.anchorX - st.bossTankX, st.anchorY - st.bossTankY) : 0.f;
-            bool const atHome = DungeonLeadKernel::BossAnchorAtHome(fightAnchor, fightDist, st.bossLeash);
-            if (atHome)
+            bool const atStand = st.standCurrent &&
+                                 DungeonLeadKernel::StandHoldsFight(
+                                     true,
+                                     fightAnchor ? std::hypot(st.anchorX - st.standX, st.anchorY - st.standY)
+                                                 : std::hypot(bot->GetPositionX() - st.standX, bot->GetPositionY() - st.standY),
+                                     st.standUnitYd, st.bossLeash);
+            bool const atHome = !atStand && DungeonLeadKernel::BossAnchorAtHome(fightAnchor, fightDist, st.bossLeash);
+            if (atStand)
+            {
+                st.anchorX = st.standX;
+                st.anchorY = st.standY;
+                st.anchorZ = st.standZ;
+            }
+            else if (atHome)
             {
                 st.anchorX = st.bossTankX;
                 st.anchorY = st.bossTankY;
@@ -226,10 +248,11 @@ bool DungeonLeadBrain::Update(PlayerbotAI* botAI, DungeonPartySnapshot const& pa
                                      "tank_pos=(" + std::to_string(int(st.anchorX)) + "," +
                                          std::to_string(int(st.anchorY)) + ") leash=" +
                                          std::to_string(int(st.bossLeash)) +
-                                         (atHome ? "" : " held_at_fight=" + std::to_string(int(fightDist))));
+                                         (atStand || atHome ? "" : " held_at_fight=" + std::to_string(int(fightDist))) +
+                                         (atStand ? " stand" : ""));
             DungeonLead::RecordEventV2(botAI, "combat_anchor_set",
                                        DungeonLeadKernel::JsonLine()
-                                           .Str("kind", atHome ? "boss_home" : "held_at_fight")
+                                           .Str("kind", atStand ? "stand" : atHome ? "boss_home" : "held_at_fight")
                                            .Num("x", st.anchorX)
                                            .Num("y", st.anchorY)
                                            .Num("z", st.anchorZ)

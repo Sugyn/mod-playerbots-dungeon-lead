@@ -5995,6 +5995,180 @@ void TestSkipAfterWipe()
           "a path anchor is no fight");
 }
 
+    void TestStandSpot()
+    {
+        // the token: three numbers with slashes, anywhere in the note
+        StandNote n = ParseStandNote("waves; stand=-379/-761/28.5");
+        Check(n.kind == StandNoteKind::Spot && n.x == -379.0f && n.y == -761.0f && n.z == 28.5f,
+              "stand=-379/-761/28.5 -> the spot");
+        n = ParseStandNote("stand=10.25/-3/0.5");
+        Check(n.kind == StandNoteKind::Spot && n.x == 10.25f && n.y == -3.0f && n.z == 0.5f, "decimals and signs");
+        n = ParseStandNote("pops out (stand=1/2/3), encounter=-");
+        Check(n.kind == StandNoteKind::Spot && n.x == 1.0f && n.y == 2.0f && n.z == 3.0f, "the token ends at ')'");
+        n = ParseStandNote("stand=1/2/3; confirm=state");
+        Check(n.kind == StandNoteKind::Spot && n.z == 3.0f, "the token ends at ';'");
+        n = ParseStandNote("stand=1/2/3 and more");
+        Check(n.kind == StandNoteKind::Spot, "the token ends at a space");
+        n = ParseStandNote("stand=-12.5/-0.5/100");
+        Check(n.kind == StandNoteKind::Spot && n.x == -12.5f && n.y == -0.5f && n.z == 100.0f, "negative decimals, integer z");
+
+        // no token, a word that only ends in it, or anything that is not three plain numbers: no spot
+        Check(ParseStandNote("").kind == StandNoteKind::None, "empty note -> none");
+        Check(ParseStandNote("waves").kind == StandNoteKind::None, "no token -> none");
+        Check(ParseStandNote("outstand=1/2/3").kind == StandNoteKind::None, "a word ending in stand= is no token");
+        Check(ParseStandNote("stand=1/2").kind == StandNoteKind::Malformed, "two numbers -> malformed");
+        Check(ParseStandNote("stand=1/2/").kind == StandNoteKind::Malformed, "an empty third number -> malformed");
+        Check(ParseStandNote("stand=1/2/3/4").kind == StandNoteKind::Malformed, "four numbers -> malformed");
+        Check(ParseStandNote("stand=a/b/c").kind == StandNoteKind::Malformed, "letters -> malformed");
+        Check(ParseStandNote("stand=1,2,3").kind == StandNoteKind::Malformed, "commas -> malformed");
+        Check(ParseStandNote("stand=1/2/3x").kind == StandNoteKind::Malformed, "trailing letters -> malformed");
+        Check(ParseStandNote("stand=").kind == StandNoteKind::Malformed, "stand= alone -> malformed");
+        Check(ParseStandNote("stand=-/2/3").kind == StandNoteKind::Malformed, "a bare minus -> malformed");
+        Check(ParseStandNote("stand=5./2/3").kind == StandNoteKind::Malformed, "a point without decimals -> malformed");
+        Check(ParseStandNote("stand=.5/2/3").kind == StandNoteKind::Malformed, "no whole part -> malformed");
+        Check(ParseStandNote("stand=12345678/2/3").kind == StandNoteKind::Malformed, "an eight-digit number -> malformed");
+        Check(ParseStandNote("stand=1/2/3a; stand=4/5/6").kind == StandNoteKind::Malformed,
+              "the first token counts: a malformed one is not rescued by a later one");
+
+        // where a spot may be
+        Check(CheckStandPlacement(-379, -761, 28.5f, -379.3f, -737.7f, 27.3f) == StandPlacement::Ok, "23 yd away on the floor -> ok");
+        Check(CheckStandPlacement(-379, -690, 27.3f, -379.3f, -737.7f, 27.3f) == StandPlacement::Ok, "47 yd away -> ok (a pull range up to 60)");
+        Check(CheckStandPlacement(-379, -800, 27.3f, -379.3f, -737.7f, 27.3f) == StandPlacement::FarFromRow, "62 yd away -> far from the row");
+        Check(CheckStandPlacement(-379, -761, 60.0f, -379.3f, -737.7f, 27.3f) == StandPlacement::OtherFloor, "33 yd higher -> other floor");
+        Check(CheckStandPlacement(-379, -761, 43.0f, -379.3f, -737.7f, 27.3f) == StandPlacement::OtherFloor, "15.7 yd higher -> another floor");
+        Check(CheckStandPlacement(-379, -761, 41.0f, -379.3f, -737.7f, 27.3f) == StandPlacement::Ok, "13.7 yd higher -> the same floor (a ramp)");
+        Check(CheckStandPlacement(20000, 0, 0, 0, 0, 0) == StandPlacement::OutOfWorld, "beyond the world's edge");
+        Check(CheckStandPlacement(0, -17100, 0, 0, 0, 0) == StandPlacement::OutOfWorld, "beyond the world's edge, y");
+
+        // arrival is tighter than ArriveDistance, never looser
+        Check(StandArriveYd(8.0f) == 3.0f, "ArriveDistance 8 -> the leader must be within 3 yd of the spot");
+        Check(StandArriveYd(2.0f) == 2.0f, "ArriveDistance 2 stays 2");
+        Check(StandReached(false, 99.0f, 8.0f), "a row without a spot has no reach condition");
+        Check(StandReached(true, 2.9f, 8.0f) && StandReached(true, 3.0f, 8.0f), "within 3 yd -> reached");
+        Check(!StandReached(true, 3.1f, 8.0f) && !StandReached(true, 7.0f, 8.0f), "farther than 3 yd -> not reached, though within ArriveDistance");
+
+        // attackable: any of the three flags protects the unit
+        Check(BossAttackable(false, false, false), "no flag -> attackable");
+        Check(!BossAttackable(true, false, false), "NON_ATTACKABLE -> not attackable");
+        Check(!BossAttackable(false, true, false), "NOT_SELECTABLE -> not attackable");
+        Check(!BossAttackable(false, false, true), "IMMUNE_TO_PC -> not attackable");
+        Check(!BossAttackable(true, true, false), "Novos's phase one (both flags) -> not attackable");
+
+        // the party waits only for a unit it sees and cannot attack, and only with a spot
+        Check(StandHoldsParty(true, true, false), "spot, unit seen, not attackable -> hold");
+        Check(!StandHoldsParty(true, true, true), "attackable -> no hold: a normal fight");
+        Check(!StandHoldsParty(true, false, false), "unit not seen -> no hold");
+        Check(!StandHoldsParty(false, true, false), "no spot -> no hold: nothing changes for other rows");
+
+        // the spot is the fight's anchor when the fight began at it and the unit is within the leash of it
+        Check(StandHoldsFight(true, 1.0f, 22.3f, 25.0f), "pull from the spot, unit 22 yd away, boss leash 25 -> the spot holds the fight");
+        Check(StandHoldsFight(true, 1.0f, 22.3f, 30.0f), "combat leash 30 -> the spot holds the fight");
+        Check(!StandHoldsFight(true, 1.0f, 26.0f, 25.0f), "unit 26 yd away, leash 25 -> out of reach: the fight's own anchor");
+        Check(!StandHoldsFight(true, 40.0f, 5.0f, 25.0f), "the fight began 40 yd from the spot -> not held there");
+        Check(StandHoldsFight(true, 1.0f, -1.0f, 25.0f), "unit not seen -> nothing contradicts the spot");
+        Check(!StandHoldsFight(false, 0.0f, 0.0f, 25.0f), "no spot -> never");
+
+        // the pull: a unit that cannot be attacked is waited for, not pulled again
+        PullFacts f;
+        f.current = PullState::Approaching;
+        f.pullablePack = true;
+        f.packAlive = true;
+        f.inPullRange = true;
+        f.partyReady = true;
+        PullPolicy const policy;
+        Check(DecidePull(f, policy) == PullState::Marking, "baseline: in range, ready -> marking");
+        f.targetHeld = true;
+        Check(DecidePull(f, policy) == PullState::Approaching, "unit not attackable -> no pull, the leader waits");
+        f.current = PullState::Marking;
+        Check(DecidePull(f, policy) == PullState::Approaching, "a marking that sees the unit turn untargetable stops");
+        f.current = PullState::Established;
+        f.leaderInCombat = true;
+        f.packEngaged = true;
+        Check(DecidePull(f, policy) == PullState::Established, "in the fight with it: still established");
+        f.leaderInCombat = false;
+        f.packEngaged = false;
+        f.packAlive = false;
+        f.targetHeld = true;
+        Check(DecidePull(f, policy) == PullState::None, "the unit gone: the hold does not keep the pull alive");
+
+        // a lull in the held phase is no reset of the pack: the unit is engaged but nobody can hurt it
+        Check(PackFightCounts(true, false), "the pack engaged, its unit attackable -> a fight of the pack");
+        Check(!PackFightCounts(true, true), "the pack engaged, its unit held (Novos's first phase) -> not counted");
+        Check(!PackFightCounts(false, false) && !PackFightCounts(false, true), "the pack not engaged -> never counted");
+        {
+            // three held lulls in a row: Established -> Approaching each time, no reset counted
+            PullFacts g;
+            g.pullablePack = true;
+            g.packAlive = true;
+            g.targetHeld = true;
+            g.packEngaged = true;
+            uint8_t resets = 0;
+            bool fought = false;
+            for (int lull = 0; lull < 3; ++lull)
+            {
+                g.current = PullState::Established;
+                g.leaderInCombat = true;
+                if (PackFightCounts(g.packEngaged, g.targetHeld))
+                    fought = true;
+                g.leaderInCombat = false;  // the lull: the stale combat flag is dropped after kStaleCombatMs
+                PullState const next = DecidePull(g, policy);
+                if (next == PullState::Approaching && fought)
+                {
+                    fought = false;
+                    ++resets;
+                }
+            }
+            Check(resets == 0, "three held lulls count no pack reset (kMaxPackResets 3 is never reached)");
+            // the same lulls with the unit attackable are resets: a boss that evades is still caught
+            g.targetHeld = false;
+            g.inPullRange = true;
+            for (int lull = 0; lull < 3; ++lull)
+            {
+                g.current = PullState::Established;
+                g.leaderInCombat = true;
+                if (PackFightCounts(g.packEngaged, g.targetHeld))
+                    fought = true;
+                g.leaderInCombat = false;
+                if (DecidePull(g, policy) == PullState::Approaching && fought)
+                {
+                    fought = false;
+                    ++resets;
+                }
+            }
+            Check(resets == 3, "the same lulls with the unit attackable count as resets");
+        }
+
+        // the hold at the spot is bounded: time with no pull under way, a fight starts it over
+        Check(kStandIdleMaxMs == 240000, "the hold is bounded at 4 minutes");
+        Check(StandPullIdle(PullState::None) && StandPullIdle(PullState::Approaching) && StandPullIdle(PullState::Failed),
+              "no pull, approaching, failed -> nothing under way at the spot");
+        Check(!StandPullIdle(PullState::Marking) && !StandPullIdle(PullState::WaitingParty) &&
+                  !StandPullIdle(PullState::WaitingPatrol) && !StandPullIdle(PullState::Initiating) &&
+                  !StandPullIdle(PullState::Establishing) && !StandPullIdle(PullState::Established),
+              "a pull under way (waits, marking, initiating, a fight) has its own bounds, not this one");
+        Check(AdvanceStandIdle(0, 1000, true) == 1000 && AdvanceStandIdle(1000, 1000, true) == 2000, "idle time adds up");
+        Check(AdvanceStandIdle(5000, 14999, true) == 19999, "a tick gap just under 15 s still counts");
+        Check(AdvanceStandIdle(5000, 15000, true) == 0, "a gap of 15 s (a fight in between) starts it over");
+        Check(AdvanceStandIdle(5000, 1000, false) == 0, "a pull under way starts it over");
+        Check(!StandIdleExpired(kStandIdleMaxMs - 1) && StandIdleExpired(kStandIdleMaxMs), "expires at the bound");
+        {
+            // a leader that holds with the unit out of sight: 1 s ticks for 4 minutes
+            uint32_t idle = 0;
+            uint32_t ticks = 0;
+            while (!StandIdleExpired(idle) && ticks < 1000)
+            {
+                idle = AdvanceStandIdle(idle, 1000, StandPullIdle(PullState::Approaching));
+                ++ticks;
+            }
+            Check(ticks == 240, "a hold that never gets a pull expires after 240 one-second ticks");
+            // Novos's waves: a fight (gap of 25 s) every 30 s never lets it expire
+            idle = 0;
+            for (int i = 0; i < 1000; ++i)
+                idle = AdvanceStandIdle(idle, i % 2 ? 25000 : 5000, true);
+            Check(!StandIdleExpired(idle), "a hold with a fight every half minute never expires");
+        }
+    }
+
     void TestBossState()
     {
         // the note's encounter token
@@ -6178,6 +6352,7 @@ int main()
     TestLivenessMove();
     TestSkipAfterWipe();
     TestBossState();
+    TestStandSpot();
     TestAvoidAoeStrategy();
     std::printf("%d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;

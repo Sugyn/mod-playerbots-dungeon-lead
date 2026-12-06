@@ -108,7 +108,12 @@ bool DungeonPullController::StopForPull(PlayerbotAI* botAI, DungeonLeadState& st
     Player* bot = botAI->GetBot();
     DungeonRoute const* route = st.lfgId ? sDungeonRouteMgr.GetByLfgId(st.lfgId) : nullptr;
     DungeonPack const pack = route ? DungeonPacks::ForStep(*route, st.stepIndex, st.spotIndex) : DungeonPack();
-    if (!pack.Exists() || (pack.type != DungeonRouteNodeType::Pull && pack.type != DungeonRouteNodeType::Boss))
+    if (!pack.Pulled())
+        return false;
+    // a pull from a stand spot is made from the spot: the walk goes on to it, also within the pull range
+    if (!DungeonLeadKernel::StandReached(pack.hasStand,
+                                         bot->GetExactDist(pack.standX, pack.standY, pack.standZ),
+                                         sDungeonLeadConfig.dungeonLeadArriveDistance))
         return false;
 
     // the same target and range test as Update()
@@ -146,11 +151,11 @@ void DungeonPullController::Update(PlayerbotAI* botAI, DungeonPartySnapshot cons
                          DungeonLead::InFiveMan(bot);
     DungeonRoute const* route = working && st.lfgId ? sDungeonRouteMgr.GetByLfgId(st.lfgId) : nullptr;
     DungeonPack const pack = route ? DungeonPacks::ForStep(*route, st.stepIndex, st.spotIndex) : DungeonPack();
-    bool const pullType = pack.Exists() && (pack.type == DungeonRouteNodeType::Pull ||
-                                            pack.type == DungeonRouteNodeType::Boss);
+    bool const pullType = pack.Pulled();
     if (!pullType)
     {
         st.bossPackCurrent = st.bossEngaged = false;
+        st.standCurrent = st.standHold = false;
         if (st.pullState != PullState::None)
             SetPullState(botAI, st, pack, PullState::None);
         return;
@@ -194,6 +199,10 @@ void DungeonPullController::Update(PlayerbotAI* botAI, DungeonPartySnapshot cons
                     bot->IsWithinLOSInMap(target);
     f.inRangeNoSight = target && bot->GetDistance(target) <= sDungeonLeadConfig.dungeonLeadPullRange &&
                        !bot->IsWithinLOSInMap(target);
+    // a pull from a stand spot is made from the spot, not from wherever the leader first comes within range
+    if (!DungeonLeadKernel::StandReached(pack.hasStand, bot->GetExactDist(pack.standX, pack.standY, pack.standZ),
+                                         sDungeonLeadConfig.dungeonLeadArriveDistance))
+        f.inPullRange = f.inRangeNoSight = false;
     // Standing still only counts while the brain lets the leader walk: held in PostCombat or a
     // fight next to the target is not "can't get there".
     if (f.inRangeNoSight && !bot->isMoving() && st.state == DungeonLeadKernel::LeadState::Travelling)
@@ -224,7 +233,9 @@ void DungeonPullController::Update(PlayerbotAI* botAI, DungeonPartySnapshot cons
     policy.establishTimeoutMs = sDungeonLeadConfig.dungeonLeadPullEstablishTimeoutSeconds * IN_MILLISECONDS;
     policy.maxAttempts = uint8(sDungeonLeadConfig.dungeonLeadPullMaxAttempts);
 
-    if (st.pullState == PullState::Established && f.packEngaged)
+    // (not while the stand row's unit cannot be attacked: the party fights its adds then, and a lull
+    // between waves is no reset of the pack - DungeonLeadKernel::PackFightCounts)
+    if (st.pullState == PullState::Established && DungeonLeadKernel::PackFightCounts(f.packEngaged, st.standHold))
         st.pullPackFought = true;
 
     // Boss facts for the brain (BossPrep / BossCombat) and its anchor.
@@ -239,6 +250,27 @@ void DungeonPullController::Update(PlayerbotAI* botAI, DungeonPartySnapshot cons
         st.bossTankZ = boss.tankZ;
         st.bossLeash = boss.leashRadius;
     }
+
+    // Stand spot facts for the brain (the fight's anchor) and the walk: where the spot is, how far the
+    // pack's unit stands from it, and whether the party waits for that unit because nobody can attack
+    // it (UNIT_FLAG_NON_ATTACKABLE / UNIT_FLAG_NOT_SELECTABLE / UNIT_FLAG_IMMUNE_TO_PC: what
+    // Unit::_IsValidAttackTarget refuses a player or a bot)
+    st.standCurrent = pack.hasStand && f.pullablePack;
+    st.standHold = false;
+    if (st.standCurrent)
+    {
+        st.standX = pack.standX;
+        st.standY = pack.standY;
+        st.standZ = pack.standZ;
+        Creature const* unit = sighting.firstAlive;
+        st.standUnitYd = unit ? unit->GetHomePosition().GetExactDist(pack.standX, pack.standY, pack.standZ) : -1.f;
+        st.standHold = unit && DungeonLeadKernel::StandHoldsParty(
+                                   true, true,
+                                   DungeonLeadKernel::BossAttackable(unit->HasUnitFlag(UNIT_FLAG_NON_ATTACKABLE),
+                                                                     unit->HasUnitFlag(UNIT_FLAG_NOT_SELECTABLE),
+                                                                     unit->HasUnitFlag(UNIT_FLAG_IMMUNE_TO_PC)));
+    }
+    f.targetHeld = st.standHold;
 
     PullState const previous = st.pullState;
     PullState const next = DungeonLeadKernel::DecidePull(f, policy);
@@ -269,8 +301,9 @@ void DungeonPullController::Update(PlayerbotAI* botAI, DungeonPartySnapshot cons
                 // Trash: a ranged pull from here - the tank stays at this spot ("pull back") and the
                 // fight comes to it, away from the room's other packs, which a fight inside joins
                 // through creature assistance (10 yd, every 3 s). The boss itself is fought at its
-                // home, so it is attacked.
-                bool const bossTarget = pack.bossPack && target && IsPackMember(pack, target);
+                // home, so it is attacked - unless its row names a stand spot to fight it from.
+                // (a row with a stand spot is pulled from the spot like trash, boss or not)
+                bool const bossTarget = pack.bossPack && !pack.hasStand && target && IsPackMember(pack, target);
                 char const* how = "attack";
                 bool ordered = false;
                 if (sDungeonLeadConfig.dungeonLeadRangedPull && !bossTarget)
@@ -278,7 +311,10 @@ void DungeonPullController::Update(PlayerbotAI* botAI, DungeonPartySnapshot cons
                     ordered = botAI->DoSpecificAction("pull rti target", Event(), /*silent*/ true);
                     how = "ranged";
                 }
-                if (!ordered)
+                // A row with a stand spot has no melee fallback: an attack order sends the tank and the
+                // melee into the unit the spot keeps the party away from. A refused ranged pull (or
+                // RangedPull off) is a failed try - DecidePull goes to Failed and the retry rounds.
+                if (!ordered && !pack.hasStand)
                 {
                     ordered = botAI->DoSpecificAction("attack rti target", Event(), /*silent*/ true);
                     how = "attack";
@@ -302,7 +338,7 @@ void DungeonPullController::Update(PlayerbotAI* botAI, DungeonPartySnapshot cons
             {
                 st.pullAttempts = 0;  // a fight happened - failures are counted per failed try only
                 st.pullPatrolSince = 0;
-                st.pullPackFought = f.packEngaged;
+                st.pullPackFought = DungeonLeadKernel::PackFightCounts(f.packEngaged, st.standHold);
                 DungeonLead::RecordEvent(botAI, "pull_established",
                                          pack.name + " target=" + (target ? target->GetName() : "?") +
                                              " pack_engaged=" + std::to_string(f.packEngaged));

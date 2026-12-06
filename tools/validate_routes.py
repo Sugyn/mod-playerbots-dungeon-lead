@@ -16,6 +16,9 @@ Checks:
     own warning below - resolve_routes.py doesn't resolve that kind yet (a known limitation).
     This is the single most valuable check here.
   - x/y/z parse as finite numbers
+  - a `stand=<x>/<y>/<z>` note token (the spot where the party holds a fight, DungeonLeadKernel::ParseStandNote)
+    is on a boss, required or event row only, is three numbers, and puts the spot in the world, on the
+    row's floor and within a pull (60 yd; a warning beyond the default PullRange of 30)
   - flags rows whose source is "script" (creature template exists but isn't spawned on that map -
     resolve_routes.py's own ambiguity marker) as a warning, not an error
 
@@ -216,6 +219,10 @@ def validate(data_dir=DATA):
             elif r["kind"] != "use":
                 errors.append(f"{where}: confirm=state is for use rows, this row is '{r['kind']}'")
 
+    stand_errors, stand_warnings = check_stand_spots(rows)
+    errors.extend(stand_errors)
+    warnings.extend(stand_warnings)
+
     for lfg_id, steps in steps_by_lfg.items():
         expected = set(range(1, len(steps) + 1))
         if steps != expected:
@@ -225,6 +232,64 @@ def validate(data_dir=DATA):
             )
 
     return rows, errors, warnings, steps_by_lfg, lfg
+
+
+# A row's `stand=<x>/<y>/<z>` note token names the spot where the party holds that fight
+# (DungeonLeadKernel::ParseStandNote). The limits mirror CheckStandPlacement in DungeonLeadKernels.h.
+STAND_KINDS = {"boss", "required", "event"}
+STAND_NUMBER = r"-?[0-9]{1,7}(?:\.[0-9]{1,6})?"
+STAND_TOKEN = re.compile(r"(?<![A-Za-z0-9_])stand=([^\s;,)]*)")
+STAND_FULL = re.compile(rf"({STAND_NUMBER})/({STAND_NUMBER})/({STAND_NUMBER})")
+WORLD_LIMIT_YD = 17066.0
+STAND_MAX_FROM_ROW_YD = 60.0   # the largest AiPlayerbot.DungeonLead.PullRange
+STAND_WARN_FROM_ROW_YD = 30.0  # its default: farther than this needs a raised PullRange
+STAND_MAX_FLOOR_DIFF_YD = 15.0
+
+
+def check_stand_spots(rows):
+    """`stand=` is for boss, required and event rows; it is three numbers, slash-separated, in the world,
+    on the row's own floor and within a pull of the row's unit. Returns (errors, warnings): a malformed
+    token, a second token, a token on another kind, a row without a position or a spot that is out of the
+    world, too far from the row (60 yd, the largest PullRange) or on another floor are errors; a spot
+    farther than 30 yd from the row (the default PullRange) is a warning."""
+    errors, warnings = [], []
+    for i, r in enumerate(rows, start=2):
+        note = r.get("note") or ""
+        tokens = STAND_TOKEN.findall(note)
+        if not tokens:
+            continue
+        loc = f"line {i} (lfg_id={r['lfg_id']} step={r['step']} '{r['boss']}')"
+        if r["kind"] not in STAND_KINDS:
+            errors.append(f"{loc}: stand= is for boss, required and event rows, this row is '{r['kind']}'")
+            continue
+        if len(tokens) > 1:
+            errors.append(f"{loc}: stand= appears {len(tokens)} times, a row has one spot")
+            continue
+        m = STAND_FULL.fullmatch(tokens[0])
+        if not m:
+            errors.append(f"{loc}: stand={tokens[0]!r} is not three numbers as <x>/<y>/<z>")
+            continue
+        sx, sy, sz = (float(g) for g in m.groups())
+        if any(abs(v) > WORLD_LIMIT_YD for v in (sx, sy, sz)):
+            errors.append(f"{loc}: stand={tokens[0]} is outside the world (more than {WORLD_LIMIT_YD:.0f} yd from the origin)")
+            continue
+        x, y, z = (parse_coord(r[k])[0] for k in "xyz")
+        if not all(math.isfinite(v) for v in (x, y, z)):
+            continue  # reported by the coordinate check
+        if not r["entry"].strip() or r["entry"].strip() == "0" or (x == 0.0 and y == 0.0 and z == 0.0):
+            errors.append(f"{loc}: stand= needs the row's own position to be checked against, this row has none")
+            continue
+        dist = math.hypot(sx - x, sy - y)
+        if dist > STAND_MAX_FROM_ROW_YD:
+            errors.append(f"{loc}: stand={tokens[0]} is {dist:.0f} yd from the row's position, more than any pull "
+                          f"reaches ({STAND_MAX_FROM_ROW_YD:.0f} yd)")
+        elif abs(sz - z) > STAND_MAX_FLOOR_DIFF_YD:
+            errors.append(f"{loc}: stand={tokens[0]} is {abs(sz - z):.1f} yd above or below the row's position, "
+                          f"another floor (limit {STAND_MAX_FLOOR_DIFF_YD:.0f} yd)")
+        elif dist > STAND_WARN_FROM_ROW_YD:
+            warnings.append(f"{loc}: stand={tokens[0]} is {dist:.0f} yd from the row's position, beyond the default "
+                            f"PullRange ({STAND_WARN_FROM_ROW_YD:.0f} yd)")
+    return errors, warnings
 
 
 def load_boss_encounters(data_dir=DATA):

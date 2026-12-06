@@ -53,6 +53,10 @@ struct DungeonRouteStep
     // load: whether one of them is alive tells a done boss from a boss that came back. Empty for a
     // boss that is summoned.
     std::vector<uint32> bossSpawnIds;
+    // Boss, required and event rows: the spot named by `stand=<x>/<y>/<z>` in the note, where the party
+    // holds this step's fight (DungeonLeadKernel::ParseStandNote). Parsed once at load.
+    bool hasStand = false;
+    float standX = 0.f, standY = 0.f, standZ = 0.f;
 
     bool HasPosition() const { return entry != 0 && !(x == 0.f && y == 0.f && z == 0.f); }
     bool IsWalkable() const
@@ -374,6 +378,17 @@ struct DungeonLeadState
     bool bossPackCurrent = false;
     bool bossEngaged = false;
     float bossTankX = 0.f, bossTankY = 0.f, bossTankZ = 0.f, bossLeash = 0.f;
+    // Current pack has a stand spot (set by the pull controller, like the boss facts above): the spot,
+    // how far the pack's unit stands from it (-1 = not seen) and whether the party waits for that unit
+    // because it cannot be attacked (DungeonLeadKernel::StandHoldsParty).
+    bool standCurrent = false;
+    bool standHold = false;
+    float standX = 0.f, standY = 0.f, standZ = 0.f, standUnitYd = -1.f;
+    // The leader's hold at the spot is bounded (DungeonLeadKernel::AdvanceStandIdle): time at the spot
+    // with nothing under way, when it was last counted, and whether the hold's start was recorded.
+    uint32 standIdleMs = 0;
+    uint32 standIdleLastTs = 0;
+    bool standHoldTold = false;
     // DungeonRecoveryController: the open recovery (if any), since when, and the last step taken
     DungeonLeadKernel::RecoveryTimers recovery;
     // Wipe checkpoint: last step confirmed safe (cleared pack / reached travel node), -1 = none.
@@ -679,6 +694,9 @@ struct DungeonLeadState
         interactionType = DungeonLeadKernel::InteractionType::None;
         interactionState = DungeonLeadKernel::InteractionState::None;
         bossPackCurrent = bossEngaged = false;
+        standCurrent = standHold = false;
+        standIdleMs = standIdleLastTs = 0;
+        standHoldTold = false;
         anchorSet = false;
         anchorFightId = 0;
         targetPrimary = targetSecondary = targetCc = ObjectGuid::Empty;

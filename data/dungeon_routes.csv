@@ -432,7 +432,7 @@ lfg_id,lfg_name,map,difficulty,expansion,wing,step,kind,boss,entry,x,y,z,source,
 214,Drak'Tharon Keep,600,0,2,-,3,required,Ghoul Tormentor,26621,-329.3,-658.4,11.0,spawn,den far group: Tormentors with a Ghoul/Soulmage/Warrior and a patrolling Belcher; pulled after the near group
 214,Drak'Tharon Keep,600,0,2,-,4,optional,Ghoul Tormentor,26621,-307.0,-667.6,10.5,spawn,"den east group of 3, 18 yd from the path to Trollgore"
 214,Drak'Tharon Keep,600,0,2,-,5,boss,Trollgore,26630,-266.2,-660.1,26.5,spawn,
-214,Drak'Tharon Keep,600,0,2,-,6,event,Novos the Summoner,26631,-379.3,-737.7,27.3,spawn,waves
+214,Drak'Tharon Keep,600,0,2,-,6,event,Novos the Summoner,26631,-379.3,-737.7,27.3,spawn,waves; stand=-379/-765/28.5
 214,Drak'Tharon Keep,600,0,2,-,7,boss,King Dred,27483,-544.9,-697,30.3,spawn,
 214,Drak'Tharon Keep,600,0,2,-,8,optional,Drak'Tharon Keep path Dred to Tharon'ja 1,1,-511.0,-720.0,30.0,spawn,path anchor; navmesh route from King Dred to Tharon'ja is 722 yd and 68 polygons long (offline A* on mmtile polygons)
 214,Drak'Tharon Keep,600,0,2,-,9,optional,Drak'Tharon Keep path Dred to Tharon'ja 2,1,-479.0,-666.0,55.0,spawn,path anchor; navmesh route from King Dred to Tharon'ja is 722 yd and 68 polygons long (offline A* on mmtile polygons)
@@ -552,7 +552,7 @@ lfg_id,lfg_name,map,difficulty,expansion,wing,step,kind,boss,entry,x,y,z,source,
 213,Halls of Stone,599,1,2,-,3,event,Brann Bronzebeard,28070,1077.4,474.2,207.8,spawn,"Tribunal of Ages escort, opens Sjonnir door"
 213,Halls of Stone,599,1,2,-,4,boss,Sjonnir The Ironshaper,27978,1295.2,667.2,189.7,spawn,
 215,Drak'Tharon Keep,600,1,2,-,1,boss,Trollgore,26630,-266.2,-660.1,26.5,spawn,
-215,Drak'Tharon Keep,600,1,2,-,2,event,Novos the Summoner,26631,-379.3,-737.7,27.3,spawn,waves
+215,Drak'Tharon Keep,600,1,2,-,2,event,Novos the Summoner,26631,-379.3,-737.7,27.3,spawn,waves; stand=-379/-765/28.5
 215,Drak'Tharon Keep,600,1,2,-,3,boss,King Dred,27483,-544.9,-697,30.3,spawn,
 215,Drak'Tharon Keep,600,1,2,-,4,boss,The Prophet Tharon'ja,26632,-236.8,-675.4,131.9,spawn,
 217,Gundrak,604,1,2,-,1,boss,Slad'ran,29304,1775.1,675,129.3,spawn,

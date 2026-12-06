@@ -467,7 +467,7 @@
 214	-	3	required	Ghoul Tormentor	den far group: Tormentors with a Ghoul/Soulmage/Warrior and a patrolling Belcher; pulled after the near group
 214	-	4	optional	Ghoul Tormentor	den east group of 3, 18 yd from the path to Trollgore
 214	-	5	boss	Trollgore
-214	-	6	event	Novos the Summoner	waves
+214	-	6	event	Novos the Summoner	waves; stand=-379/-765/28.5
 214	-	7	boss	King Dred
 214	-	8	optional	Drak'Tharon Keep path Dred to Tharon'ja 1	path anchor; navmesh route from King Dred to Tharon'ja is 722 yd and 68 polygons long (offline A* on mmtile polygons)
 214	-	9	optional	Drak'Tharon Keep path Dred to Tharon'ja 2	path anchor; navmesh route from King Dred to Tharon'ja is 722 yd and 68 polygons long (offline A* on mmtile polygons)
