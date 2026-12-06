@@ -153,6 +153,12 @@ bool DungeonPartyState::HeldOnlyByIgnored(Player* leader, Player* member)
     return true;
 }
 
+bool DungeonPartyState::IsEatingOrDrinking(Player* member)
+{
+    return member->IsSitState() &&
+           (member->HasAuraType(SPELL_AURA_MOD_REGEN) || member->HasAuraType(SPELL_AURA_MOD_POWER_REGEN));
+}
+
 DungeonPartySnapshot DungeonPartyState::Evaluate(PlayerbotAI* leaderAI)
 {
     DungeonPartySnapshot snap;
@@ -188,6 +194,8 @@ DungeonPartySnapshot DungeonPartyState::Evaluate(PlayerbotAI* leaderAI)
         f.enemyNearYd = st->approachEnemyYd;
     }
     bool const enemyNear = DungeonLeadKernel::EnemyNear(f, policy);
+    // The session's player asked the party to wait for their mana (DungeonLead::StepPartyChat).
+    f.playerRest = st && st->playerRest.on;
 
     Player* master = leaderAI->GetMaster();
     bool const requestedByPlayer =
@@ -255,9 +263,9 @@ DungeonPartySnapshot DungeonPartyState::Evaluate(PlayerbotAI* leaderAI)
             m.inCombat = CombatWithEnemy(bot, member);
             // Sitting is a wait only while eating or drinking (a regeneration aura) - bots sit
             // only for that; a player who just sits down does not hold the party.
-            m.sitting = member->IsSitState() &&
-                        (member->HasAuraType(SPELL_AURA_MOD_REGEN) || member->HasAuraType(SPELL_AURA_MOD_POWER_REGEN));
+            m.sitting = IsEatingOrDrinking(member);
             m.manaPct = member->GetPowerPct(POWER_MANA);
+            m.usesMana = member->GetMaxPower(POWER_MANA) > 0;
             m.healthPct = member->GetHealthPct();
             if (m.sameMap)
             {

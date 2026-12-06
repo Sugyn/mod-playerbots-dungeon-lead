@@ -25,6 +25,7 @@
 #include "DungeonLead/DungeonLeadActions.h"
 #include "DungeonLead/DungeonLeadCanary.h"
 #include "DungeonLead/DungeonLeadStrategy.h"
+#include "DungeonLead/DungeonPartyChat.h"
 #include "DungeonLead/DungeonQueueStart.h"
 #include "DungeonLead/DungeonSimPlayer.h"
 #include "DungeonLead/DungeonValidationCampaign.h"
@@ -309,6 +310,8 @@ namespace
             // Requests heard in bots' AI ticks and logouts of leaders first: a session changes in
             // this thread only.
             DungeonLead::RunDeferredRequests();
+            // Words the session's player said in party chat since the last tick.
+            DungeonLead::RunPartyChat();
             // Per-tick session reconciliation from the module's own world hook.
             DungeonLead::GuardActiveSessions();
             DungeonLead::SweepOrphanStrategies();
@@ -330,8 +333,19 @@ namespace
     {
     public:
         DungeonLeadPlayerScript()
-            : PlayerScript("DungeonLeadPlayerScript", {PLAYERHOOK_ON_BEFORE_TELEPORT, PLAYERHOOK_ON_LOGOUT})
+            : PlayerScript("DungeonLeadPlayerScript", {PLAYERHOOK_ON_BEFORE_TELEPORT, PLAYERHOOK_ON_LOGOUT,
+                                                       PLAYERHOOK_CAN_PLAYER_USE_GROUP_CHAT})
         {
+        }
+
+        using PlayerScript::OnPlayerCanUseChat;  // keep the base overloads visible
+
+        // Party chat of a real player, or of a bot character that sends it as a chat packet: a word
+        // of the module is queued for the world thread. The message is never vetoed.
+        bool OnPlayerCanUseChat(Player* player, uint32 type, uint32 lang, std::string& msg, Group* group) override
+        {
+            DungeonLead::NotePartyChat(player, type, lang, msg, group);
+            return true;
         }
 
         // A leader that logs out ends its session (any thread: the close-out runs in the world update).

@@ -313,6 +313,19 @@ AiPlayerbot.DungeonLead.RunBackOnFoot = 1
 
 AiPlayerbot.DungeonLead.RezOrder = 1
 
+#    AiPlayerbot.DungeonLead.PartyChat
+#        Description: 1 = the party listens to the player of the run in party chat. The words `oom`,
+#                      `mana` and `drinking` make the party hold the next walk and pull until the player
+#                      has their mana back (80%) and is not drinking, for 90 seconds at most (a fight
+#                      that is running does not count); `ready` ends the wait at once. Only
+#                      the player the run belongs to is heard, as the whole message, never a bot or
+#                      another player. A bot healer that the party waits for says once in party chat
+#                      that it is drinking. 0 = no word is listened to and the healer is silent.
+#                      Read at server start.
+#        Default:     1
+
+AiPlayerbot.DungeonLead.PartyChat = 1
+
 #    AiPlayerbot.DungeonLead.ValidationParallel
 #        Description: How many dungeons `.dungeonlead validate` runs at the same time, each with its
 #                      own test party of 5 bots (also capped by CanaryMaxConcurrent). Range 1-50.

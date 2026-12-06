@@ -13,6 +13,7 @@
 #include "DungeonLeadConfig.h"
 #include "DungeonTestBotPool.h"
 #include "DungeonLeadKernels.h"
+#include "DungeonPartyChat.h"
 #include "DungeonRouteMgr.h"
 #include "DungeonTelemetryV2.h"
 #include "Group.h"
@@ -58,6 +59,7 @@ namespace
         uint32 rezAfterMs = 0;
         bool relogin = false;     // a login was asked for and has not been seen in the world yet
         uint32 rezRoll = 0;       // the draw for the wait after a scripted death, taken with the action
+        uint32 restRoll = 0;      // the draw for what it says and how little mana it has left, taken with a rest
         bool rezRollSet = false;
         std::string name;  // its character's name, kept for events written while it is offline
         // events the session could not take at their moment (see SimEvent), oldest first
@@ -364,6 +366,9 @@ namespace
             if (s.action == SimAction::Away)
                 sim->RemovePlayerFlag(PLAYER_FLAGS_AFK);
             SetStanding(sim, false);
+            // done drinking: it says so as a player does, in party chat
+            if (s.action == SimAction::Rest)
+                DungeonLead::SayInPartyChat(sim, DungeonLeadKernel::SimReadySay(s.restRoll >> 8));
             SimEvent(s, leaderAI, name, s.action, "end", getMSTimeDiff(s.actionSince, now), s.actionMs);
             s.action = SimAction::Follow;
         }
@@ -586,6 +591,12 @@ void DungeonLead::SimPlayerTick(PlayerbotAI* leaderAI, DungeonLeadState& st)
         SimEvent(s, leaderAI, name, SimAction::Logout, "skipped", 0);
         return;
     }
+    if (next == SimAction::Rest && sim->GetMaxPower(POWER_MANA) == 0)
+    {
+        // no mana pool, nothing to run out of
+        SimEvent(s, leaderAI, name, SimAction::Rest, "skipped", 0);
+        return;
+    }
     s.action = next;
     s.actionSince = now;
     uint32 const scale = sDungeonLeadConfig.dungeonLeadValidationSimAbsenceScale;
@@ -598,9 +609,19 @@ void DungeonLead::SimPlayerTick(PlayerbotAI* leaderAI, DungeonLeadState& st)
         s.rezRollSet = true;
         s.actionMs = DungeonLeadKernel::SimActionMs(next, s.rezRoll, scale);
     }
+    if (next == SimAction::Rest)
+        s.restRoll = uint32(s.rng());
     SimEvent(s, leaderAI, name, next, "start", s.actionMs, s.actionMs);
     switch (next)
     {
+        case SimAction::Rest:
+            // Like Die and Away, scripted state: it has spent its mana, it stands where it is, and it
+            // says so in party chat (the chat handler and the module's hook hear it as any player's
+            // words). What it does next - drinking, if its class AI has a drink - is its own.
+            SetStanding(sim, true);
+            sim->SetPower(POWER_MANA, sim->GetMaxPower(POWER_MANA) * DungeonLeadKernel::SimRestManaPct(s.restRoll) / 100);
+            DungeonLead::SayInPartyChat(sim, DungeonLeadKernel::SimRestSay(s.restRoll));
+            break;
         case SimAction::Lag:
         case SimAction::Still:
             SetStanding(sim, true);

@@ -133,8 +133,10 @@ bots leave once the dungeon finder reports the dungeon finished
 The tank puts a star on itself and a skull, a cross and a moon on enemies. The party waits when you
 fall behind, when the healer needs mana, or when someone is dead. A wipe is counted when the leading
 tank dies: dead bots come back and the run goes on from the last group that was cleared; if you
-died, you run back yourself and the party waits. The run is given up when the wipes pass three (at
-the fourth), by default. The tank says how it ends, in party chat:
+died, you run back yourself and the party waits. Out of mana? Type `oom` in party chat and the party
+holds until you are ready or type `ready`
+([details](docs/playing.md#asking-the-party-to-wait)). The run is given up when the wipes pass three
+(at the fourth), by default. The tank says how it ends, in party chat:
 
 - "Dungeon lead: route complete": it reached the end of the route.
 - "Dungeon lead: route PARTIAL (... stop(s) skipped ...)": it reached the end, but a required stop was

@@ -6,6 +6,10 @@ while the module is in alpha.
 
 ## [Unreleased]
 
+### Added
+
+- The session's player can ask the party to wait in party chat: `oom`, `mana` or `drinking` hold the walk and the next pull until their mana is back at 80% and they are not drinking (90 seconds of waiting at most, a running fight not counted), `ready` ends the wait; only that player's exact words are heard, never a bot's or another player's, a bot healer the party waits for says in party chat that it is drinking (once per wait, at most once a minute), the simulated player of a validation party plays it, `player_chat` events record it, and `AiPlayerbot.DungeonLead.PartyChat` (default 1) switches it off.
+
 ### Fixed
 
 - A talk step whose NPC was seen and then is gone (Zul'Farrak's crew despawns 156 seconds after the pyramid's last wave) is looked for where the NPC was last seen instead of being walked to the step's spot first - the top of the pyramid, a hundred yards away - so the minute of waiting starts at once and the step fails sooner.

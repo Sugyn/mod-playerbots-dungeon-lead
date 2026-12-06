@@ -187,6 +187,7 @@ namespace DungeonLeadKernel
         bool sitting = false;         // sitting with a food/drink regeneration aura
         bool lineOfSight = true;      // line of sight to the leader: healers always, the others while an enemy is near
         float manaPct = 100.0f;
+        bool usesMana = true;         // has a mana pool (a warrior or a rogue has none: manaPct reads 0)
         float healthPct = 100.0f;
         float distance = 0.0f;        // to the leader (straight line), only meaningful when sameMap
         // The way to the leader along the navmesh, measured only for a member inside the soft range
@@ -218,6 +219,9 @@ namespace DungeonLeadKernel
         bool hasGroup = false;
         bool selfInCombat = false;  // used when there is no group
         MasterFacts master;
+        // The session's player asked the party to wait for their mana ("oom" in party chat, see
+        // PlayerRestHold): holds the walk and the pull until the hold ends.
+        bool playerRest = false;
         // Where the leader stands, for what the master's position is measured against: alive, in the
         // world and on the dungeon's map (the leader's own run back after a wipe is none of these
         // until it is in the dungeon again).
@@ -270,6 +274,7 @@ namespace DungeonLeadKernel
         Drinking,           // someone (not the leader) sitting
         LowHealth,          // someone (leader included) below minHealthPct, out of combat
         LowHealerMana,
+        PlayerResting,      // the session's player asked for time to get their mana back (party chat)
         MemberLost,         // a living member not on the leader's map, or offline
         MasterTooFar,       // off-map or beyond leash
         Fragmented,         // a member beyond PartyHardRange
@@ -290,6 +295,7 @@ namespace DungeonLeadKernel
             case ReadyStatus::Drinking:          return "someone is eating/drinking";
             case ReadyStatus::LowHealth:         return "someone is low on health";
             case ReadyStatus::LowHealerMana:     return "healer low on mana";
+            case ReadyStatus::PlayerResting:     return "waiting for you to get your mana back";
             case ReadyStatus::MasterTooFar:      return "waiting for you, master too far";
             case ReadyStatus::MemberLost:        return "party member lost (other map or offline)";
             case ReadyStatus::Fragmented:        return "group too spread";
@@ -412,6 +418,296 @@ namespace DungeonLeadKernel
     inline bool TellPlayerHold(bool toldThisHold, uint32_t msSinceLastTell, bool everTold)
     {
         return !toldThisHold && (!everTold || msSinceLastTell >= kPlayerHoldTellMs);
+    }
+
+    // ---------------------------------------------------------------------------------------
+    // Party chat of the session's player: "oom" asks for time, "ready" ends it
+    // ---------------------------------------------------------------------------------------
+    //
+    // The player types one word in party chat. `oom`, `mana` or `drinking` makes the party wait, for
+    // the walk and for the pull alike (EvaluateReadiness: PlayerResting), until the player is back
+    // at kPlayerRestManaPct and standing, or for kPlayerRestMaxMs; `ready` ends it at once.
+    // The player's own mana is the measure, not HealerManaPct: that is the lowest mana a healer bot
+    // fights with, which is a poor point to send a player into a fight at.
+
+    enum class ChatWord : uint8_t
+    {
+        None,   // anything else a player says: none of the module's business
+        Rest,   // oom, mana, drinking
+        Ready,  // ready (not `go`: mod-playerbots reads a bare `go` as an order to walk to the nearest NPC or player)
+    };
+
+    struct ParsedChat
+    {
+        ChatWord kind = ChatWord::None;
+        char const* word = "";  // the word, lower case
+    };
+
+    // The whole message is one of the words, in any case, with spaces around it and a run of full
+    // stops or exclamation marks after it ("OOM!!", "ready."). A question mark is not one ("ready?" asks
+    // the party), nor is a word inside a sentence. ASCII only, no locale.
+    inline ParsedChat ParseChatWord(std::string_view msg)
+    {
+        size_t begin = 0, end = msg.size();
+        auto const blank = [](char c) { return c == ' ' || c == '\t'; };
+        while (begin < end && blank(msg[begin]))
+            ++begin;
+        while (end > begin && blank(msg[end - 1]))
+            --end;
+        while (end > begin && (msg[end - 1] == '.' || msg[end - 1] == '!'))
+            --end;
+        std::string_view const text = msg.substr(begin, end - begin);
+        if (text.size() < 2 || text.size() > 8)
+            return {};
+        char lower[9] = {};
+        for (size_t i = 0; i < text.size(); ++i)
+            lower[i] = (text[i] >= 'A' && text[i] <= 'Z') ? char(text[i] + ('a' - 'A')) : text[i];
+        struct Entry
+        {
+            char const* word;
+            ChatWord kind;
+        };
+        static constexpr Entry kWords[] = {{"oom", ChatWord::Rest},     {"mana", ChatWord::Rest},
+                                           {"drinking", ChatWord::Rest}, {"ready", ChatWord::Ready}};
+        for (Entry const& e : kWords)
+            if (std::string_view(lower) == e.word)
+                return {e.kind, e.word};
+        return {};
+    }
+
+    // Party chat is `CHAT_MSG_PARTY` (0x02) or `CHAT_MSG_PARTY_LEADER` (0x33); raid chat, battleground
+    // chat and addon traffic are not it.
+    inline bool IsPartyChatType(uint32_t chatType, bool addonTraffic)
+    {
+        return !addonTraffic && (chatType == 0x02 || chatType == 0x33);
+    }
+
+    // What the module knows about a word and who said it.
+    struct ChatWordFacts
+    {
+        ChatWord word = ChatWord::None;
+        bool featureOn = true;               // AiPlayerbot.DungeonLead.PartyChat
+        bool senderIsBot = false;            // a bot of the party (the simulated player is none)
+        bool senderIsSessionPlayer = false;  // the player the session was started for
+        bool sessionHasPlayer = false;       // a session nobody asked for (the canary) has no one to listen to
+        bool senderAlive = true;
+        bool holdOn = false;                 // a hold of this kind is on
+        bool alreadyRecovered = false;       // the player has their mana back and is standing already
+    };
+
+    enum class ChatWhy : uint8_t
+    {
+        Accepted,
+        Recovered,         // an "oom" from a player who has their mana back and stands: heard, nothing to wait for
+        FeatureOff,
+        Bot,
+        OtherPlayer,       // a real player of the group that the session does not belong to
+        NoSessionPlayer,
+        PlayerDead,        // a dead player drinks nothing; the hold for a dead player is its own
+        AlreadyHolding,    // a second "oom" does not start the bound over
+        NoHold,            // "ready" with nothing to release
+        NotAWord,
+    };
+
+    inline char const* ToString(ChatWhy w)
+    {
+        switch (w)
+        {
+            case ChatWhy::Accepted:        return "accepted";
+            case ChatWhy::Recovered:       return "recovered";
+            case ChatWhy::FeatureOff:      return "feature_off";
+            case ChatWhy::Bot:             return "bot";
+            case ChatWhy::OtherPlayer:     return "other_player";
+            case ChatWhy::NoSessionPlayer: return "no_session_player";
+            case ChatWhy::PlayerDead:      return "player_dead";
+            case ChatWhy::AlreadyHolding:  return "already_holding";
+            case ChatWhy::NoHold:          return "no_hold";
+            case ChatWhy::NotAWord:        return "not_a_word";
+        }
+        return "?";
+    }
+
+    // Who may command the party: only the session's own player, never a bot, never another real
+    // player of the group. The verdict is "accepted" or the first reason it is not.
+    inline ChatWhy DecideChatWord(ChatWordFacts const& f)
+    {
+        if (f.word == ChatWord::None)
+            return ChatWhy::NotAWord;
+        if (!f.featureOn)
+            return ChatWhy::FeatureOff;
+        if (f.senderIsBot)
+            return ChatWhy::Bot;
+        if (!f.sessionHasPlayer)
+            return ChatWhy::NoSessionPlayer;
+        if (!f.senderIsSessionPlayer)
+            return ChatWhy::OtherPlayer;
+        if (f.word == ChatWord::Rest)
+        {
+            if (!f.senderAlive)
+                return ChatWhy::PlayerDead;
+            if (f.holdOn)
+                return ChatWhy::AlreadyHolding;
+            return f.alreadyRecovered ? ChatWhy::Recovered : ChatWhy::Accepted;
+        }
+        return f.holdOn ? ChatWhy::Accepted : ChatWhy::NoHold;
+    }
+
+    // A word that was heard is accepted when it changed or answered something.
+    inline bool ChatAccepted(ChatWhy w) { return w == ChatWhy::Accepted || w == ChatWhy::Recovered; }
+
+    // Refused words are recorded at most once a minute for each word and reason in a session, so a
+    // player or a bot that repeats one does not fill the record; accepted words are always recorded.
+    constexpr uint32_t kChatRejectGapMs = 60 * 1000;
+    inline bool ChatRejectDue(bool recordedBefore, uint32_t msSinceLast)
+    {
+        return !recordedBefore || msSinceLast >= kChatRejectGapMs;
+    }
+
+    // The hold itself. It counts only the time the party is out of a fight - a fight that is running
+    // is not affected, and is no part of the wait - and ends when the player is back or at the bound.
+    constexpr float kPlayerRestManaPct = 80.0f;
+    constexpr uint32_t kPlayerRestMaxMs = 90u * 1000u;
+
+    struct PlayerRestHold
+    {
+        bool on = false;
+        uint32_t totalMs = 0;  // since the word
+        uint32_t heldMs = 0;   // of that, out of a fight: what the bound counts
+    };
+
+    struct PlayerRestFacts
+    {
+        bool partyInCombat = false;
+        bool playerPresent = true;  // alive, online, in the group
+        bool usesMana = true;
+        float manaPct = 100.0f;
+        bool sitting = false;       // eating or drinking (a regeneration aura), as the readiness reads it
+    };
+
+    enum class PlayerRestEnd : uint8_t
+    {
+        None,        // still holding (or nothing to hold)
+        Recovered,   // mana back and standing
+        Timeout,     // kPlayerRestMaxMs of waiting: the party goes on
+        PlayerGone,  // dead, offline or left: the waits for an absent player take over
+        Released,    // "ready"
+    };
+
+    inline char const* ToString(PlayerRestEnd e)
+    {
+        switch (e)
+        {
+            case PlayerRestEnd::None:       return "none";
+            case PlayerRestEnd::Recovered:  return "recovered";
+            case PlayerRestEnd::Timeout:    return "timeout";
+            case PlayerRestEnd::PlayerGone: return "player_gone";
+            case PlayerRestEnd::Released:   return "ready_word";
+        }
+        return "?";
+    }
+
+    // A player without a mana pool has nothing to wait for but standing up.
+    inline bool PlayerRestRecovered(PlayerRestFacts const& f)
+    {
+        return !f.sitting && (!f.usesMana || f.manaPct >= kPlayerRestManaPct);
+    }
+
+    inline void StartPlayerRest(PlayerRestHold& h)
+    {
+        h = PlayerRestHold{};
+        h.on = true;
+    }
+
+    inline PlayerRestEnd ReleasePlayerRest(PlayerRestHold& h)
+    {
+        if (!h.on)
+            return PlayerRestEnd::None;
+        h.on = false;
+        return PlayerRestEnd::Released;
+    }
+
+    // One pass of the guard (`dtMs` since the last).
+    inline PlayerRestEnd StepPlayerRest(PlayerRestHold& h, PlayerRestFacts const& f, uint32_t dtMs)
+    {
+        if (!h.on)
+            return PlayerRestEnd::None;
+        h.totalMs += dtMs;
+        if (!f.playerPresent)
+        {
+            h.on = false;
+            return PlayerRestEnd::PlayerGone;
+        }
+        if (f.partyInCombat)
+            return PlayerRestEnd::None;
+        h.heldMs += dtMs;
+        if (PlayerRestRecovered(f))
+        {
+            h.on = false;
+            return PlayerRestEnd::Recovered;
+        }
+        if (h.heldMs >= kPlayerRestMaxMs)
+        {
+            h.on = false;
+            return PlayerRestEnd::Timeout;
+        }
+        return PlayerRestEnd::None;
+    }
+
+    // What the party says: when a hold starts, once; when the bound passes, once.
+    constexpr uint32_t kPlayerRestTellMs = 60 * 1000;
+    inline bool TellPlayerRest(bool everTold, uint32_t msSinceLastTell)
+    {
+        return !everTold || msSinceLastTell >= kPlayerRestTellMs;
+    }
+
+    // ---- the healer that is drinking ------------------------------------------------------
+    // A bot healer the leader waits for says once that it is drinking - once per wait, at most once
+    // a minute, and only when somebody is there to read it. A wait shorter than a few seconds is a
+    // blip, not a wait.
+    constexpr uint32_t kHealerDrinkTellMs = 60 * 1000;
+    constexpr uint32_t kHealerDrinkMinWaitMs = 4000;
+
+    // The healer the wait is about: a healer bot of the party that is sitting with a regeneration
+    // aura while the readiness says someone drinks or the healer lacks mana. -1 when it is somebody
+    // else (a damage dealer drinking, the player, a healer that stands without a drink to take).
+    inline int HealerDrinkSpeaker(PartyFacts const& f, ReadyStatus status)
+    {
+        if (status != ReadyStatus::Drinking && status != ReadyStatus::LowHealerMana)
+            return -1;
+        for (size_t i = 0; i < f.members.size(); ++i)
+        {
+            PartyMemberFacts const& m = f.members[i];
+            if (m.isSelf || m.isMaster || !m.isBot || m.gameMaster || !m.isHealerRole || !m.alive || !m.sameMap ||
+                !m.sitting)
+                continue;
+            return int(i);
+        }
+        return -1;
+    }
+
+    struct HealerDrinkWait
+    {
+        uint32_t waitedMs = 0;  // how long the healer has been the wait
+        bool told = false;      // ... and whether it said so in this wait
+    };
+
+    // One pass: whether the healer says it now. `speakerFound` is a healer drinking that the leader
+    // waits for; a pass without one ends the wait.
+    inline bool StepHealerDrink(HealerDrinkWait& w, bool speakerFound, uint32_t dtMs, bool somebodyToTell, bool everTold,
+                                uint32_t msSinceLastTell)
+    {
+        if (!speakerFound)
+        {
+            w = HealerDrinkWait{};
+            return false;
+        }
+        w.waitedMs += dtMs;
+        if (w.told || !somebodyToTell || w.waitedMs < kHealerDrinkMinWaitMs)
+            return false;
+        if (everTold && msSinceLastTell < kHealerDrinkTellMs)
+            return false;
+        w.told = true;
+        return true;
     }
 
     // ---------------------------------------------------------------------------------------
@@ -826,6 +1122,13 @@ namespace DungeonLeadKernel
         }
         if (lowestHealerMana < p.healerManaPct)
             return {ReadyStatus::LowHealerMana, -1};
+        if (f.playerRest)
+        {
+            for (size_t i = 0; i < f.members.size(); ++i)
+                if (f.members[i].isMaster)
+                    return {ReadyStatus::PlayerResting, int(i)};
+            return {ReadyStatus::PlayerResting, -1};
+        }
 
         if (MasterTooFar(f, p))
             return {ReadyStatus::MasterTooFar, -1};
@@ -950,6 +1253,7 @@ namespace DungeonLeadKernel
         return event != "walk_blocked" && event != "position_sample" && event != "path_decision" &&
                event != "player_absence_start" && event != "player_absence_end" && event != "stuck_enemy" &&
                event != "sim_player" && event != "queue_run_end" && event != "queue_breakup" && event != "player_hold" &&
+               event != "player_chat" &&
                !LivenessRepeatEvent(event);
     }
     // A wait that is bounded on its own: an interaction in progress or issued, or a step's event
@@ -4563,6 +4867,7 @@ namespace DungeonLeadKernel
         Die,      // dies; comes back after a while (accepts a resurrection)
         Logout,   // logs out and back in
         Leave,    // leaves the group (ends the run)
+        Rest,     // runs out of mana: says so in party chat, stands, drinks, says when it is ready
     };
 
     inline char const* ToString(SimAction a)
@@ -4576,25 +4881,27 @@ namespace DungeonLeadKernel
             case SimAction::Die:    return "die";
             case SimAction::Logout: return "logout";
             case SimAction::Leave:  return "leave";
+            case SimAction::Rest:   return "rest";
         }
         return "?";
     }
 
     constexpr uint32_t kSimDecideMs = 60000;
-    // per mille per decision, in this order: lag, still, away, die, logout, leave
-    constexpr uint32_t kSimChances[6] = {60, 50, 30, 20, 15, 3};
+    // per mille per decision, in this order: lag, still, away, die, logout, leave, rest (rest is
+    // last: the ranges before it do not depend on it)
+    constexpr uint32_t kSimChances[7] = {60, 50, 30, 20, 15, 3, 50};
 
     inline SimAction ChooseSimAction(uint32_t roll, bool partyInCombat)
     {
         uint32_t edge = 0;
-        SimAction const order[6] = {SimAction::Lag, SimAction::Still, SimAction::Away,
-                                    SimAction::Die, SimAction::Logout, SimAction::Leave};
-        for (int i = 0; i < 6; ++i)
+        SimAction const order[7] = {SimAction::Lag, SimAction::Still, SimAction::Away, SimAction::Die,
+                                    SimAction::Logout, SimAction::Leave, SimAction::Rest};
+        for (int i = 0; i < 7; ++i)
         {
             edge += kSimChances[i];
             if (roll < edge)
             {
-                // a player does not walk away or log out in the middle of a fight
+                // a player does not walk away, log out or sit down to drink in the middle of a fight
                 if (partyInCombat && order[i] != SimAction::Die)
                     return SimAction::Follow;
                 return order[i];
@@ -4602,6 +4909,21 @@ namespace DungeonLeadKernel
         }
         return SimAction::Follow;
     }
+
+    // What the simulated player types when it rests, from its seeded draw: the spellings a player uses
+    // (case and a mark after the word vary), to be read by the same parser as a real player's words.
+    inline char const* SimRestSay(uint32_t roll)
+    {
+        static constexpr char const* kSays[] = {"oom", "OOM!", "Mana", "drinking", "Drinking."};
+        return kSays[roll % 5];
+    }
+    inline char const* SimReadySay(uint32_t roll)
+    {
+        static constexpr char const* kSays[] = {"ready", "Ready!", "READY.", "Ready"};
+        return kSays[roll % 4];
+    }
+    // The mana it has left when it says so, in percent: well under kPlayerRestManaPct.
+    inline uint32_t SimRestManaPct(uint32_t roll) { return 5 + roll % 21; }
 
     // Where a simulated player's event goes: into its session's record when the session's leader can be
     // resolved right now, held for a while when the session still exists but its leader cannot be
@@ -4654,6 +4976,7 @@ namespace DungeonLeadKernel
             case SimAction::Away:   lo = 30000; hi = 90000; break;
             case SimAction::Die:    lo = 15000; hi = 50000; break;
             case SimAction::Logout: lo = 30000; hi = 90000; break;
+            case SimAction::Rest:   lo = 15000; hi = 45000; break;
             default: return 0;
         }
         uint32_t const base = lo + (hi - lo) * (roll % 1000) / 1000;

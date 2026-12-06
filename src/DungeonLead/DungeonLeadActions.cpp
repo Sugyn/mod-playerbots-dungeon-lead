@@ -23,6 +23,7 @@
 #include "DungeonRecoveryController.h"
 #include "DungeonStuckEnemy.h"
 #include "DungeonTargetManager.h"
+#include "DungeonPartyChat.h"
 #include "DungeonPartyState.h"
 #include "DungeonRunBack.h"
 #include "DungeonSimPlayer.h"
@@ -2488,6 +2489,8 @@ void DungeonLead::GuardActiveSessions()
         // The hold for a dead player is judged on every pass, also while the leader is dead (it ends
         // then): before the checks that skip a corpse.
         DungeonLead::HoldForPlayer(botAI, st, party);
+        // The player's own "oom" hold and the healer's word about its drinking, from party chat.
+        DungeonLead::StepPartyChat(botAI, st, party);
         // The moon's lifecycle runs here, every pass: as an action of the leader's own AI it
         // competes with the tank's combat actions and in a fight rarely gets a turn, so landings
         // went unseen and releases came late or early.
