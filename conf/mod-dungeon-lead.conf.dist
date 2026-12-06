@@ -141,7 +141,9 @@ AiPlayerbot.DungeonLead.LeadershipMaxAttempts = 3
 
 #    AiPlayerbot.DungeonLead.PullRange
 #        Description: The leader starts a pull once it is this many yards from the pull target
-#                      (and the party is ready). Range 5-60.
+#                      (and the party is ready). A creature the leader pulls on its own (not
+#                      one already attacking the party) must also be within this range of it.
+#                      Range 5-60.
 #        Default:     30
 
 AiPlayerbot.DungeonLead.PullRange = 30

@@ -42,7 +42,7 @@ bot.
 | `AiPlayerbot.DungeonLead.PartyHardRange` | 60 | 20-300 | a party member farther than this also stops the leader from walking on; must be above `PartySoftRange`, otherwise it becomes `PartySoftRange` + 10 (the real player is held to `Leash` instead) |
 | `AiPlayerbot.DungeonLead.PostCombatMinSeconds` | 3 | 0-30 | shortest pause after a fight before the leader checks the party and moves on |
 | `AiPlayerbot.DungeonLead.PostCombatMinHealthPct` | 50 | 0-100 | out of combat the leader waits while anyone in the party is below this health %; 0 = do not wait |
-| `AiPlayerbot.DungeonLead.PullRange` | 30 | 5-60 | yards from the pull target at which the leader starts a pull |
+| `AiPlayerbot.DungeonLead.PullRange` | 30 | 5-60 | yards from the pull target at which the leader starts a pull; also how far from the leader a creature it pulls on its own (not one already attacking the party) may stand |
 | `AiPlayerbot.DungeonLead.RangedPull` | 1 | 0 / 1 | pull trash from range with mod-playerbots' ranged pull and hold the fight at that spot; 0 = run in; bosses are always pulled by attacking |
 | `AiPlayerbot.DungeonLead.PullInitiateTimeoutSeconds` | 10 | 1-30 | how long after the attack order the tank must be in combat before the pull counts as failed |
 | `AiPlayerbot.DungeonLead.PullEstablishTimeoutSeconds` | 8 | 1-60 | how long the tank may be fighting before the pack has to be engaged on it |

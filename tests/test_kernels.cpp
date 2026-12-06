@@ -246,16 +246,31 @@ namespace
         way.members[3].lineOfSight = false;
         Check(Walk(way) == ReadyStatus::Ready, "15 yd away out of sight, way not measured -> counted by the straight line");
         way.members[3].pathDistance = 70.0f;
-        Readiness const below = EvaluateReadiness(way, kReady, ReadyPurpose::Walk);
-        Check(below.status == ReadyStatus::PartyApart && below.offender == 3, "15 yd away but 70 yd by the way -> held");
+        Check(Walk(way) == ReadyStatus::Ready, "15 yd away but 70 yd by the way: a pillar between them, at the leader's side");
         way.members[3].pathDistance = kUnreachableYd;
-        Check(Walk(way) == ReadyStatus::PartyApart, "15 yd away with no way there -> held");
+        Check(Walk(way) == ReadyStatus::Ready, "15 yd away with no way found: nearer than half the soft range is not cut off");
+        way.members[3].distance = 0.35f;
+        Check(Walk(way) == ReadyStatus::Ready, "standing on the leader, no sight and no way: together");
+        way.members[3].distance = 24.0f;
+        way.members[3].pathDistance = 70.0f;
+        Readiness const below = EvaluateReadiness(way, kReady, ReadyPurpose::Walk);
+        Check(below.status == ReadyStatus::PartyApart && below.offender == 3, "24 yd away but 70 yd by the way -> held");
+        way.members[3].pathDistance = kUnreachableYd;
+        Check(Walk(way) == ReadyStatus::PartyApart, "24 yd away with no way there -> held");
+        way.members[3].distance = 20.0f;
+        Check(Walk(way) == ReadyStatus::Ready, "exactly half the soft range with no way: still together");
+        way.members[3].distance = 20.5f;
+        Check(Walk(way) == ReadyStatus::PartyApart, "a little beyond half the soft range with no way: held");
+        way.members[3].distance = 24.0f;
         way.members[3].pathDistance = 38.0f;
-        Check(Walk(way) == ReadyStatus::Ready, "15 yd away, 38 yd by the way -> together (inside the soft range)");
-        way.members[3].pathDistance = 41.0f;
-        Check(Walk(way) == ReadyStatus::PartyApart, "15 yd away, 41 yd by the way: beyond the soft range and over 2x the straight line");
-        way.members[3].distance = 25.0f;
-        Check(Walk(way) == ReadyStatus::Ready, "25 yd away, 41 yd by the way: beyond the soft range but under 2x the straight line");
+        Check(Walk(way) == ReadyStatus::Ready, "24 yd away, 38 yd by the way -> together (inside the soft range)");
+        way.members[3].pathDistance = 47.0f;
+        Check(Walk(way) == ReadyStatus::Ready, "24 yd away, 47 yd by the way: beyond the soft range but under 2x the straight line");
+        way.members[3].pathDistance = 48.0f;
+        Check(Walk(way) == ReadyStatus::PartyApart, "24 yd away, 48 yd by the way: beyond the soft range and 2x the straight line");
+        way.members[3].distance = 30.0f;
+        way.members[3].pathDistance = 59.0f;
+        Check(Walk(way) == ReadyStatus::Ready, "30 yd away, 59 yd by the way: beyond the soft range but under 2x the straight line");
         way.members[3].distance = 15.0f;
         way.members[3].pathDistance = 8.0f;
         Check(ApproachReach(way.members[3]) == 15.0f, "a way shorter than the straight line does not shrink the reach");
@@ -285,7 +300,10 @@ namespace
         Check(!NeedsPathProbe(Party().members[3], kReady), "in sight -> the way is not measured");
         PartyMemberFacts blindDps = Party().members[3];
         blindDps.lineOfSight = false;
+        blindDps.distance = 24.0f;
         Check(NeedsPathProbe(blindDps, kReady), "no sight, inside the soft range -> measure the way");
+        blindDps.distance = 20.0f;
+        Check(!NeedsPathProbe(blindDps, kReady), "at half the soft range or nearer it is at the leader's side: not measured");
         blindDps.distance = 41.0f;
         Check(!NeedsPathProbe(blindDps, kReady), "beyond the soft range the straight line says it");
         PartyMemberFacts blindMaster = Party().members[1];
@@ -302,9 +320,29 @@ namespace
         pull.members[3].lineOfSight = false;
         Check(Pull(pull) == ReadyStatus::Ready, "pull, no sight at 15 yd, way not measured -> ready");
         pull.members[3].pathDistance = 70.0f;
+        Check(Pull(pull) == ReadyStatus::Ready, "pull, 15 yd away but 70 yd by the way: at the leader's side");
+        pull.members[3].distance = 24.0f;
         Readiness const pullBelow = EvaluateReadiness(pull, kReady, ReadyPurpose::Pull);
-        Check(pullBelow.status == ReadyStatus::PartySpread && pullBelow.offender == 3, "pull, 15 yd away but 70 yd by the way -> holds the pull");
+        Check(pullBelow.status == ReadyStatus::PartySpread && pullBelow.offender == 3, "pull, 24 yd away but 70 yd by the way -> holds the pull");
         Check(EvaluateReadiness(pull, kReady, ReadyPurpose::Walk).status == ReadyStatus::Ready, "the same party may still walk");
+
+        // no hold clock in a fight
+        Check(ApproachHoldCounts(LeadState::Travelling) && ApproachHoldCounts(LeadState::PostCombat) &&
+                  ApproachHoldCounts(LeadState::WaitingReady) && ApproachHoldCounts(LeadState::PrePull) &&
+                  ApproachHoldCounts(LeadState::Recovery),
+              "the walk, the wait after a fight and the pull's preparation are held for a cut-off member");
+        Check(!ApproachHoldCounts(LeadState::Combat) && !ApproachHoldCounts(LeadState::BossCombat),
+              "a fight is not held: nothing walks in it");
+        {
+            // a member cut off during a fight does not hand the party over the moment the fight ends:
+            // the clock starts with the wait after it
+            ApproachHoldClock clock;
+            for (uint32_t t = 1000; t <= 31000; t += 1000)
+                StepApproachHold(clock, ApproachHoldCounts(LeadState::Combat), false, t);
+            Check(!clock.since, "30 s of a fight start no hold");
+            ApproachHoldStep after = StepApproachHold(clock, ApproachHoldCounts(LeadState::PostCombat), false, 32000);
+            Check(after.started && after.heldMs == 0, "the hold starts with the wait after it");
+        }
 
         // what comes first keeps its own status
         PartyFacts drink = Party();
@@ -2806,7 +2844,7 @@ namespace
         // flaps is no progress, and what moves the route on still is.
         for (char const* repeat : {"waiting", "pack_state", "pack_resolution", "pull_state", "leash_hold", "target_plan",
                                    "mark_moon", "combat_unit_joined", "mob_fleeing", "cc_outcome", "cc_landed",
-                                   "cc_released", "dead_member_state", "strategy_restored"})
+                                   "cc_released", "dead_member_state", "strategy_restored", "pull_gate"})
             Check(LivenessRepeatEvent(repeat) && !LivenessCountsEvent(repeat),
                   (std::string("a repeating wait or flap report is not progress: ") + repeat).c_str());
         for (char const* progress : {"state_transition", "mob_died", "boss_killed", "pull_start", "pull_established",
@@ -3162,6 +3200,12 @@ namespace
         Check(!DoorOpenedBy("blown by Weegli", 7607) && !DoorOpenedBy("", 7607) && !DoorOpenedBy("opener=", 0),
               "no token, no opener");
         Check(DoorOpenedBy("first opener=1 then opener=7607", 7607), "a second token counts");
+
+        // where a missing NPC is looked for: its step's spot, or where it was seen when it was
+        Check(TalkLooksHere(10.0f, false, 0.0f) && TalkLooksHere(kTalkSpotYd, false, 0.0f), "at the step's spot: looking");
+        Check(!TalkLooksHere(kTalkSpotYd + 1.0f, false, 0.0f), "away from the spot, the NPC never seen: not looking");
+        Check(TalkLooksHere(110.0f, true, 18.0f), "a hundred yards from the spot but where the NPC was seen: looking");
+        Check(!TalkLooksHere(110.0f, true, 90.0f), "seen once, but far from there now: not looking");
 
         // an NPC that is gone with its door still closed: the leader at its spot waits a minute, not
         // the whole event wait
@@ -5078,7 +5122,106 @@ void TestStuckEnemy()
               "a unit that comes round again is reported at most five times, and the ladder goes on past that");
     }
 
+    // a unit that cannot reach its target is hit between two retries of its path search and healed back
+    // to full: its health goes down and up for as long as the fight lasts, and that is no damage
+    {
+        StuckSim a;
+        uint32_t const k = 1000;
+        for (uint32_t now = 0; now < 120 * k && !a.Has(StuckAction::Detect); now += 2 * k)
+        {
+            StuckEnemySample s = Idle(true);
+            s.health = (now / (6 * k)) % 2 ? 2990 : 3000;  // a hit, then the core's regeneration
+            if (now % (10 * k) == 0)
+                s.unreachable = false;  // the flag drops for a tick
+            a.Pass(now, {Unit(1, s)}, 100 * k, 4);
+        }
+        Check(a.Has(StuckAction::Detect), "a unit that is hit and healed back while it cannot reach its target is detected");
+        Check(a.When(StuckAction::Detect) >= kStuckUnreachableMs && a.When(StuckAction::Detect) <= kStuckUnreachableMs + 20 * k,
+              "after the unreachable bound, counted from its first hit and not from its last");
+    }
+    {
+        // the same unit, hurt for real: every hit goes lower than the last, and the clock starts over each time
+        StuckSim a;
+        uint32_t const k = 1000;
+        uint64_t health = 3000;
+        for (uint32_t now = 0; now < 200 * k; now += 2 * k)
+        {
+            StuckEnemySample s = Idle(true);
+            health -= 20;
+            s.health = health;
+            a.Pass(now, {Unit(1, s)}, 100 * k, 4);
+        }
+        Check(!a.Has(StuckAction::Detect), "a unit that keeps losing health is a fight, not a stall");
+    }
+    {
+        // a unit that can reach its target keeps the plain rule: any drop is damage
+        StuckSim a;
+        uint32_t const k = 1000;
+        for (uint32_t now = 0; now < 200 * k; now += 2 * k)
+        {
+            StuckEnemySample s = Idle(false);
+            s.health = (now / (6 * k)) % 2 ? 2990 : 3000;
+            a.Pass(now, {Unit(1, s)}, 100 * k, 4);
+        }
+        Check(!a.Has(StuckAction::Detect), "a unit that can reach its target and is hit again and again is not stuck");
+    }
+
     Check(!LivenessCountsEvent("stuck_enemy"), "what the ladder writes is no progress of the session");
+}
+
+void TestOwnPull()
+{
+    OwnPullFacts f;
+    f.reachYd = 30.0f;
+    Check(DecideOwnPull(f) == OwnPull::Allowed, "no target chosen: nothing to hold");
+    f.targetYd = 12.0f;
+    Check(DecideOwnPull(f) == OwnPull::Allowed, "a target within the pull range is pulled");
+    f.targetYd = 30.0f;
+    Check(DecideOwnPull(f) == OwnPull::Allowed, "up to the pull range itself");
+    f.targetYd = 30.5f;
+    Check(DecideOwnPull(f) == OwnPull::TooFar, "beyond the pull range it is not walked to");
+    f.targetYd = 95.0f;
+    Check(DecideOwnPull(f) == OwnPull::TooFar, "a target across the cove stays where it is");
+    f.targetYd = 8.0f;
+    f.talkNpcNear = true;
+    Check(DecideOwnPull(f) == OwnPull::TalkNpc, "at the NPC of a talk step even a near straggler is not pulled");
+    f.targetYd = 60.0f;
+    Check(DecideOwnPull(f) == OwnPull::TalkNpc, "and the reason is the NPC when the target is far as well");
+    f.targetYd = -1.0f;
+    Check(DecideOwnPull(f) == OwnPull::Allowed, "no target, nothing to hold, whatever the step is");
+    // a creature that beats the party is engaged wherever it stands, at the NPC or far away
+    f.talkNpcNear = false;
+    f.targetYd = 70.0f;
+    f.attacksParty = true;
+    Check(DecideOwnPull(f) == OwnPull::Allowed, "a mob beating a member 70 yd from the leader is not held back");
+    f.talkNpcNear = true;
+    f.targetYd = 12.0f;
+    Check(DecideOwnPull(f) == OwnPull::Allowed, "nor is one that attacks while the party waits at a talk NPC");
+    f.attacksParty = false;
+    Check(DecideOwnPull(f) == OwnPull::TalkNpc, "the same mob not attacking anyone is held");
+    Check(std::string(ToString(OwnPull::TooFar)) == "too_far" && std::string(ToString(OwnPull::TalkNpc)) == "talk_npc",
+          "the reasons have names for the event");
+    Check(kTalkNpcHoldYd > 30.0f && kTalkNpcHoldYd < 100.0f, "the NPC's neighbourhood is wider than a pull and is no region");
+}
+
+void TestSkipAfterWipe()
+{
+    bool const optionalPack = SkipOptionalEligible(DungeonRouteKind::Optional, 4842);
+    Check(optionalPack, "an optional row is a fight the route may leave alone");
+    Check(!SkipAfterWipe(optionalPack, 0), "no wipe at it: tried");
+    Check(!SkipAfterWipe(optionalPack, 1), "one wipe at it: tried again (most are cleared on the next try)");
+    Check(SkipAfterWipe(optionalPack, kOptionalWipesToSkip) && kOptionalWipesToSkip == 2,
+          "two wipes at it: left alone");
+    Check(SkipAfterWipe(optionalPack, 3), "and it stays so");
+    // which rows the rule reaches: the fights the route may leave alone, nothing else
+    Check(!SkipAfterWipe(SkipOptionalEligible(DungeonRouteKind::Boss, 4421), 5), "a boss is tried again");
+    Check(!SkipAfterWipe(SkipOptionalEligible(DungeonRouteKind::Required, 4421), 5), "so is trash the route needs");
+    Check(!SkipAfterWipe(SkipOptionalEligible(DungeonRouteKind::Talk, 7607), 5) &&
+              !SkipAfterWipe(SkipOptionalEligible(DungeonRouteKind::Door, 146084), 5) &&
+              !SkipAfterWipe(SkipOptionalEligible(DungeonRouteKind::Use, 141070), 5),
+          "and a talk, a door and a use step");
+    Check(!SkipAfterWipe(SkipOptionalEligible(DungeonRouteKind::Optional, kPathAnchorEntry), 5),
+          "a path anchor is no fight");
 }
 
 int main()
@@ -5141,6 +5284,8 @@ int main()
     TestSpawnSpots();
     TestRouteWaypointFallback();
     TestSessionHygiene();
+    TestOwnPull();
+    TestSkipAfterWipe();
     std::printf("%d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
 }

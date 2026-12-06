@@ -301,6 +301,8 @@ struct DungeonLeadState
     uint32 useAttemptTs = 0;
     uint32 talkGoneAtSpotMs = 0;  // time at the spot of a talk NPC that is not there (DungeonLeadKernel::kTalkMissingMaxMs)
     uint32 talkGoneLastTs = 0;
+    bool talkSeen = false;  // the step's NPC was found in this round, and where (talkSeenX/Y/Z)
+    float talkSeenX = 0.f, talkSeenY = 0.f, talkSeenZ = 0.f;
     // The use/talk action (cast/Use/gossip select) was issued for the current step and we
     // are now waiting for its real effect to be observed, not re-issuing it every tick. Cleared by
     // ResetStepState()/AdvanceStep() like every other per-step field.
@@ -368,11 +370,13 @@ struct DungeonLeadState
     uint32 interactionActiveMs = 0;  // time actually spent holding at it (AdvanceInteractionClock)
     uint32 interactionLastTs = 0;
     uint32 lastLeashLogTs = 0;
+    uint32 lastOwnPullHoldTs = 0;  // the last time a gate on the leader's own pull was reported
     // wipeCount is how many times the leader has died this run, reported in the run summary so a
     // "completed" result can never hide that it took several wipes to get there.
     uint32 wipeCount = 0;
     uint32 lastWipeTs = 0;  // getMSTime() of the last wipe (valid when wipeCount > 0)
     std::vector<uint8> visited;
+    std::vector<uint8> wipesAtStep;  // per route step: wipes with it as the current step (DungeonLeadKernel::SkipAfterWipe)
     std::vector<std::string> skippedSteps;  // bosses skipped (stuck/not-found) - reported at "route complete"
     bool mandatorySkipped = false;  // true if any of the above was IsMandatory() - run outcome PARTIAL, not COMPLETE
     DungeonRunOutcome outcome = DungeonRunOutcome::Running;
@@ -598,6 +602,7 @@ struct DungeonLeadState
         talkNpcStillSince = 0;
         talkGoneTold = false;
         talkGoneAtSpotMs = talkGoneLastTs = 0;
+        talkSeen = false;
         useAttempts = 0;
         useAttemptTs = 0;
         interactionIssued = false;
@@ -625,6 +630,7 @@ struct DungeonLeadState
         anchorFightId = 0;
         targetPrimary = targetSecondary = targetCc = ObjectGuid::Empty;
         visited.clear();
+        wipesAtStep.clear();
         skippedSteps.clear();
         mandatorySkipped = false;
         outcome = DungeonRunOutcome::Running;
