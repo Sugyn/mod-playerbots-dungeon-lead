@@ -54,10 +54,24 @@ def synthetic():
                                           "victim": "Tank"}, state="combat", pack_id=2)
     r.ev(7000, "combat_unit_joined", {"fight_id": 1, "unit": unit("c", "Moonwalker", entry=200), "pack_id": 2,
                                       "in_pack": False, "victim": "Heal"}, state="combat", pack_id=2)
-    r.ev(9000, "member_died", {"name": "Heal", "role": "healer", "fight_id": 1, "x": 12.0, "y": 1.0, "z": 0.0},
+    r.ev(8000, "pickup_hold", {"fight_id": 1, "why": "pickup", "unit": "Moonwalker", "entry": 200, "unit_health_pct": 90,
+                               "dist_anchor": 52.0, "pickup_radius": 40.0, "leash_radius": 30.0, "fleeing": False,
+                               "unbounded_chase_would_follow": True, "tank_health_pct": 80, "tank_target": "Worg",
+                               "victim": "Heal", "victim_role": "healer", "victim_is_tank": False,
+                               "victim_health_pct": 60, "victim_dist_tank": 35.0}, state="combat", pack_id=2)
+    r.ev(9000, "member_died", {"name": "Heal", "role": "healer", "fight_id": 1, "x": 12.0, "y": 1.0, "z": 0.0,
+                               "hp_trace": [[8000, 100], [6000, 70], [2000, 30]], "units_age_ms": 1900,
+                               "units": [{"name": "Moonwalker", "entry": 200, "dist_anchor": 52.0, "in_plan": False,
+                                          "beating": True}],
+                               "healers": [{"when": "now", "name": "Heal", "alive": False, "spell": 0, "target": "",
+                                            "on_member": False, "mana_pct": 40, "age_ms": 0}]},
          state="combat")
     r.ev(9500, "mob_died", {"fight_id": 1, "unit": unit("a", "Worg")}, state="combat")
     r.ev(12000, "wipe_detected", {"detail": "wipe #1"}, state="wipe_recovery")
+    r.ev(12900, "pickup_hold_end", {"fight_id": 1, "why": "fight_over", "unit": "Moonwalker", "entry": 200,
+                                    "hold_ms": 4000, "age_ms": 4500, "refusals": 9, "victim": "Heal",
+                                    "victim_died_after_ms": 1000, "victim_alive": False, "victim_health_pct": -1,
+                                    "unit_alive": True, "unit_health_pct": 90}, state="wipe_recovery")
     r.ev(13000, "fight_ended", {"fight_id": 1, "units": 3, "killed": 1, "leader_alive": False,
                                 "bosses": [{"name": "Boss", "alive": True, "health_pct": 100, "low_pct": 35}]},
          state="wipe_recovery")

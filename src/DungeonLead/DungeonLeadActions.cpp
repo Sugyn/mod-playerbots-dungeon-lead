@@ -282,6 +282,152 @@ namespace
         return "[" + out + "]";
     }
 
+    // The units that beat `member` or hold it on their threat list, for the death evidence: sampled
+    // each guard pass, because a dead member's attackers are gone when the death is seen.
+    std::vector<DungeonLeadKernel::DeathUnit> SampleDeathUnits(Player* bot, DungeonLeadState const& st, Player* member)
+    {
+        std::vector<DungeonLeadKernel::DeathUnit> units;
+        auto add = [&](Creature* c, bool beating)
+        {
+            if (!c || !c->IsAlive() || DungeonLeadKernel::StuckIgnored(st.stuckIgnored, c->GetGUID().GetRawValue()))
+                return;
+            uint64 const id = c->GetGUID().GetRawValue();
+            if (std::any_of(units.begin(), units.end(), [id](DungeonLeadKernel::DeathUnit const& u) { return u.id == id; }))
+                return;
+            DungeonLeadKernel::DeathUnit u;
+            u.id = id;
+            u.entry = c->GetEntry();
+            u.name = c->GetName();
+            u.distAnchor = st.anchorSet ? c->GetExactDist(st.anchorX, st.anchorY, st.anchorZ) : -1.0f;
+            u.beating = beating;
+            units.push_back(u);
+        };
+        for (Unit* a : member->getAttackers())
+            add(a ? a->ToCreature() : nullptr, true);
+        for (ObjectGuid const& g : st.fightUnits)
+        {
+            if (units.size() >= 3 * DungeonLeadKernel::kDeathUnitsCap)
+                break;
+            Creature* c = ObjectAccessor::GetCreature(*bot, g);
+            if (c && c->IsAlive() && c->GetThreatMgr().IsThreatenedBy(member))
+                add(c, false);
+        }
+        return DungeonLeadKernel::CapDeathUnits(units);
+    }
+
+    // What each healer (at most two) is casting and at whom.
+    std::vector<DungeonLeadState::HealerCastNote> SampleHealerCasts(Player* bot, Group* group)
+    {
+        std::vector<DungeonLeadState::HealerCastNote> out;
+        for (GroupReference* ref = group->GetFirstMember(); ref && out.size() < 2; ref = ref->next())
+        {
+            Player* m = ref->GetSource();
+            if (!m || m->GetMapId() != bot->GetMapId() || !PlayerbotAI::IsHeal(m))
+                continue;
+            DungeonLeadState::HealerCastNote note;
+            note.name = m->GetName();
+            note.alive = m->IsAlive();
+            note.manaPct = uint32(m->GetPowerPct(POWER_MANA));
+            Spell const* spell = m->GetCurrentSpell(CURRENT_GENERIC_SPELL);
+            if (!spell)
+                spell = m->GetCurrentSpell(CURRENT_CHANNELED_SPELL);
+            if (spell)
+            {
+                note.spell = uint32(spell->m_spellInfo->Id);
+                note.target = spell->m_targets.GetUnitTargetGUID();
+                if (!note.target.IsEmpty())
+                    if (Unit* t = ObjectAccessor::GetUnit(*bot, note.target))
+                        note.targetName = t->GetName();
+            }
+            out.push_back(note);
+        }
+        return out;
+    }
+
+    std::string HealerCastsJson(std::vector<DungeonLeadState::HealerCastNote> const& notes, ObjectGuid dead, uint32 ageMs,
+                                char const* when)
+    {
+        std::string out;
+        for (DungeonLeadState::HealerCastNote const& n : notes)
+            out += (out.empty() ? "" : ",") +
+                   DungeonLeadKernel::JsonLine()
+                       .Str("when", when)
+                       .Str("name", n.name)
+                       .Bool("alive", n.alive)
+                       .Num("spell", n.spell)
+                       .Str("target", n.targetName)
+                       .Bool("on_member", !n.target.IsEmpty() && n.target == dead)
+                       .Num("mana_pct", n.manaPct)
+                       .Num("age_ms", ageMs)
+                       .Done();
+        return out;
+    }
+
+    // The member's health over the last kHealthWindowMs: [[ms before the death was seen, health %], ...].
+    std::string HealthTraceJson(DungeonLeadKernel::HealthRing const& ring, uint32 now)
+    {
+        std::string out;
+        for (DungeonLeadKernel::HealthSample const& s : ring.Recent(now, DungeonLeadKernel::kHealthWindowMs))
+            out += (out.empty() ? "" : ",") + ("[" + std::to_string(uint32(now - s.ts)) + "," + std::to_string(uint32(s.pct)) + "]");
+        return "[" + out + "]";
+    }
+
+    // The refused pickups that are due: how long each lasted and what became of the member it was
+    // about and of the unit.
+    void ReportHeldPickups(PlayerbotAI* botAI, DungeonLeadState& st, Group* group, uint32 now)
+    {
+        Player* bot = botAI->GetBot();
+        std::vector<std::pair<DungeonLeadKernel::HeldPickup, DungeonLeadKernel::HoldReportWhy>> due;
+        {
+            std::lock_guard<std::mutex> lock(st.holdBook->mtx);
+            due = st.holdBook->ledger.TakeDue(now, st.fightId, !st.fightUnits.empty());
+        }
+        for (auto const& [h, why] : due)
+        {
+            DungeonLeadKernel::JsonLine j;
+            j.Num("fight_id", h.fightId)
+                .Str("why", DungeonLeadKernel::ToString(why))
+                .Str("unit", h.unitName)
+                .Num("entry", h.unitEntry)
+                .Num("hold_ms", uint32(h.lastMs - h.firstMs))
+                .Num("age_ms", uint32(now - h.firstMs))
+                .Num("refusals", h.refusals);
+            if (h.victimId)
+            {
+                Player* victim = nullptr;
+                for (GroupReference* ref = group->GetFirstMember(); ref && !victim; ref = ref->next())
+                    if (Player* m = ref->GetSource(); m && m->GetGUID().GetRawValue() == h.victimId)
+                        victim = m;
+                j.Str("victim", h.victimName)
+                    .Num("victim_died_after_ms", h.victimDiedAfterMs)
+                    .Bool("victim_alive", victim && victim->IsAlive())
+                    .Num("victim_health_pct", victim && victim->IsAlive() ? int32(victim->GetHealthPct()) : -1);
+            }
+            Creature* unit = ObjectAccessor::GetCreature(*bot, ObjectGuid(h.unitId));
+            j.Bool("unit_alive", unit && unit->IsAlive())
+                .Num("unit_health_pct", unit && unit->IsAlive() ? int32(unit->GetHealthPct()) : -1);
+            DungeonLead::RecordEventV2(botAI, "pickup_hold_end", j.Done());
+        }
+    }
+
+    std::string DeathUnitsJson(DungeonLeadState const& st, std::vector<DungeonLeadKernel::DeathUnit> const& units)
+    {
+        std::string out;
+        for (DungeonLeadKernel::DeathUnit const& u : units)
+        {
+            ObjectGuid const g(u.id);
+            out += (out.empty() ? "" : ",") +
+                   DungeonLeadKernel::JsonLine()
+                       .Str("name", u.name)
+                       .Num("entry", u.entry)
+                       .Num("dist_anchor", u.distAnchor)
+                       .Bool("in_plan", g == st.targetPrimary || g == st.targetSecondary || g == st.targetCc)
+                       .Bool("beating", u.beating)
+                       .Done();
+        }
+        return "[" + out + "]";
+    }
+
     // The followers that lag behind the leader (beyond kFarFollowerDist) for position samples: who,
     // how far, in sight, and what they are doing - a tank that pulls with the healer 80 yd back is
     // a different problem from one pulling with the party at its heels.
@@ -1123,6 +1269,10 @@ void DungeonLead::ObserveCombatEvidence(PlayerbotAI* botAI, DungeonLeadState& st
                               .Done();
         RecordEventV2(botAI, "party_roster", JsonLine().Raw("members", "[" + roster + "]").Done());
     }
+    uint32 const evidenceNow = getMSTime();
+    std::vector<DungeonLeadState::HealerCastNote> const healersNow = SampleHealerCasts(bot, group);
+    std::vector<DungeonLeadState::HealerCastNote> const healersBefore = st.healerCasts;
+    uint32 const healersBeforeTs = st.healerCastsTs;
     for (GroupReference* ref = group->GetFirstMember(); ref; ref = ref->next())
     {
         Player* member = ref->GetSource();
@@ -1133,6 +1283,14 @@ void DungeonLead::ObserveCombatEvidence(PlayerbotAI* botAI, DungeonLeadState& st
 
         // party deaths and revivals
         bool const alive = member->IsAlive();
+        auto watch = std::find_if(st.memberWatch.begin(), st.memberWatch.end(),
+                                  [&](auto const& w) { return w.guid == member->GetGUID(); });
+        if (watch == st.memberWatch.end())
+        {
+            st.memberWatch.emplace_back();
+            watch = st.memberWatch.end() - 1;
+            watch->guid = member->GetGUID();
+        }
         auto seen = std::find_if(st.memberAlive.begin(), st.memberAlive.end(),
                                  [&](auto const& p) { return p.first == member->GetGUID(); });
         if (seen == st.memberAlive.end())
@@ -1141,19 +1299,44 @@ void DungeonLead::ObserveCombatEvidence(PlayerbotAI* botAI, DungeonLeadState& st
         {
             seen->second = alive;
             char const* role = PlayerbotAI::IsTank(member) ? "tank" : PlayerbotAI::IsHeal(member) ? "healer" : "dps";
-            RecordEventV2(botAI, alive ? "member_revived" : "member_died",
-                          JsonLine()
-                              .Str("name", member->GetName())
-                              .Str("guid", std::to_string(member->GetGUID().GetCounter()))
-                              .Str("role", role)
-                              .Bool("leader", member == bot)
-                              .Num("x", member->GetPositionX())
-                              .Num("y", member->GetPositionY())
-                              .Num("z", member->GetPositionZ())
-                              .Num("fight_id", uint32_t(st.fightId))
-                              .Num("attackers", uint32_t(member->getAttackers().size()))
-                              .Raw("party", alive ? "" : PartyAtDeath(group, member))
-                              .Done());
+            JsonLine ev;
+            ev.Str("name", member->GetName())
+                .Str("guid", std::to_string(member->GetGUID().GetCounter()))
+                .Str("role", role)
+                .Bool("leader", member == bot)
+                .Num("x", member->GetPositionX())
+                .Num("y", member->GetPositionY())
+                .Num("z", member->GetPositionZ())
+                .Num("fight_id", uint32_t(st.fightId))
+                .Num("attackers", uint32_t(member->getAttackers().size()))
+                .Raw("party", alive ? "" : PartyAtDeath(group, member));
+            if (!alive)
+            {
+                // how it went down: health over the last seconds, who held the member and whether the
+                // plan had them, what the healers were casting (as of this pass and the one before)
+                std::string healers = HealerCastsJson(healersNow, member->GetGUID(), 0, "now");
+                std::string const before = HealerCastsJson(healersBefore, member->GetGUID(), evidenceNow - healersBeforeTs, "before");
+                if (!healers.empty() && !before.empty())
+                    healers += ",";
+                ev.Raw("hp_trace", HealthTraceJson(watch->health, evidenceNow))
+                    .Raw("units", DeathUnitsJson(st, watch->units))
+                    .Num("units_age_ms", uint32(watch->unitsTs ? evidenceNow - watch->unitsTs : 0))
+                    .Raw("healers", "[" + healers + before + "]");
+                std::lock_guard<std::mutex> lock(st.holdBook->mtx);
+                st.holdBook->ledger.NoteMemberDeath(member->GetGUID().GetRawValue(), evidenceNow);
+            }
+            RecordEventV2(botAI, alive ? "member_revived" : "member_died", ev.Done());
+        }
+        // the evidence a death will report: health and holders as of this pass (a dead member's
+        // are gone when its death is seen)
+        if (alive)
+        {
+            watch->health.Push(evidenceNow, member->GetHealthPct());
+            if (member->IsInCombat())
+            {
+                watch->units = SampleDeathUnits(bot, st, member);
+                watch->unitsTs = evidenceNow;
+            }
         }
 
         for (Unit* a : member->getAttackers())
@@ -1299,6 +1482,13 @@ void DungeonLead::ObserveCombatEvidence(PlayerbotAI* botAI, DungeonLeadState& st
         st.fightDead.clear();
         st.fleeReported.clear();
     }
+    // members who left the group take their samples with them
+    st.memberWatch.erase(std::remove_if(st.memberWatch.begin(), st.memberWatch.end(),
+                                        [&](DungeonLeadState::MemberWatch const& w) { return !group->IsMember(w.guid); }),
+                         st.memberWatch.end());
+    st.healerCasts = healersNow;
+    st.healerCastsTs = evidenceNow;
+    ReportHeldPickups(botAI, st, group, evidenceNow);
 }
 
 void DungeonLead::RecordCampaign(std::string const& json)

@@ -20,6 +20,64 @@
 #include "DungeonSimPlayer.h"
 #include "Playerbots.h"
 
+namespace
+{
+    // The first refusal of a pickup (per unit and fight) is written with what it was about: the
+    // target, the member it was beating, how that member and the tank stood, and what the chase
+    // rule without bounds (follow any mob beating a member) would have done. Written from the
+    // bot's own update; the ledger behind it has its own lock, and what happens to the hold
+    // afterwards is reported by the guard pass (DungeonLead::ObserveCombatEvidence). Evidence
+    // only: nothing here changes the refusal.
+    void RecordPickupHold(PlayerbotAI* botAI, DungeonLeadState& st, Unit* target, DungeonLeadKernel::LeashFacts const& leash,
+                          float leashRadius)
+    {
+        Player* bot = botAI->GetBot();
+        Creature* c = target->ToCreature();
+        Unit* victim = target->GetVictim();
+        Player* victimPlayer = victim ? victim->GetCharmerOrOwnerPlayerOrPlayerItself() : nullptr;
+        bool const beatsMember = leash.targetAttackingParty && victimPlayer;
+        bool const runningForHelp =
+            c && c->IsInCombat() &&
+            (c->HasUnitState(UNIT_STATE_FLEEING) || c->GetMotionMaster()->GetCurrentMovementGeneratorType() == ASSISTANCE_MOTION_TYPE);
+        uint32 const now = getMSTime();
+        // a refusal before the fight's units were seen belongs to the fight that is about to be numbered
+        uint32 const fightId = st.fightUnits.empty() ? st.fightId + 1 : st.fightId;
+        bool first;
+        {
+            std::lock_guard<std::mutex> lock(st.holdBook->mtx);
+            first = st.holdBook->ledger.Note(target->GetGUID().GetRawValue(), c ? c->GetEntry() : 0, target->GetName(),
+                                             beatsMember ? victimPlayer->GetGUID().GetRawValue() : 0,
+                                             beatsMember ? victimPlayer->GetName() : std::string(), fightId, now);
+        }
+        if (!first)
+            return;
+        DungeonLeadKernel::JsonLine j;
+        j.Num("fight_id", fightId)
+            .Str("why", leash.targetAttackingParty ? "pickup" : "leash")
+            .Str("unit", target->GetName())
+            .Num("entry", uint32_t(c ? c->GetEntry() : 0))
+            .Num("unit_health_pct", uint32_t(target->GetHealthPct()))
+            .Num("dist_anchor", leash.targetDistFromAnchor)
+            .Num("pickup_radius", sDungeonLeadConfig.dungeonLeadPickupRadius)
+            .Num("leash_radius", leashRadius)
+            .Bool("fleeing", runningForHelp)
+            .Bool("unbounded_chase_would_follow", DungeonLeadKernel::UnboundedChaseFollows(leash, runningForHelp, leashRadius))
+            .Num("tank_health_pct", uint32_t(bot->GetHealthPct()))
+            .Str("tank_target", bot->GetVictim() ? bot->GetVictim()->GetName() : std::string());
+        if (beatsMember)
+        {
+            j.Str("victim", victimPlayer->GetName())
+                .Str("victim_role", PlayerbotAI::IsTank(victimPlayer)   ? "tank"
+                                    : PlayerbotAI::IsHeal(victimPlayer) ? "healer"
+                                                                        : "dps")
+                .Bool("victim_is_tank", victimPlayer == bot)
+                .Num("victim_health_pct", uint32_t(victimPlayer->GetHealthPct()))
+                .Num("victim_dist_tank", victimPlayer == bot ? 0.0f : bot->GetExactDist(victimPlayer));
+        }
+        DungeonLead::RecordEventV2(botAI, "pickup_hold", j.Done());
+    }
+}
+
 void DungeonLeadStrategy::InitTriggers(std::vector<TriggerNode*>& triggers)
 {
     // below "attack anything" (4.0, from grind) and food/drink (4.1/4.2): fight and eat first, walk on after
@@ -129,6 +187,7 @@ float DungeonLeadMultiplier::GetValue(Action* action)
                                      target->GetName() + " dist=" + std::to_string(int(leash.targetDistFromAnchor)) +
                                          (leash.targetAttackingParty ? " why=pickup" : " why=leash"));
         }
+        RecordPickupHold(botAI, st, target, leash, radius);
         return 0.0f;
     }
 
