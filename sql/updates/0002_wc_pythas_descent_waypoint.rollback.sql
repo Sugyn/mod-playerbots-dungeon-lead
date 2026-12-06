@@ -1,6 +1,9 @@
 -- Rollback of 0002_wc_pythas_descent_waypoint: puts the previous Wailing Caverns route back.
-DELETE FROM `playerbots_dungeon_route` WHERE `lfg_id`=1;
-INSERT INTO `playerbots_dungeon_route` (`lfg_id`,`map_id`,`difficulty`,`name`,`wing`,`step`,`kind`,`boss`,`entry`,`x`,`y`,`z`,`note`) VALUES
+-- The new rows are staged first; the route is replaced in one transaction, and only when every staged row is there,
+-- so a load that fails leaves the previous routes in place.
+DROP TEMPORARY TABLE IF EXISTS `playerbots_dungeon_route_load`;
+CREATE TEMPORARY TABLE `playerbots_dungeon_route_load` LIKE `playerbots_dungeon_route`;
+INSERT INTO `playerbots_dungeon_route_load` (`lfg_id`,`map_id`,`difficulty`,`name`,`wing`,`step`,`kind`,`boss`,`entry`,`x`,`y`,`z`,`note`) VALUES
 (1,43,0,'Wailing Caverns','-',1,'boss','Lady Anacondra',3671,-67.8,122.6,-92.8,'Screaming Gully'),
 (1,43,0,'Wailing Caverns','-',2,'optional','Kresh',3653,-64.4,319.1,-106.7,'river turtle'),
 (1,43,0,'Wailing Caverns','-',3,'optional','Cobrahn approach (bridge)',1,-104.533,427.733,-99.2298,'path bridge: the direct Kresh->Cobrahn path ends here; Cobrahn is reachable from here (entry=1 waypoint template that never spawns)'),
@@ -18,3 +21,8 @@ INSERT INTO `playerbots_dungeon_route` (`lfg_id`,`map_id`,`difficulty`,`name`,`w
 (1,43,0,'Wailing Caverns','-',15,'optional','Naralex approach (bridge)',1,-162.133,92.2667,-76.0141,'path bridge: the direct Pythas->Naralex path ends here; Naralex is reachable from here'),
 (1,43,0,'Wailing Caverns','-',16,'event','Disciple of Naralex',3678,-135,125.4,-78.1,'escort from entrance after 4 Fanglords -> spawns Mutanus'),
 (1,43,0,'Wailing Caverns','-',17,'event','Mutanus the Devourer',3654,NULL,NULL,NULL,'script-spawned by escort');
+START TRANSACTION;
+DELETE FROM `playerbots_dungeon_route` WHERE `lfg_id`=1 AND (SELECT COUNT(*) FROM `playerbots_dungeon_route_load`) = 17;
+INSERT INTO `playerbots_dungeon_route` (`lfg_id`,`map_id`,`difficulty`,`name`,`wing`,`step`,`kind`,`boss`,`entry`,`x`,`y`,`z`,`note`) SELECT `lfg_id`,`map_id`,`difficulty`,`name`,`wing`,`step`,`kind`,`boss`,`entry`,`x`,`y`,`z`,`note` FROM `playerbots_dungeon_route_load` ORDER BY `id`;
+COMMIT;
+DROP TEMPORARY TABLE `playerbots_dungeon_route_load`;
