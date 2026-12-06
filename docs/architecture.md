@@ -161,13 +161,14 @@ grows out of a fight that began farther from it than the boss leash). The anchor
 start of each fight, and a fight keeps its own, even when the leader's state leaves and re-enters
 combat during it. The tank leaves the anchor only to pick up a mob
 that is beating a party member, and then only within `PickupRadius` of it (never less than
-`CombatLeashRadius` / `BossLeashRadius`), which keeps it out of the next group. A mob beating another
+`CombatLeashRadius` / `BossLeashRadius`); a lower radius keeps it nearer the fight's spot and out of the
+next group. A mob beating another
 member who stands within the leash radius of the tank is reachable farther out, up to the pickup
 radius plus the leash radius from the anchor; a mob beating the tank itself is judged by its
 distance from the anchor alone. Any other target farther
 than the leash radius is not chased, and a mob running for help is the party's first kill target only
-inside that radius - ranged members finish it, or it comes back. Casters that stand off beyond the
-pickup radius are left to the party's ranged members. The target plan uses the same bound: a mob the
+inside that radius - ranged members finish it, or it comes back. With a lower radius set, casters that
+stand off beyond it are left to the party's ranged members. The target plan uses the same bound: a mob the
 tank would not pick up is not sent to the party's damage dealers either.
 
 ### Recovery and wipes
