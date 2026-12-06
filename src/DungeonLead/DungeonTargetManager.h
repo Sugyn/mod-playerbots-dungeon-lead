@@ -21,6 +21,7 @@
 
 class Creature;
 class PlayerbotAI;
+struct DungeonLeadState;
 
 namespace DungeonTargetManager
 {
@@ -28,6 +29,11 @@ namespace DungeonTargetManager
     // and its caster, or, for each party bot that can crowd control, why it did not (range, line
     // of sight, spell not castable, busy casting). Called once per moon outcome, never per tick.
     void RecordCcOutcome(PlayerbotAI* botAI, Creature* target, char const* outcome, uint32_t markedMs);
+
+    // Whether the plan's marks are held back for now: the current step names a stand spot, the leader is
+    // not in a fight and has not reached the spot (DungeonLeadKernel::StandHoldsMarks). Party bots attack
+    // the marked unit on their own, so it stays unmarked until the leader holds the spot.
+    bool StandMarksHeld(PlayerbotAI* botAI, DungeonLeadState const& st);
 
     // Rebuilds the plan and syncs the marks. Called from GuardActiveSessions() before the pull
     // controller, and on demand by the "dungeon lead mark" action when a boss comes into range.

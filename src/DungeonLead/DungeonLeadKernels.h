@@ -1273,7 +1273,8 @@ namespace DungeonLeadKernel
                event == "cc_landed" || event == "cc_released" ||
                event == "dead_member_state" || event == "strategy_restored" || event == "pull_gate" ||
                event == "boss_state" || event == "boss_state_conflict" || event == "unit_evaded" ||
-               event == "recovery_clock_restart" || event == "fight_opener";
+               event == "recovery_clock_restart" || event == "fight_opener" || event == "first_hit" ||
+               event == "mark_hold";
     }
     // Events that say nothing has moved on do not count as progress: diagnostics, position samples
     // and path decisions of a leader that stands (or re-paths) in place, the player's comings and
@@ -2947,6 +2948,23 @@ namespace DungeonLeadKernel
         return n;
     }
 
+    // The first hit on a stand row's unit, for the first_hit record: the core tells the module when a
+    // creature of a dungeon is first engaged (a player or a player's pet came onto its threat list, which
+    // any damage or hostile spell does). It is written once per step, for the step's own unit, and only
+    // when the one that engaged it belongs to the leader's group.
+    struct FirstHitFacts
+    {
+        bool standStep = false;  // the current step names a stand spot
+        bool rowUnit = false;    // the engaged creature is the step's unit (its entry)
+        bool byMember = false;   // the player that engaged it, or the owner of the pet that did, is in the group
+        bool told = false;       // the step has its first_hit already
+    };
+
+    inline bool ReportFirstHit(FirstHitFacts const& f)
+    {
+        return f.standStep && f.rowUnit && f.byMember && !f.told;
+    }
+
     inline FightVitals SummarizeFightVitals(std::vector<VitalsFact> const& members)
     {
         FightVitals v;
@@ -3187,6 +3205,23 @@ namespace DungeonLeadKernel
     inline bool StandReached(bool hasStand, float leaderDistToStand, float configuredArriveYd)
     {
         return !hasStand || leaderDistToStand <= StandArriveYd(configuredArriveYd);
+    }
+
+    // The target plan's raid icons (skull, cross) are read by every party bot's own assist, out of a fight
+    // as well: mod-playerbots' "dps target" value returns the skull unit before anything else (within
+    // `Playerbots.SightDistance` and in line of sight) and its non-combat engine runs "dps assist" on it,
+    // so a unit that is marked while the leader is still walking is attacked by the members from where
+    // they stand (Drak'Tharon Keep's Novos: the plan named him 6-8 s before every one of five fights,
+    // at 65-70 yd, and the fights opened 31-66 yd from the spot). While the current step names a stand
+    // spot and the leader has not reached it, nothing is marked and the module's own marks are taken
+    // off: the plan itself goes on, the marks follow once the leader holds the spot. A fight that is
+    // running is no part of this (its marks are the fight's), and once the hold at the spot has begun
+    // the marks stay, so a leader that is pushed 3 yd off the spot does not lose the mark of a pull
+    // under way.
+    inline bool StandHoldsMarks(bool hasStand, bool leaderInCombat, float leaderDistToStand, float configuredArriveYd,
+                                bool holdBegun)
+    {
+        return hasStand && !leaderInCombat && !holdBegun && !StandReached(hasStand, leaderDistToStand, configuredArriveYd);
     }
 
     // Whether the leader stands on the current step's stand spot (false for a step without one).

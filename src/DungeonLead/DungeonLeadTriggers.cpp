@@ -11,6 +11,8 @@
 #include "Creature.h"
 #include "DungeonLeadActions.h"
 #include "DungeonPartyState.h"
+#include "DungeonRouteMgr.h"
+#include "DungeonTargetManager.h"
 #include "Group.h"
 #include "Playerbots.h"
 #include "RtiTargetValue.h"
@@ -27,6 +29,12 @@ bool DungeonLeadBossNearTrigger::IsActive()
 
     Group* group = bot->GetGroup();
     if (!group)
+        return false;
+
+    // The marks are held back on the way to a stand spot (DungeonTargetManager::StandMarksHeld): the
+    // action would find nothing to do on every tick of the walk.
+    if (sDungeonRouteMgr.HasState(bot->GetGUID()) &&
+        DungeonTargetManager::StandMarksHeld(botAI, sDungeonRouteMgr.State(bot->GetGUID())))
         return false;
 
     Creature* boss = DungeonLead::FindBossNear(botAI, 60.0f);
