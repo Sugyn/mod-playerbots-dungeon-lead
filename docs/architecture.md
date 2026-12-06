@@ -95,16 +95,27 @@ dead, eating, drinking or below the health threshold after a fight, the party wi
 hard ranges. A new pull additionally needs a healer in sight of the tank. Walking is held near an enemy
 too, for a party bot that is cut off from the leader: within the pull range plus 10 yards of an enemy
 that has not engaged (on the leader's floor, within 25 yards of its height), a bot beyond the soft
-range and on another level (20 yards or more), or with a navmesh way twice the straight line, holds
+range and on another level (20 yards or more), or with a navmesh way twice the straight line (for a bot at least half the soft range away: nearer, a pillar
+or a wall is no cut-off), holds
 the leader - some ways, a steep two-point climb, only the leader's spline takes, and a pack aggros by
 proximity, so the leader must not arrive at it alone. A bot that merely lags in sight on the leader's
 level does not hold it, nor does a real player (the leash is theirs). The hold has its own clock, from
-the first hold in any state: the regroup recovery takes it after 3 seconds when a cut-off bot is not
+the first hold in any state but a fight: the regroup recovery takes it after 3 seconds when a cut-off bot is not
 coming closer, and after 20 seconds at most. The recovery orders every cut-off bot to walk to the
 leader at once (its walk searches steep ground), and such a walk ends only when the bot is back on
 the leader's level (half the split height) and within half the soft range (and, for a bot without sight
 of the leader, by a short way), not at the soft range, so it is bounded by the walk's own limit and its fallback teleport. A hold that has just
-ended is not started again for 2 seconds. A pull waits for patrols to pass and for the party to stand still, each
+ended is not started again for 2 seconds.
+
+The leader's own pulls are gated separately (`pull_gate`). The grind strategy's "attack anything" walks the leader
+to a hostile creature it sees, chosen by its distance to the nearest member of the party, so it can stand a hundred yards
+from the leader. Such a pull is taken only when the target is within the pull range of the leader (`PullRange` bounds these
+pulls as well as the route's own), and not while the step is a talk step whose NPC stands within 45 yards of the leader:
+the party waits for the NPC there, and an event that runs on the instance's clock (Zul'Farrak's crew leaves 156 seconds
+after its last wave) must not lose that time to the stragglers of the area. A creature that already beats the leader or a
+player of its group is no pull and is never held back. The route's own packs are pulled by the pull controller.
+
+A pull waits for patrols to pass and for the party to stand still, each
 wait bounded. A fight that does not start, or a pack
 that resets too often, is a failed attempt; when attempts run out the objective policy decides.
 
@@ -115,7 +126,7 @@ from it a requirement:
 
 - **Boss / Required**: retried for a number of rounds, then the run ends `Partial`. The route never
   advances past them silently.
-- **Optional**: skipped after its first failed round, and recorded as skipped.
+- **Optional**: skipped after its first failed round, and recorded as skipped; an optional pack that has wiped the party twice is skipped too (the route resumes before it after each wipe, and one more try at a pack that killed the party twice is another wipe towards the limit; the first wipe is tried again, since most are cleared on the next try).
 
 The route ends when no step is left. The leader's walk finds that only while the party is ready to
 walk, so the guard pass asks as well: once the last mandatory step is done, the party is not in a fight and
@@ -240,7 +251,7 @@ enemies that hold it in the event.
 Most such fights are held by one enemy the core lets no hit through: a creature that cannot path to
 its target takes no damage from anything while it stays so, and the party's healing keeps it on the
 threat list. `DungeonStuckEnemy` finds it long before the watch does. Each enemy of a watched fight has
-its own clocks: any drop in its health is damage, and the clocks hold while it is crowd controlled,
+its own clocks: any drop in its health is damage (for a unit that cannot reach its target only a new low, since the core heals it back between the hits that get through), and the clocks hold while it is crowd controlled,
 shielded, immune, evading, running away or not attackable, while the party is still closing in, while
 the party swings at it and it is not the core's unreachable case, and while another enemy is still
 being fought. A unit that is the last one for 45 s (it cannot reach its target) or 120 s (it can) without
@@ -270,8 +281,10 @@ known dead, or one due back within the wait that is left, is waited for, and the
 when it starts. What a talk is for is named by the route data: a door row lists the NPCs whose talk opens it
 as `opener=<entry>` in its note, and a talk NPC that is dead or simply gone (it walks off or despawns once
 its event is over) while such a door is open ends the step as done at once. An NPC that is not found while the
-leader stands at its spot, with no such door open, is waited for one minute, then the step fails through the
-objective retry rounds.
+leader stands at its spot (or, when it was seen in this round, where it was last seen: it walked off or despawned
+from there), with no such door open, is waited for one minute, then the step fails through the objective retry
+rounds. Zul'Farrak's crew despawns together 156 seconds after the pyramid's last wave if nobody has talked to
+them: the clock the talk steps there run against.
 
 ## Threads
 

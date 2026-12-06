@@ -6,6 +6,14 @@ while the module is in alpha.
 
 ## [Unreleased]
 
+### Fixed
+
+- A talk step whose NPC was seen and then is gone (Zul'Farrak's crew despawns 156 seconds after the pyramid's last wave) is looked for where the NPC was last seen instead of being walked to the step's spot first - the top of the pyramid, a hundred yards away - so the minute of waiting starts at once and the step fails sooner.
+- The walk is no longer held, and a regroup recovery no longer started, for a bot that stands within half the soft range of the leader (20 yards) because the way along the navmesh to it is long or not found, or because a fight is running: such a bot is at the leader's side (a pillar between them, or standing on the leader), and the hold clock starts with the wait after the fight instead of during it.
+- A pack the route may leave alone (an optional fight) that has wiped the party twice is no longer tried a third time: after the second wipe the party resumes the route without it (`objective_skipped` with `why=wiped`, the master is told as for any skipped objective), instead of wiping on the same camp again and running into the wipe limit (Razorfen Kraul's Earthcaller Halmgar camp ended a run this way). A first wipe changes nothing, and bosses and trash the route needs are never skipped by it.
+- A fight held by an enemy that cannot reach its target but is hit now and then and healed back to full is now ended after the usual 45 seconds: only a new lowest health counts as damage for such a unit, so a hit that is healed away no longer starts its clock over for ever (Shadowfang Keep's Whitescalp after Rethilgore held a run for ten minutes this way).
+- The leader no longer opens fights of its own at a talk NPC or across the map: while a talk step's NPC stands within 45 yards it pulls nothing by itself (Zul'Farrak's Weegli Blastfuse and Sergeant Bly leave 156 seconds after the last wave, and the leader used to spend that time pulling the area's stragglers one by one), and elsewhere it pulls on its own only what is within `PullRange` of it instead of walking up to a hundred yards to a creature on the far side of a cove (Deadmines, after Mr. Smite); a creature that already attacks the party is engaged wherever it stands, and `pull_gate` records what was held back.
+
 ## [0.18.0-alpha] - 2026-12-05
 
 ### Added

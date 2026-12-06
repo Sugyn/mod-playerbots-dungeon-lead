@@ -585,6 +585,12 @@ namespace DungeonLeadKernel
     constexpr float kSplitLevelYd = 20.0f;
     // A way along the navmesh this many times the straight line is no way for a party to follow.
     constexpr float kSplitWayRatio = 2.0f;
+    // The way is judged only for a member this far from the leader, as a fraction of the soft range
+    // (the distance a walk order has to bring it under, CutOffWalkDone): a member nearer than that
+    // is at the leader's side whatever a pillar or a wall makes of the way - behind it a few yards
+    // away it is back in a moment, and standing on the leader (a way found for neither of them) it
+    // is not cut off at all.
+    constexpr float kSplitWayMinFraction = 0.5f;
     // A cut-off member this much closer than a second ago is coming; anything else (standing, or
     // moving away) is not going to come by itself.
     constexpr float kClosingYd = 2.0f;
@@ -627,7 +633,8 @@ namespace DungeonLeadKernel
     // (outside it the straight line already says apart) but without sight of the leader.
     inline bool NeedsPathProbe(PartyMemberFacts const& m, ReadinessPolicy const& p)
     {
-        return CountsForApproach(m) && !m.lineOfSight && m.distance <= p.softRange;
+        return CountsForApproach(m) && !m.lineOfSight && m.distance > p.softRange * kSplitWayMinFraction &&
+               m.distance <= p.softRange;
     }
 
     // Beyond the soft range and cut off from the leader: on another level, or by a way much longer
@@ -637,7 +644,8 @@ namespace DungeonLeadKernel
         if (!CountsForApproach(m) || ApproachReach(m) <= p.softRange)
             return false;
         bool const otherLevel = m.levelDiff >= kSplitLevelYd;
-        bool const longWay = m.pathDistance >= 0.0f && m.pathDistance >= kSplitWayRatio * std::max(m.distance, 10.0f);
+        bool const longWay = m.distance > p.softRange * kSplitWayMinFraction && m.pathDistance >= 0.0f &&
+                             m.pathDistance >= kSplitWayRatio * std::max(m.distance, 10.0f);
         return otherLevel || longWay;
     }
 
@@ -931,7 +939,7 @@ namespace DungeonLeadKernel
                event == "leash_hold" || event == "target_plan" || event == "mark_moon" ||
                event == "combat_unit_joined" || event == "mob_fleeing" || event == "cc_outcome" ||
                event == "cc_landed" || event == "cc_released" ||
-               event == "dead_member_state" || event == "strategy_restored";
+               event == "dead_member_state" || event == "strategy_restored" || event == "pull_gate";
     }
     // Events that say nothing has moved on do not count as progress: diagnostics, position samples
     // and path decisions of a leader that stands (or re-paths) in place, the player's comings and
@@ -1186,6 +1194,7 @@ namespace DungeonLeadKernel
         uint32_t damageTs = 0;           // last pass its health went down, or it was excused
         uint32_t busyTs = 0;             // last pass another enemy was still being fought
         uint64_t lastHealth = 0;
+        uint64_t lowHealth = 0;          // the lowest health since the unit last was not cut off from its target
         bool unreachableOn = false;
         uint32_t unreachableSinceTs = 0;
         uint32_t unreachableSeenTs = 0;
@@ -1208,20 +1217,29 @@ namespace DungeonLeadKernel
     // Records one pass of an enemy: any drop in health is damage, an excuse holds the clock. Swings of
     // the party excuse a unit that loses nothing only for kStuckSwingExcuseMs; then it is judged from
     // the start of the swings, and no longer counts as active for the others.
+    //
+    // A unit that cannot reach its target is hit now and then, when its path search flickers for a
+    // moment, and the core heals it back to full while it stays so: its health goes down and up
+    // again for as long as the fight lasts, and no hit ever hurts it. There only a new low counts as
+    // damage - health below the lowest it has had since it last was not cut off from its target (the
+    // flag may drop for a tick, kStuckUnreachableGapMs) - the way the fight watch counts it.
     inline void ObserveStuckEnemy(StuckEnemyTracker& t, uint32_t now, StuckEnemySample const& s)
     {
         if (!t.set)
         {
             t.set = true;
             t.seenTs = t.damageTs = t.swingSinceTs = now;
-            t.lastHealth = s.health;
+            t.lastHealth = t.lowHealth = s.health;
             t.bestYd = s.nearestPartyYd;
             t.closeTs = 0;
         }
         else
         {
-            if (s.health < t.lastHealth)
+            bool const cutOff = s.unreachable || (t.unreachableOn && now - t.unreachableSeenTs <= kStuckUnreachableGapMs);
+            bool const damaged = cutOff ? s.health < t.lowHealth : s.health < t.lastHealth;
+            if (damaged)
                 t.damageTs = t.swingSinceTs = now;
+            t.lowHealth = cutOff ? std::min(t.lowHealth, s.health) : s.health;
             t.lastHealth = s.health;
             if (s.nearestPartyYd + kStuckClosingYd < t.bestYd)
             {
@@ -1670,6 +1688,61 @@ namespace DungeonLeadKernel
             default:
                 return false;
         }
+    }
+
+    // The hold gates the walk, and a fight is not a walk: the clock is not started or kept while the
+    // leader is in a fight, so a member that lags during it does not hand the party to the regroup
+    // recovery the moment the fight is over - the post-combat wait looks at it afresh.
+    inline bool ApproachHoldCounts(LeadState s)
+    {
+        return s != LeadState::Combat && s != LeadState::BossCombat;
+    }
+
+    // The leader's own pulls: the grind strategy's "attack anything" walks the leader to a hostile
+    // creature it sees - chosen by its distance to the nearest member of the party, so it can stand a
+    // hundred yards from the leader - and opens a fight there. On a ship or across a cove that is a
+    // detour off the route (and a path from there that may not lead back), and beside a talk NPC whose
+    // event runs on the instance's own clock it is a tour of the area's stragglers while the clock
+    // runs out. Such a pull is gated by the target's distance from the leader: it is taken only within
+    // the pull range, and not while the step is a talk step whose NPC stands within kTalkNpcHoldYd -
+    // the party waits for the NPC there. A creature that already attacks the party is no pull: the
+    // tank engages it wherever it is, the gate never holds that. The route's own packs are pulled by
+    // the pull controller.
+    constexpr float kTalkNpcHoldYd = 45.0f;
+
+    enum class OwnPull : uint8_t
+    {
+        Allowed,
+        TooFar,   // the target is beyond the reach of an opportunistic pull
+        TalkNpc,  // the party is at the NPC of a talk step
+    };
+
+    inline char const* ToString(OwnPull p)
+    {
+        switch (p)
+        {
+            case OwnPull::Allowed: return "allowed";
+            case OwnPull::TooFar:  return "too_far";
+            case OwnPull::TalkNpc: return "talk_npc";
+        }
+        return "unknown";
+    }
+
+    struct OwnPullFacts
+    {
+        float targetYd = -1.0f;      // the chosen target's distance from the leader, -1 = no target
+        float reachYd = 0.0f;        // how far an opportunistic pull may reach (the pull range)
+        bool talkNpcNear = false;    // the step is a talk step and its NPC is alive within kTalkNpcHoldYd
+        bool attacksParty = false;   // the target's victim is the leader or a player of its group
+    };
+
+    inline OwnPull DecideOwnPull(OwnPullFacts const& f)
+    {
+        if (f.targetYd < 0.0f || f.attacksParty)
+            return OwnPull::Allowed;
+        if (f.talkNpcNear)
+            return OwnPull::TalkNpc;
+        return f.targetYd > f.reachYd ? OwnPull::TooFar : OwnPull::Allowed;
     }
 
     enum class TransitionReason : uint8_t
@@ -3405,6 +3478,18 @@ namespace DungeonLeadKernel
                 visited[i] = 0;
     }
 
+    // A pack the route may leave alone (an optional fight) that has wiped the party twice is left alone
+    // for the rest of the run: the route resumes before it after each wipe, and an optional pack that
+    // killed the party twice is not one it gets stronger for. One wipe is not enough - most optional
+    // packs and rares that wiped a party were cleared on the next try - and the objective retry
+    // rounds of a boss or of trash the route needs are not touched. `wipes` counts the wipes with
+    // this step as the current one, the latest included.
+    constexpr uint32_t kOptionalWipesToSkip = 2;
+    inline bool SkipAfterWipe(bool optionalFight, uint32_t wipes)
+    {
+        return optionalFight && wipes >= kOptionalWipesToSkip;
+    }
+
     // Step index to resume from after a wipe: the step after the checkpoint (-1 = none yet),
     // never ahead of where the route already is.
     inline uint32_t ResumeStepAfterWipe(int32_t checkpointStep, uint32_t currentStep)
@@ -3539,6 +3624,13 @@ namespace DungeonLeadKernel
     // wait for a gossip option rightly takes.
     constexpr uint32_t kTalkMissingMaxMs = 60 * 1000;
     constexpr float kTalkSpotYd = 60.0f;
+
+    // Whether the leader stands where a missing talk NPC is looked for: at the step's spot or, when
+    // the NPC was seen in this round, where it was last seen (it walked off or despawned from there).
+    inline bool TalkLooksHere(float ydToStepSpot, bool seen, float ydToSeenSpot)
+    {
+        return ydToStepSpot <= kTalkSpotYd || (seen && ydToSeenSpot <= kTalkSpotYd);
+    }
 
     // The creatures whose talk opens a door are named in the door row's note, as
     // `opener=<entry>[/<entry>...]`. tools/validate_routes.py checks that each is a talk row of the

@@ -3229,6 +3229,7 @@ DungeonRoute const* DungeonLeadNextAction::ResolveRoute(DungeonLeadState& st)
 
     st.lfgId = route->lfgId;
     st.visited.assign(route->steps.size(), 0);
+    st.wipesAtStep.assign(route->steps.size(), 0);
 
     uint32 walkable = 0;
     for (DungeonRouteStep const& s : route->steps)
@@ -3381,6 +3382,7 @@ void DungeonLead::AdvanceStep(DungeonLeadState& st, bool confirmed)
     st.talkNpcStillSince = 0;
     st.talkGoneTold = false;
     st.talkGoneAtSpotMs = st.talkGoneLastTs = 0;
+    st.talkSeen = false;
     st.useAttempts = 0;
     st.useAttemptTs = 0;
     st.interactionIssued = false;
@@ -3448,6 +3450,7 @@ void DungeonLead::ResetStepState(DungeonLeadState& st)
     st.talkNpcStillSince = 0;
     st.talkGoneTold = false;
     st.talkGoneAtSpotMs = st.talkGoneLastTs = 0;
+    st.talkSeen = false;
     st.useAttempts = 0;
     st.useAttemptTs = 0;
     st.interactionIssued = false;
@@ -3521,12 +3524,46 @@ void DungeonLead::RestoreCheckpoint(PlayerbotAI* botAI, DungeonLeadState& st)
     uint32 const from = st.stepIndex;
     uint32 const to = DungeonLeadKernel::ResumeStepAfterWipe(st.checkpointStep, st.stepIndex);
 
+    // The wipes of each step are counted; an optional pack that has wiped the party twice is left
+    // alone for the rest of the run (DungeonLeadKernel::SkipAfterWipe), as an optional objective that
+    // failed is.
+    if (route && from < route->steps.size() && from < st.wipesAtStep.size())
+    {
+        DungeonRouteStep const& wiped = route->steps[from];
+        if (st.wipesAtStep[from] < 255)
+            ++st.wipesAtStep[from];
+        uint8 const wipes = st.wipesAtStep[from];
+        if (DungeonLeadKernel::SkipAfterWipe(SkipOptionalEligible(wiped.kind, wiped.entry), wipes))
+        {
+            DungeonPack const pack = DungeonPacks::ForStep(*route, from, st.spotIndex);
+            if (pack.Exists())
+                SetPackState(botAI, st, pack, DungeonLeadKernel::PackState::Skipped);
+            st.skippedSteps.push_back(wiped.boss);
+            std::string const detail = wiped.boss + " requirement=optional why=wiped round=" + std::to_string(wipes) +
+                                       " action=skip";
+            DungeonLead::RecordEvent(botAI, "objective_skipped", detail,
+                                     DungeonLeadKernel::JsonLine()
+                                         .Str("name", wiped.boss)
+                                         .Num("step", uint32_t(from))
+                                         .Str("requirement", "optional")
+                                         .Str("why", "wiped")
+                                         .Num("round", uint32_t(wipes))
+                                         .Str("action", "skip")
+                                         .Done());
+            botAI->TellMasterNoFacing("Dungeon lead: can't do " + wiped.boss + ", moving on");
+        }
+    }
+
     if (route && to < from)
     {
         // Reopen what was only passed over since the checkpoint; drop those from the skipped list
         // and take back a Partial verdict that only they caused - they get a fresh try.
         for (uint32 i = to; i < from && i < route->steps.size(); ++i)
         {
+            if (i < st.wipesAtStep.size() &&
+                DungeonLeadKernel::SkipAfterWipe(SkipOptionalEligible(route->steps[i].kind, route->steps[i].entry),
+                                                 st.wipesAtStep[i]))
+                continue;  // left alone after its wipes, whatever a wipe on a later step reopens
             if (i < st.visited.size())
                 st.visited[i] = 0;
             std::string const& name = route->steps[i].boss;
@@ -3597,7 +3634,9 @@ void DungeonLead::RestoreCheckpoint(PlayerbotAI* botAI, DungeonLeadState& st)
 // on another step), not walkable and not mandatory, or an optional fight the config skips.
 static bool StepPassed(DungeonLeadState const& st, DungeonRouteStep const& s, size_t index)
 {
-    return (index < st.visited.size() && st.visited[index]) || (!s.IsWalkable() && !s.IsMandatory()) ||
+    return (index < st.visited.size() && st.visited[index]) || (index < st.wipesAtStep.size() &&
+            DungeonLeadKernel::SkipAfterWipe(SkipOptionalEligible(s.kind, s.entry), st.wipesAtStep[index])) ||
+           (!s.IsWalkable() && !s.IsMandatory()) ||
            (sDungeonLeadConfig.dungeonLeadSkipOptional && SkipOptionalEligible(s.kind, s.entry)) ||
            (s.entry && EntryKillMemoryEligible(s.NodeType()) && sDungeonRouteMgr.IsStepKilled(st.instanceId, s.entry));
 }
@@ -4612,7 +4651,12 @@ bool DungeonLeadNextAction::WalkTalkTargetGone(DungeonLeadState& st, WorldPositi
     // is not there is counted from there, not from the walk to it.
     {
         uint32 const now = getMSTime();
-        if (bot->GetExactDist(dest.GetPositionX(), dest.GetPositionY(), dest.GetPositionZ()) <= DungeonLeadKernel::kTalkSpotYd)
+        // an NPC that was seen and is not there any more is looked for where it stood: the step's spot
+        // can be a staircase and a hundred yards from it
+        bool const looking = DungeonLeadKernel::TalkLooksHere(
+            bot->GetExactDist(dest.GetPositionX(), dest.GetPositionY(), dest.GetPositionZ()), st.talkSeen,
+            st.talkSeen ? bot->GetExactDist(st.talkSeenX, st.talkSeenY, st.talkSeenZ) : 0.0f);
+        if (looking)
         {
             uint32 const delta = st.talkGoneLastTs ? getMSTimeDiff(st.talkGoneLastTs, now) : 0;
             if (delta < DungeonLeadKernel::kEventWaitGapMs)
@@ -4696,6 +4740,12 @@ bool DungeonLeadNextAction::WalkTalkTargetGone(DungeonLeadState& st, WorldPositi
     if (expired)
         DungeonLead::FailObjective(botAI, st, step, DungeonFailureDomain::Encounter,
                                    DungeonFailureReason::ObjectiveTimeout, "talk_target_missing");
+    else if (st.talkSeen)
+    {
+        WorldPosition const where(bot->GetMapId(), st.talkSeenX, st.talkSeenY, st.talkSeenZ, 0.f);
+        if (bot->GetExactDist(st.talkSeenX, st.talkSeenY, st.talkSeenZ) > INTERACTION_DISTANCE)
+            return MoveRouteTo(st, where, step);
+    }
     else if (bot->GetExactDist(dest.GetPositionX(), dest.GetPositionY(), dest.GetPositionZ()) > INTERACTION_DISTANCE)
         return MoveRouteTo(st, dest, step);
     return true;
@@ -4734,6 +4784,10 @@ bool DungeonLeadNextAction::WalkTalkStep(DungeonLeadState& st, WorldPosition con
 
     if (!npc)
         return WalkTalkTargetGone(st, dest, step);
+    st.talkSeen = true;
+    st.talkSeenX = npc->GetPositionX();
+    st.talkSeenY = npc->GetPositionY();
+    st.talkSeenZ = npc->GetPositionZ();
     // Faction-specific NPCs (SFK's prisoners: Adamant for the Horde, Ashcrombe for the Alliance) -
     // the route lists both; the one hostile to the leader isn't ours to talk to.
     if (npc->IsHostileTo(bot))

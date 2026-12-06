@@ -16,6 +16,7 @@
 #include "Creature.h"
 #include "DungeonPartyState.h"
 #include "DungeonRunBack.h"
+#include "DungeonTelemetryV2.h"
 #include "DungeonSimPlayer.h"
 #include "Playerbots.h"
 
@@ -35,6 +36,51 @@ void DungeonLeadStrategy::InitTriggers(std::vector<TriggerNode*>& triggers)
 void DungeonLeadStrategy::InitMultipliers(std::vector<Multiplier*>& multipliers)
 {
     multipliers.push_back(new DungeonLeadMultiplier(botAI));
+}
+
+namespace
+{
+    // Whether the leader's own pull (the grind strategy's "attack anything") is held back for the
+    // target it has chosen: too far from the leader, or the party is waiting at a talk NPC, and the
+    // target is not beating the party already (DungeonLeadKernel::DecideOwnPull). Said once every ten
+    // seconds.
+    bool OwnPullHeld(PlayerbotAI* botAI, DungeonLeadState const& st, Action* action)
+    {
+        Player* bot = botAI->GetBot();
+        Unit* target = action->GetTarget();
+        if (!target)
+            return false;
+        DungeonLeadKernel::OwnPullFacts facts;
+        facts.targetYd = bot->GetExactDist(target);
+        facts.reachYd = sDungeonLeadConfig.dungeonLeadPullRange;
+        // a creature that is already beating the party is engaged wherever it stands
+        if (Unit* victim = target->GetVictim())
+            if (Player* victimPlayer = victim->GetCharmerOrOwnerPlayerOrPlayerItself())
+                facts.attacksParty = victimPlayer == bot || bot->IsInSameGroupWith(victimPlayer);
+        if (DungeonRoute const* route = st.lfgId ? sDungeonRouteMgr.GetByLfgId(st.lfgId) : nullptr)
+            if (st.stepIndex < route->steps.size())
+            {
+                DungeonRouteStep const& step = route->steps[st.stepIndex];
+                facts.talkNpcNear = step.kind == DungeonRouteKind::Talk && step.entry &&
+                                    bot->FindNearestCreature(step.entry, DungeonLeadKernel::kTalkNpcHoldYd, /*alive*/ true);
+            }
+        DungeonLeadKernel::OwnPull const verdict = DungeonLeadKernel::DecideOwnPull(facts);
+        if (verdict == DungeonLeadKernel::OwnPull::Allowed)
+            return false;
+        DungeonLeadState& mine = sDungeonRouteMgr.State(bot->GetGUID());
+        if (!mine.lastOwnPullHoldTs || GetMSTimeDiffToNow(mine.lastOwnPullHoldTs) > 10000)
+        {
+            mine.lastOwnPullHoldTs = getMSTime();
+            DungeonLead::RecordEventV2(botAI, "pull_gate",
+                                       DungeonLeadKernel::JsonLine()
+                                           .Str("why", DungeonLeadKernel::ToString(verdict))
+                                           .Str("target", target->GetName())
+                                           .Num("dist", facts.targetYd)
+                                           .Num("reach", facts.reachYd)
+                                           .Done());
+        }
+        return true;
+    }
 }
 
 float DungeonLeadMultiplier::GetValue(Action* action)
@@ -115,6 +161,8 @@ float DungeonLeadMultiplier::GetValue(Action* action)
     DungeonPartySnapshot const snap = DungeonPartyState::Evaluate(botAI);
     if (DungeonPartyState::Readiness(snap, DungeonLeadKernel::ReadyPurpose::Pull).status !=
         DungeonLeadKernel::ReadyStatus::Ready)
+        return 0.0f;
+    if (name == "attack anything" && OwnPullHeld(botAI, st, action))
         return 0.0f;
     return 1.0f;
 }

@@ -376,7 +376,9 @@ DungeonPartySnapshot DungeonPartyState::Evaluate(PlayerbotAI* leaderAI)
     {
         uint32 const clock = getMSTime();
         DungeonLeadKernel::ApproachHoldStep const step = DungeonLeadKernel::StepApproachHold(
-            st->approachHold, DungeonLeadKernel::ApproachOffender(f, policy, DungeonLeadKernel::ReadyPurpose::Walk) >= 0,
+            st->approachHold,
+            DungeonLeadKernel::ApproachHoldCounts(st->state) &&
+                DungeonLeadKernel::ApproachOffender(f, policy, DungeonLeadKernel::ReadyPurpose::Walk) >= 0,
             st->paused, clock ? clock : 1);
         f.heldMs = step.heldMs;
         f.approachSuppressed = step.suppressed;
