@@ -2844,13 +2844,15 @@ namespace
         // flaps is no progress, and what moves the route on still is.
         for (char const* repeat : {"waiting", "pack_state", "pack_resolution", "pull_state", "leash_hold", "target_plan",
                                    "mark_moon", "combat_unit_joined", "mob_fleeing", "cc_outcome", "cc_landed",
-                                   "cc_released", "dead_member_state", "strategy_restored", "pull_gate"})
+                                   "cc_released", "dead_member_state", "strategy_restored", "pull_gate",
+                                   "boss_state", "boss_state_conflict"})
             Check(LivenessRepeatEvent(repeat) && !LivenessCountsEvent(repeat),
                   (std::string("a repeating wait or flap report is not progress: ") + repeat).c_str());
         for (char const* progress : {"state_transition", "mob_died", "boss_killed", "pull_start", "pull_established",
                                      "pull_failed", "reached", "travel_reached", "door_open", "use", "talk",
                                      "objective_retry", "objective_failed", "objective_skipped", "checkpoint_restore",
-                                     "route_complete", "member_revived", "recovery_complete", "event_assist"})
+                                     "route_complete", "member_revived", "recovery_complete", "event_assist",
+                                     "pack_killed_by_state"})
             Check(LivenessCountsEvent(progress) && !LivenessRepeatEvent(progress),
                   (std::string("a step of the route is progress: ") + progress).c_str());
         {
@@ -5594,6 +5596,121 @@ void TestSkipAfterWipe()
           "a path anchor is no fight");
 }
 
+    void TestBossState()
+    {
+        // the note's encounter token
+        Check(ParseEncounterNote("").kind == EncounterNoteKind::Derive, "no note -> derive from the row's entry");
+        Check(ParseEncounterNote("upper walkway").kind == EncounterNoteKind::Derive, "a plain note -> derive");
+        EncounterNote const credit = ParseEncounterNote("Sneed pops out (encounter=643)");
+        Check(credit.kind == EncounterNoteKind::Entry && credit.entry == 643, "encounter=<entry> names the credit entry");
+        Check(ParseEncounterNote("encounter=-").kind == EncounterNoteKind::Disabled, "encounter=- disables the row");
+        Check(ParseEncounterNote("clear first; encounter=- (no credit)").kind == EncounterNoteKind::Disabled,
+              "encounter=- inside a note");
+        Check(ParseEncounterNote("encounter=").kind == EncounterNoteKind::Disabled, "empty token disables");
+        Check(ParseEncounterNote("encounter=abc").kind == EncounterNoteKind::Disabled, "non-numeric token disables");
+        Check(ParseEncounterNote("encounter=0").kind == EncounterNoteKind::Disabled, "entry 0 disables");
+        Check(ParseEncounterNote("encounter=99999999999").kind == EncounterNoteKind::Disabled, "overlong number disables");
+        Check(ParseEncounterNote("encounter=3977 and more").entry == 3977, "text after the number is ignored");
+        Check(ParseEncounterNote("encounter=643)").entry == 643 && ParseEncounterNote("a; encounter=643, b").entry == 643,
+              "a closing bracket, comma or semicolon ends the number");
+        Check(ParseEncounterNote("encounter=64a").kind == EncounterNoteKind::Disabled &&
+                  ParseEncounterNote("encounter=643x").kind == EncounterNoteKind::Disabled,
+              "letters after the number disable");
+        Check(EncounterCreditEntry(ParseEncounterNote(""), 646) == 646, "derived: the row's own entry");
+        Check(EncounterCreditEntry(ParseEncounterNote("encounter=643"), 642) == 643, "override: the note's entry");
+        Check(EncounterCreditEntry(ParseEncounterNote("encounter=-"), 7274) == 0, "disabled: no credit entry");
+
+        // the mask
+        Check(EncounterDone(0x8u, 3) && !EncounterDone(0x8u, 2) && !EncounterDone(0x8u, 4), "one bit of the mask");
+        Check(EncounterDone(0x80000000u, 31), "the top bit");
+        Check(!EncounterDone(0xFFFFFFFFu, kNoEncounterBit) && !EncounterDone(0xFFFFFFFFu, 32) && !EncounterDone(0xFFFFFFFFu, 200),
+              "no bit and bits beyond the mask are never done");
+
+        // the verdict
+        auto facts = [](int bit, uint32_t mask, uint32_t aliveSeen, bool aliveInMap)
+        {
+            BossStateFacts f;
+            f.encounterBit = bit;
+            f.completedMask = mask;
+            f.aliveSeen = aliveSeen;
+            f.aliveInMap = aliveInMap;
+            return f;
+        };
+        Check(DecideBossState(facts(kNoEncounterBit, 0xFFFFFFFFu, 0, false)) == BossStateVerdict::Unmapped,
+              "a row without an encounter is unmapped, whatever the mask says");
+        Check(DecideBossState(facts(3, 0, 0, false)) == BossStateVerdict::NotDone, "an empty mask: not done");
+        Check(DecideBossState(facts(3, 0xFFFFFFF7u, 0, false)) == BossStateVerdict::NotDone,
+              "every other encounter done, this one not: not done");
+        Check(DecideBossState(facts(3, 0x8u, 0, false)) == BossStateVerdict::Done, "credited, nothing alive: done");
+        Check(DecideBossState(facts(3, 0x8u, 1, false)) == BossStateVerdict::Conflict, "credited, one seen alive: conflict");
+        Check(DecideBossState(facts(3, 0x8u, 0, true)) == BossStateVerdict::Conflict,
+              "credited, one alive at a static spawn: conflict");
+        Check(DecideBossState(facts(3, 0, 2, true)) == BossStateVerdict::NotDone, "alive and not credited: not done");
+        bool freshNeverDone = true;
+        for (int bit = 0; bit < kEncounterBits; ++bit)
+            freshNeverDone = freshNeverDone && DecideBossState(facts(bit, 0, 0, false)) == BossStateVerdict::NotDone;
+        Check(freshNeverDone, "a fresh instance (empty mask) never settles a boss");
+
+        // only a done verdict settles a step
+        Check(BossStateClears(BossStateVerdict::Done), "done settles the step");
+        Check(!BossStateClears(BossStateVerdict::Conflict) && !BossStateClears(BossStateVerdict::NotDone) &&
+                  !BossStateClears(BossStateVerdict::Unmapped),
+              "conflict, not done and unmapped never settle it");
+
+        // a boss that is alive again is fought: only a conflict takes a remembered kill back
+        Check(BossStateUnmarks(BossStateVerdict::Conflict), "conflict takes the remembered kill back");
+        Check(!BossStateUnmarks(BossStateVerdict::Done) && !BossStateUnmarks(BossStateVerdict::NotDone) &&
+                  !BossStateUnmarks(BossStateVerdict::Unmapped),
+              "done, not done and unmapped never take a kill back");
+        Check(BossStateClears(DecideBossState(facts(3, 0x8u, 0, false))) &&
+                  BossStateUnmarks(DecideBossState(facts(3, 0x8u, 0, true))) &&
+                  !BossStateClears(DecideBossState(facts(3, 0x8u, 0, true))),
+              "one boss, credited: nothing alive settles it, a respawn unsettles it and is never settled");
+
+        // never under a fight
+        Check(BossStateSyncAllowed(false, false), "no fight: the mask is read");
+        Check(!BossStateSyncAllowed(true, false) && !BossStateSyncAllowed(false, true), "a fight or a combat flag: not read");
+
+        // telemetry on change
+        Check(BossStateChanged(0, BossStateVerdict::NotDone), "nothing written yet: write");
+        Check(!BossStateChanged(BossStateTold(BossStateVerdict::NotDone), BossStateVerdict::NotDone), "same verdict: no line");
+        Check(BossStateChanged(BossStateTold(BossStateVerdict::NotDone), BossStateVerdict::Done), "a new verdict: write");
+        Check(BossStateChanged(BossStateTold(BossStateVerdict::Done), BossStateVerdict::Conflict), "done to conflict: write");
+        Check(std::string(ToString(BossStateVerdict::Conflict)) == "conflict" &&
+                  std::string(ToString(BossStateVerdict::NotDone)) == "not_done",
+              "verdict names");
+    }
+
+    void TestAvoidAoeStrategy()
+    {
+        // the switch: the module's and the server's
+        Check(SessionKeepsAvoidAoe(true, true), "both on: the session keeps avoid aoe");
+        Check(!SessionKeepsAvoidAoe(false, true), "the module's switch off: the bot's own set is left alone");
+        Check(!SessionKeepsAvoidAoe(true, false), "Playerbots.AutoAvoidAoe = 0 is the server owner's choice");
+
+        // the lists
+        Check(WithAvoidAoe(FollowerCombatStrategies(), false).size() == FollowerCombatStrategies().size() &&
+                  WithAvoidAoe(LeaderCombatStrategies(), false).size() == LeaderCombatStrategies().size(),
+              "off: the owned lists are as they were");
+        Check(StrategyAll(WithAvoidAoe(FollowerCombatStrategies(), true)) == "+cc,+avoid aoe", "follower combat set with avoid aoe");
+        Check(StrategyAll(WithAvoidAoe(LeaderCombatStrategies(), true)) == "+dungeon lead,+cc,+mark rti,+avoid aoe",
+              "leader combat set with avoid aoe");
+        Check(StrategyAll(FollowerCombatStrategies()) == "+cc" && StrategyAll(LeaderCombatStrategies()) == "+dungeon lead,+cc,+mark rti",
+              "the base lists never carry it (the orphan sweep takes off only what a session adds on its own)");
+
+        // a bot without a real-player master has none: the guard pass adds just that
+        auto hasSet = [](std::vector<std::string> names)
+        { return [names](char const* n) { return std::find(names.begin(), names.end(), n) != names.end(); }; };
+        auto canCreate = [](char const*) { return true; };
+        std::vector<OwnedStrategy> const follower = AvailableStrategies(WithAvoidAoe(FollowerCombatStrategies(), true), canCreate);
+        Check(StrategyDelta(follower, hasSet({"cc"})) == "+avoid aoe", "a follower with cc only gets avoid aoe added");
+        Check(StrategyDelta(follower, hasSet({"cc", "avoid aoe"})).empty(), "a bot that has it is not touched");
+        Check(StrategyDelta(follower, hasSet({"avoid aoe"})) == "+cc", "a lost cc is repaired, avoid aoe stays");
+        auto cannotCreate = [](char const* n) { return std::string(n) != "avoid aoe"; };
+        Check(StrategyDelta(AvailableStrategies(WithAvoidAoe(FollowerCombatStrategies(), true), cannotCreate), hasSet({"cc"})).empty(),
+              "a context that cannot create it is not asked for it on every pass");
+    }
+
 int main()
 {
     TestDropDecision();
@@ -5657,6 +5774,8 @@ int main()
     TestSessionHygiene();
     TestOwnPull();
     TestSkipAfterWipe();
+    TestBossState();
+    TestAvoidAoeStrategy();
     std::printf("%d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
 }

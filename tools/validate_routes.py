@@ -203,6 +203,10 @@ def validate(data_dir=DATA):
                         f"does not name a talk row of this route"
                     )
 
+    encounter_errors, encounter_warnings = check_boss_encounters(rows, data_dir)
+    errors.extend(encounter_errors)
+    warnings.extend(encounter_warnings)
+
     for lfg_id, steps in steps_by_lfg.items():
         expected = set(range(1, len(steps) + 1))
         if steps != expected:
@@ -212,6 +216,59 @@ def validate(data_dir=DATA):
             )
 
     return rows, errors, warnings, steps_by_lfg, lfg
+
+
+def load_boss_encounters(data_dir=DATA):
+    """(map, difficulty, credit entry) -> bit, from data/boss_encounters.tsv (tools/gen_boss_encounters.py):
+    the instance's kill-credit encounters of the route maps, as the worldserver resolves them at route
+    load. Empty when the file is absent."""
+    path = data_dir / "boss_encounters.tsv"
+    out = {}
+    if not path.exists():
+        return out
+    with open(path) as f:
+        lines = [l for l in f.read().splitlines() if l and not l.startswith("#")]
+    for line in lines[1:]:  # the first line is the column header
+        p = line.split("\t")
+        if len(p) >= 4:
+            out[(int(p[0]), int(p[1]), int(p[3]))] = int(p[2])
+    return out
+
+
+def check_boss_encounters(rows, data_dir=DATA):
+    """A boss row's instance encounter (DungeonLeadKernel::ParseEncounterNote and
+    EncounterCreditEntry): derived from the row's own entry, or named by `encounter=<credit entry>`
+    in the note. `encounter=-` is documentation for this check - a switch-off note for a boss that has
+    no encounter row anyway, so it is not reported. Returns (errors, warnings): a malformed token,
+    a token on a row that is not a boss row, or a named credit entry that no encounter has, are errors;
+    a boss row whose map is listed in boss_encounters.tsv and that resolves to no encounter and does not
+    say `encounter=-` is a warning (the runtime then has no instance state for it and works as before)."""
+    known = load_boss_encounters(data_dir)
+    maps = {m for m, _, _ in known}
+    errors, warnings = [], []
+    for i, r in enumerate(rows, start=2):
+        loc = f"line {i} (lfg_id={r['lfg_id']} step={r['step']} '{r['boss']}')"
+        tokens = re.findall(r"encounter=([^\s;,)]*)", r.get("note") or "")
+        if tokens and r["kind"] != "boss":
+            errors.append(f"{loc}: encounter= is for boss rows, this row is '{r['kind']}'")
+            continue
+        for t in tokens:
+            if t != "-" and not (re.fullmatch(r"[0-9]+", t) and int(t) > 0):
+                errors.append(f"{loc}: encounter={t!r} is neither a creature entry nor '-'")
+        if r["kind"] != "boss" or int(r["map"]) not in maps:
+            continue
+        if tokens and tokens[0] == "-":
+            continue
+        entry = int(r["entry"]) if re.fullmatch(r"[0-9]+", r["entry"].strip()) else 0
+        named = bool(tokens) and re.fullmatch(r"[0-9]+", tokens[0]) is not None
+        credit = int(tokens[0]) if named else entry
+        if (int(r["map"]), int(r["difficulty"]), credit) in known:
+            continue
+        message = (f"{loc}: no instance encounter has creature {credit} as its kill credit on map {r['map']} - "
+                   f"name the credit creature with encounter=<entry>, or write encounter=- if the instance has "
+                   f"no state for this boss")
+        (errors if named else warnings).append(message)
+    return errors, warnings
 
 
 PATH_ANCHOR_ENTRY = "1"

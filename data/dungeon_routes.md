@@ -29,7 +29,7 @@ Legend: `spawn` = static spawn in `creature` table (entry + x/y/z resolved), `sc
 ### Deadmines (LFD 6, map 36)
 
 1. **Rhahk'Zor** — entry 644 @ (-192.9, -448.2, 54.4)
-2. **Sneed's Shredder** — entry 642 @ (-289.5, -513, 49.7) — Sneed pops out after shredder dies (script)
+2. **Sneed's Shredder** — entry 642 @ (-289.5, -513, 49.7) — Sneed pops out after shredder dies (script); encounter=643
 3. **Goblin Craftsman** *(optional)* — entry 1731 @ (-183.2, -564.6, 51.2) — goblin foundry: the ramp's goblins are pulled one by one before Gilnid, or they join him
 4. **Goblin Craftsman** *(optional)* — entry 1731 @ (-188.7, -600.5, 36.6) — goblin foundry: ramp 2
 5. **Goblin Craftsman** *(optional)* — entry 1731 @ (-203.3, -602.7, 30.4) — goblin foundry: ramp 3
@@ -139,7 +139,7 @@ Legend: `spawn` = static spawn in `creature` table (entry + x/y/z resolved), `sc
 6. [Cathedral] **Scarlet Champion** *(optional)* — entry 4302 @ (1127, 1393, 30) — nave east: central group
 7. [Cathedral] **Scarlet Champion** *(optional)* — entry 4302 @ (1124, 1415, 30) — nave east: north lane
 8. [Cathedral] **High Inquisitor Fairbanks** *(optional)* — entry 4542 @ (1158.9, 1354.3, 30.4) — hidden room
-9. [Cathedral] **Scarlet Commander Mograine** — entry 3976 @ (1153.9, 1398.4, 32.6) — clear whole cathedral first
+9. [Cathedral] **Scarlet Commander Mograine** — entry 3976 @ (1153.9, 1398.4, 32.6) — clear whole cathedral first; encounter=-
 10. [Cathedral] **High Inquisitor Whitemane** **[event]** — entry 3977 @ (1202.1, 1399.1, 29.1) — enters + resurrects Mograine (scripted)
 ### Razorfen Downs (LFD 20, map 129)
 
@@ -163,7 +163,7 @@ Legend: `spawn` = static spawn in `creature` table (entry + x/y/z resolved), `sc
 1. **Theka the Martyr** — entry 7272 @ (1778, 859.7, 8.9)
 2. **Antu'sul** — entry 8127 @ (1815.8, 670.4, 15)
 3. **Witch Doctor Zum'rah** — entry 7271 @ (1912.2, 1016.1, 11.6)
-4. **Sandfury Executioner** — entry 7274 @ (1886.8, 1289.9, 46) — pyramid top, drops Executioner's Key
+4. **Sandfury Executioner** — entry 7274 @ (1886.8, 1289.9, 46) — pyramid top, drops Executioner's Key; encounter=-
 5. **Troll Cage** `gameobject` — entry 141070 @ (1890.96, 1294.47, 48.1535) — opened with Executioner's Key - the waves come up the stairs at once
 6. **Weegli Blastfuse** — entry 7607 @ (1881.05, 1297.36, 48.419) — once the crew is downstairs: he blows the End Door - first, or he turns hostile with Bly
 7. **Sergeant Bly** — entry 7604 @ (1882.89, 1299.27, 48.3843) — after Weegli: Bly and his crew turn hostile

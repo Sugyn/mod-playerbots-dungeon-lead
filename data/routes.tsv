@@ -29,7 +29,7 @@
 1	-	14	event	Mutanus the Devourer	script-spawned by escort
 # Deadmines (src: warcraft.wiki.gg/Deadmines_(Classic))
 6	-	1	boss	Rhahk'Zor
-6	-	2	boss	Sneed's Shredder	Sneed pops out after shredder dies (script)
+6	-	2	boss	Sneed's Shredder	Sneed pops out after shredder dies (script); encounter=643
 6	-	3	optional	Goblin Craftsman	goblin foundry: the ramp's goblins are pulled one by one before Gilnid, or they join him
 6	-	4	optional	Goblin Craftsman	goblin foundry: ramp 2
 6	-	5	optional	Goblin Craftsman	goblin foundry: ramp 3
@@ -127,7 +127,7 @@
 164	Cathedral	6	optional	Scarlet Champion	nave east: central group
 164	Cathedral	7	optional	Scarlet Champion	nave east: north lane
 164	Cathedral	8	optional	High Inquisitor Fairbanks	hidden room
-164	Cathedral	9	boss	Scarlet Commander Mograine	clear whole cathedral first
+164	Cathedral	9	boss	Scarlet Commander Mograine	clear whole cathedral first; encounter=-
 164	Cathedral	10	event	High Inquisitor Whitemane	enters + resurrects Mograine (scripted)
 # Razorfen Downs (src: warcraft.wiki.gg/Razorfen_Downs_(Classic))
 20	-	1	event	Tuten'kash	gong summons (script)
@@ -148,7 +148,7 @@
 24	-	1	boss	Theka the Martyr
 24	-	2	boss	Antu'sul
 24	-	3	boss	Witch Doctor Zum'rah
-24	-	4	boss	Sandfury Executioner	pyramid top, drops Executioner's Key
+24	-	4	boss	Sandfury Executioner	pyramid top, drops Executioner's Key; encounter=-
 24	-	5	use	Troll Cage	opened with Executioner's Key - the waves come up the stairs at once
 24	-	6	talk	Weegli Blastfuse	once the crew is downstairs: he blows the End Door - first, or he turns hostile with Bly
 24	-	7	talk	Sergeant Bly	after Weegli: Bly and his crew turn hostile

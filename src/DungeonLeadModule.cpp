@@ -32,6 +32,7 @@
 #include "DungeonLead/DungeonLeadTriggers.h"
 #include "DungeonLead/DungeonTestBotPool.h"
 #include "DungeonLeadAccess.h"
+#include "DungeonLeadConfig.h"
 #include "DungeonLeadOverrides.h"
 #include "HunterAiObjectContext.h"
 #include "MageAiObjectContext.h"
@@ -251,14 +252,18 @@ namespace
             bool const action = ctx->GetAction("dungeon lead next") != nullptr;
             bool const trigger = dynamic_cast<DungeonLeadAwareUnknownDungeonTrigger*>(ctx->GetTrigger("unknown dungeon"));
             bool const formation = dynamic_cast<DungeonLeadFormationValue*>(ctx->GetUntypedValue("formation"));
-            bool const all = strategy && action && trigger && formation;
+            // the strategy the session keeps on in combat (DungeonLeadKernel::SessionKeepsAvoidAoe)
+            bool const avoidAoe = !DungeonLeadKernel::SessionKeepsAvoidAoe(sDungeonLeadConfig.dungeonLeadAvoidAoe,
+                                                                          sPlayerbotAIConfig.AutoAvoidAoe) ||
+                                  ctx->GetStrategy("avoid aoe") != nullptr;
+            bool const all = strategy && action && trigger && formation && avoidAoe;
             (all ? ok : failed)++;
             if (all)
                 LOG_INFO("playerbots", "[DungeonLead] registration probe {} ({}): ok", names[cls], p->GetName());
             else
                 LOG_ERROR("playerbots", "[DungeonLead] registration probe {} ({}): strategy={} action={} "
-                          "unknown_dungeon_override={} formation_override={}",
-                          names[cls], p->GetName(), strategy, action, trigger, formation);
+                          "unknown_dungeon_override={} formation_override={} avoid_aoe={}",
+                          names[cls], p->GetName(), strategy, action, trigger, formation, avoidAoe);
         }
         std::string missing;
         for (uint8 c = 1; c < 12; ++c)

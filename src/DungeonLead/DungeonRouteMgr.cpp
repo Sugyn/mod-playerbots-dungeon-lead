@@ -167,11 +167,58 @@ void DungeonRouteMgr::Load()
             }
     }
 
+    // Boss rows: the encounter credited by the boss's death (instance_encounters through the
+    // DungeonEncounter list of the row's map and difficulty) and the boss's static spawns, for the
+    // instance's completed-encounter mask (DungeonLeadKernel::DecideBossState).
+    uint32 bossesWithEncounter = 0;
+    uint32 bossRows = 0;
+    constexpr size_t kMaxBossSpawnIds = 8;
+    std::unordered_map<uint32, std::vector<std::pair<DungeonRouteStep*, uint32>>> bossRowsByEntry;
+    for (auto& kv : routes)
+        for (DungeonRouteStep& s : kv.second.steps)
+        {
+            if (s.kind != DungeonRouteKind::Boss || !s.HasPosition())
+                continue;
+            ++bossRows;
+            bossRowsByEntry[s.entry].push_back({&s, kv.second.mapId});
+            uint32 const credit =
+                DungeonLeadKernel::EncounterCreditEntry(DungeonLeadKernel::ParseEncounterNote(s.note), s.entry);
+            if (!credit)
+                continue;
+            DungeonEncounterList const* encounters =
+                sObjectMgr->GetDungeonEncounterList(kv.second.mapId, Difficulty(kv.second.difficulty));
+            if (!encounters)
+                continue;
+            for (DungeonEncounter const* e : *encounters)
+                if (e->creditType == ENCOUNTER_CREDIT_KILL_CREATURE && e->creditEntry == credit &&
+                    e->dbcEntry->encounterIndex < uint32(DungeonLeadKernel::kEncounterBits))
+                {
+                    s.encounterBit = int8(e->dbcEntry->encounterIndex);
+                    ++bossesWithEncounter;
+                    break;
+                }
+        }
+    if (!bossRowsByEntry.empty())
+        for (auto const& kv : sObjectMgr->GetAllCreatureData())
+        {
+            auto it = bossRowsByEntry.find(kv.second.id);
+            if (it == bossRowsByEntry.end())
+                continue;
+            for (auto const& [s, mapId] : it->second)
+                if (s->encounterBit >= 0 && kv.second.mapid == mapId)
+                    s->bossSpawnIds.push_back(kv.first);
+        }
+    for (auto& kv : routes)
+        for (DungeonRouteStep& s : kv.second.steps)
+            if (s.bossSpawnIds.size() > kMaxBossSpawnIds)
+                s.bossSpawnIds.clear();  // a trash entry: its spawns say nothing about one boss
+
     routeRows = count;
     routeDigest = result ? DungeonLeadKernel::Hex64(digest) : std::string("unknown");
     LOG_INFO("playerbots", "Loaded {} dungeon route steps for {} LFD entries ({} unknown kind, {}/{} door spawns, "
-             "{} bosses with several spawn points, digest {})", count, routes.size(), unknownKinds, doorsResolved,
-             uint32(doorMap.size()), pooledBosses, routeDigest);
+             "{} bosses with several spawn points, {}/{} bosses with an instance encounter, digest {})", count,
+             routes.size(), unknownKinds, doorsResolved, uint32(doorMap.size()), pooledBosses, bossesWithEncounter,
+             bossRows, routeDigest);
 }
 
 void DungeonRouteMgr::EnsureLoaded()
@@ -365,6 +412,14 @@ void DungeonRouteMgr::MarkStepKilled(uint32 instanceId, uint32 entry)
 {
     std::lock_guard<std::mutex> lock(mtx);
     killedByInstance[instanceId].insert(entry);
+}
+
+void DungeonRouteMgr::ClearStepKilled(uint32 instanceId, uint32 entry)
+{
+    std::lock_guard<std::mutex> lock(mtx);
+    auto it = killedByInstance.find(instanceId);
+    if (it != killedByInstance.end())
+        it->second.erase(entry);
 }
 
 void DungeonRouteMgr::ClearInstance(uint32 instanceId)

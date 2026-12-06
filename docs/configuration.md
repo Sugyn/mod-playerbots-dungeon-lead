@@ -66,6 +66,7 @@ bot.
 | `AiPlayerbot.DungeonLead.RunBackOnFoot` | 1 | 0 / 1 | dead and straggling party bots come back on foot; 0 = put back by teleport as before (read at server start) |
 | `AiPlayerbot.DungeonLead.RezOrder` | 1 | 0 / 1 | out of combat the leader orders the party's resurrecter to cast on a held dead bot; 0 = the healer decides alone (read at server start) |
 | `AiPlayerbot.DungeonLead.PartyChat` | 1 | 0 / 1 | the party listens to the player of the run in party chat: `oom`, `mana` or `drinking` hold the next walk and pull until the player's mana is back and they are not drinking (90 seconds at most), `ready` ends the wait; a bot healer that the party waits for says in party chat that it is drinking; 0 = off (read at server start) |
+| `AiPlayerbot.DungeonLead.AvoidAoe` | 1 | 0 / 1 | the session keeps mod-playerbots' `avoid aoe` combat strategy on for every party bot (it is otherwise on only for bots with a real player as master); not added when `Playerbots.AutoAvoidAoe` is 0; restored when the session ends (read at server start) |
 | `AiPlayerbot.DungeonLead.LeadershipAcquireTimeoutSeconds` | 5 | 1-60 | how long a session waits to see the tank as group leader before it asks again |
 | `AiPlayerbot.DungeonLead.LeadershipReturnTimeoutSeconds` | 5 | 1-60 | the same when handing the lead back at the end |
 | `AiPlayerbot.DungeonLead.LeadershipMaxAttempts` | 3 | 1-10 | lead requests per transfer before giving up (a start is aborted, a hand-back is logged as failed) |

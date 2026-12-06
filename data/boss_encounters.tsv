@@ -1,0 +1,379 @@
+# Kill-credit encounters of the route maps, written by tools/gen_boss_encounters.py from
+# DungeonEncounter.dbc and the credit type 0 rows of instance_encounters; bit = the encounter's
+# bit of the completed-encounter mask. Regenerate it, do not edit it.
+map	difficulty	bit	credit_entry	name
+33	0	0	3914	Rethilgore
+33	0	1	3886	Razorclaw the Butcher
+33	0	2	3887	Baron Silverlaine
+33	0	3	4278	Commander Springvale
+33	0	4	4279	Odo the Blindwatcher
+33	0	5	4274	Fenrus the Devourer
+33	0	6	3927	Wolf Master Nandos
+33	0	7	4275	Archmage Arugal
+34	0	0	1696	Targorr the Dread
+34	0	1	1666	Kam Deepfury
+34	0	2	1717	Hamhock
+34	0	3	1716	Bazil Thredd
+34	0	4	1663	Dextren Ward
+36	0	0	644	Rhahk'zor
+36	0	1	643	Sneed
+36	0	2	1763	Gilnid
+36	0	3	646	Mr. Smite
+36	0	4	645	Cookie
+36	0	5	647	Captain Greenskin
+36	0	6	639	Edwin VanCleef
+43	0	0	3671	Lady Anacondra
+43	0	1	3669	Lord Cobrahn
+43	0	2	3653	Kresh
+43	0	3	3670	Lord Pythas
+43	0	4	3674	Skum
+43	0	5	3673	Lord Serpentis
+43	0	6	5775	Verdan the Everliving
+43	0	7	3654	Mutanus the Devourer
+47	0	0	6168	Roogug
+47	0	1	4424	Aggem Thorncurse
+47	0	2	4428	Death Speaker Jargba
+47	0	3	4420	Overlord Ramtusk
+47	0	4	4421	Charlga Razorflank
+47	0	5	4422	Agathelos the Raging
+48	0	0	4887	Ghamoo-ra
+48	0	1	4831	Lady Sarevess
+48	0	2	6243	Gelihast
+48	0	3	12902	Lorgus Jett
+48	0	5	4830	Old Serra'kis
+48	0	6	4832	Twilight Lord Kelris
+48	0	7	4829	Aku'mai
+70	0	0	6910	Revelosh
+70	0	1	6906	The Lost Dwarves
+70	0	2	7228	Ironaya
+70	0	4	7206	Ancient Stone Keeper
+70	0	5	7291	Galgann Firehammer
+70	0	6	4854	Grimlok
+70	0	7	2748	Archaedas
+90	0	1	7079	Viscous Fallout
+90	0	2	7361	Grubbis
+90	0	3	6235	Electrocutioner 6000
+90	0	4	6229	Crowd Pummeler 9-60
+90	0	5	7800	Mekgineer Thermaplugg
+109	0	0	8580	Atal'alarion
+109	0	1	5721	Dreamscythe
+109	0	2	5720	Weaver
+109	0	3	5710	Jammal'an the Prophet
+109	0	5	5719	Morphaz
+109	0	6	5722	Hazzas
+109	0	7	8443	Avatar of Hakkar
+109	0	8	5709	Shade of Eranikus
+129	0	0	7355	Tuten'kash
+129	0	1	7357	Mordresh Fire Eye
+129	0	2	8567	Glutton
+129	0	3	7358	Amnennar the Coldbringer
+189	0	0	3983	Interrogator Vishas
+189	0	1	4543	Bloodmage Thalnos
+189	0	2	3974	Houndmaster Loksey
+189	0	3	6487	Arcanist Doan
+189	0	4	3975	Herod
+189	0	5	4542	High Inquisitor Fairbanks
+189	0	6	3977	High Inquisitor Whitemane
+209	0	0	7795	Hydromancer Velratha
+209	0	1	7273	Ghaz'rilla
+209	0	2	8127	Antu'sul
+209	0	3	7272	Theka the Martyr
+209	0	4	7271	Witch Doctor Zum'rah
+209	0	5	7796	Nekrum Gutchewer
+209	0	6	7275	Shadowpriest Sezz'ziz
+209	0	7	7267	Chief Ukorz Sandscalp
+229	0	0	9196	Highlord Omokk
+229	0	1	9236	Shadow Hunter Vosh'gajin
+229	0	2	9237	War Master Voone
+229	0	3	10596	Mother Smolderweb
+229	0	4	10584	Urok Doomhowl
+229	0	5	9736	Quartermaster Zigris
+229	0	6	10268	Gizrul the Slavener
+229	0	7	10220	Halycon
+229	0	8	9568	Overlord Wyrmthalak
+229	0	9	9816	Pyroguard Emberseer
+229	0	10	10264	Solakar Flamewreath
+229	0	11	10429	Warchief Rend Blackhand
+229	0	12	10430	The Beast
+229	0	13	10363	General Drakkisath
+230	0	0	9018	High Interrogator Gerstahn
+230	0	1	9025	Lord Roccor
+230	0	2	9319	Houndmaster Grebmar
+230	0	3	10096	Ring of Law
+230	0	4	9024	Pyromancer Loregrain
+230	0	5	9017	Lord Incendius
+230	0	6	9041	Warder Stilgiss
+230	0	7	9056	Fineous Darkvire
+230	0	8	9016	Bael'Gar
+230	0	9	9033	General Angerforge
+230	0	10	8983	Golem Lord Argelmach
+230	0	11	9537	Hurley Blackbreath
+230	0	12	9502	Phalanx
+230	0	13	9543	Ribbly Screwspigot
+230	0	14	9499	Plugger Spazzring
+230	0	15	9156	Ambassador Flamelash
+230	0	16	9035	The Seven
+230	0	17	9938	Magmus
+230	0	18	9019	Emperor Dagran Thaurissan
+269	0	0	17879	Chrono Lord Deja
+269	0	1	17880	Temporus
+269	0	2	17881	Aeonus
+269	1	0	17879	Chrono Lord Deja
+269	1	1	17880	Temporus
+269	1	2	17881	Aeonus
+289	0	0	10506	Kirtonos the Herald
+289	0	1	10503	Jandice Barov
+289	0	2	11622	Rattlegore
+289	0	3	10433	Marduk Blackpool
+289	0	4	10432	Vectus
+289	0	5	10508	Ras Frostwhisper
+289	0	6	10505	Instructor Malicia
+289	0	7	11261	Doctor Theolen Krastinov
+289	0	8	10901	Lorekeeper Polkelt
+289	0	9	10507	The Ravenian
+289	0	10	10504	Lord Alexei Barov
+289	0	11	10502	Lady Illucia Barov
+289	0	12	1853	Darkmaster Gandling
+329	0	0	10516	The Unforgiven
+329	0	1	10558	Hearthsinger Forresten
+329	0	2	10808	Timmy the Cruel
+329	0	3	10997	Cannon Master Willey
+329	0	4	11032	Malor the Zealous
+329	0	5	10811	Archivist Galford
+329	0	6	10813	Balnazzar
+329	0	7	10436	Baroness Anastari
+329	0	8	10437	Nerub'enkan
+329	0	9	10438	Maleki the Pallid
+329	0	10	10435	Magistrate Barthilas
+329	0	11	10439	Ramnstein the Gorger
+329	0	12	10440	Baron Rivendare
+349	0	0	13282	Noxxion
+349	0	1	12258	Razorlash
+349	0	2	12236	Lord Vyletongue
+349	0	3	12225	Celebras the Cursed
+349	0	4	12203	Landslide
+349	0	5	13601	Tinkerer Gizlock
+349	0	6	13596	Rotgrip
+349	0	7	12201	Princess Theradras
+389	0	0	11517	Oggleflint
+389	0	1	11520	Taragaman the Hungerer
+389	0	2	11518	Jergosh the Invoker
+389	0	3	11519	Bazzalan
+429	0	0	11490	Zevrim Thornhoof
+429	0	1	13280	Hydrospawn
+429	0	2	14327	Lethtendris
+429	0	3	11492	Alzzin the Wildshaper
+429	0	4	11488	Illyanna Ravenoak
+429	0	5	11487	Magister Kalendris
+429	0	6	11496	Immol'thar
+429	0	7	11489	Tendris Warpwood
+429	0	8	11486	Prince Tortheldrin
+429	0	9	14326	Guard Mol'dar
+429	0	10	14322	Stomper Kreeg
+429	0	11	14321	Guard Fengus
+429	0	12	14323	Guard Slip'kik
+429	0	13	14325	Captain Kromcrush
+429	0	14	14324	Cho'Rush the Observer
+429	0	15	11501	King Gordok
+540	0	0	16807	Grand Warlock Nethekurse
+540	0	1	16809	Warbringer O'mrogg
+540	0	2	16808	Warchief Kargath Bladefist
+540	1	0	16807	Grand Warlock Nethekurse
+540	1	1	20923	Blood Guard Porung
+540	1	2	16809	Warbringer O'mrogg
+540	1	3	16808	Warchief Kargath Bladefist
+542	0	0	17381	The Maker
+542	0	1	17380	Broggok
+542	0	2	17377	Keli'dan the Breaker
+542	1	0	17381	The Maker
+542	1	1	17380	Broggok
+542	1	2	17377	Keli'dan the Breaker
+543	0	0	17306	Watchkeeper Gargolmar
+543	0	1	17308	Omor the Unscarred
+543	0	2	17537	Vazruden the Herald
+543	1	0	17306	Watchkeeper Gargolmar
+543	1	1	17308	Omor the Unscarred
+543	1	2	17537	Vazruden the Herald
+545	0	0	17797	Hydromancer Thespia
+545	0	1	17796	Mekgineer Steamrigger
+545	0	2	17798	Warlord Kalithresh
+545	1	0	17797	Hydromancer Thespia
+545	1	1	17796	Mekgineer Steamrigger
+545	1	2	17798	Warlord Kalithresh
+546	0	0	17770	Hungarfen
+546	0	1	18105	Ghaz'an
+546	0	2	17826	Swamplord Musel'ek
+546	0	3	17882	The Black Stalker
+546	1	0	17770	Hungarfen
+546	1	1	18105	Ghaz'an
+546	1	2	17826	Swamplord Musel'ek
+546	1	3	17882	The Black Stalker
+547	0	0	17941	Mennu the Betrayer
+547	0	1	17991	Rokmar the Crackler
+547	0	2	17942	Quagmirran
+547	1	0	17941	Mennu the Betrayer
+547	1	1	17991	Rokmar the Crackler
+547	1	2	17942	Quagmirran
+552	0	0	20870	Zereketh the Unbound
+552	0	1	20885	Dalliah the Doomsayer
+552	0	2	20886	Wrath-Scryer Soccothrates
+552	0	3	20912	Harbinger Skyriss
+552	1	0	20870	Zereketh the Unbound
+552	1	1	20885	Dalliah the Doomsayer
+552	1	2	20886	Wrath-Scryer Soccothrates
+552	1	3	20912	Harbinger Skyriss
+553	0	0	17976	Commander Sarannis
+553	0	1	17975	High Botanist Freywinn
+553	0	2	17978	Thorngrin the Tender
+553	0	3	17980	Laj
+553	0	4	17977	Warp Splinter
+553	1	0	17976	Commander Sarannis
+553	1	1	17975	High Botanist Freywinn
+553	1	2	17978	Thorngrin the Tender
+553	1	3	17980	Laj
+553	1	4	17977	Warp Splinter
+554	0	0	19219	Mechano-Lord Capacitus
+554	0	1	19221	Nethermancer Sepethrea
+554	0	2	19220	Pathaleon the Calculator
+554	1	0	19219	Mechano-Lord Capacitus
+554	1	1	19221	Nethermancer Sepethrea
+554	1	2	19220	Pathaleon the Calculator
+555	0	0	18731	Ambassador Hellmaw
+555	0	1	18667	Blackheart the Inciter
+555	0	2	18732	Grandmaster Vorpil
+555	0	3	18708	Murmur
+555	1	0	18731	Ambassador Hellmaw
+555	1	1	18667	Blackheart the Inciter
+555	1	2	18732	Grandmaster Vorpil
+555	1	3	18708	Murmur
+556	0	0	18472	Darkweaver Syth
+556	0	1	18473	Talon King Ikiss
+556	1	0	18472	Darkweaver Syth
+556	1	1	23035	Anzu
+556	1	2	18473	Talon King Ikiss
+557	0	0	18341	Pandemonius
+557	0	1	18343	Tavarok
+557	0	2	18344	Nexus-Prince Shaffar
+557	1	0	18341	Pandemonius
+557	1	1	18343	Tavarok
+557	1	2	22930	Yor
+557	1	3	18344	Nexus-Prince Shaffar
+558	0	0	18371	Shirrak the Dead Watcher
+558	0	1	18373	Exarch Maladaar
+558	1	0	18371	Shirrak the Dead Watcher
+558	1	1	18373	Exarch Maladaar
+560	0	0	18096	Epoch Hunter
+560	0	1	17862	Captain Skarloc
+560	0	2	17848	Lieutenant Drake
+560	1	0	18096	Epoch Hunter
+560	1	1	17862	Captain Skarloc
+560	1	2	17848	Lieutenant Drake
+574	0	0	23953	Prince Keleseth
+574	0	1	24201	Skarvold & Dalronn
+574	0	2	23954	Ingvar the Plunderer
+574	1	0	23953	Prince Keleseth
+574	1	1	24201	Skarvold & Dalronn
+574	1	2	23954	Ingvar the Plunderer
+575	0	0	26668	Svala Sorrowgrave
+575	0	1	26687	Gortok Palehoof
+575	0	2	26693	Skadi the Ruthless
+575	0	3	26861	King Ymiron
+575	1	0	26668	Svala Sorrowgrave
+575	1	1	26687	Gortok Palehoof
+575	1	2	26693	Skadi the Ruthless
+575	1	3	26861	King Ymiron
+576	0	0	26731	Grand Magus Telestra
+576	0	1	26763	Anomalus
+576	0	2	26794	Ormorok the Tree-Shaper
+576	0	3	26723	Keristrasza
+576	1	0	26796	Frozen Commander
+576	1	1	26731	Grand Magus Telestra
+576	1	2	26763	Anomalus
+576	1	3	26794	Ormrok the Tree-Shaper
+576	1	4	26723	Keristrasza
+578	0	0	27654	Drakos the Interrogator
+578	0	1	27447	Varos Cloudstrider
+578	0	2	27655	Mage-Lord Urom
+578	0	3	27656	Ley-Guardian Eregos
+578	1	0	27654	Drakos the Interrogator
+578	1	1	27447	Varos Cloudstrider
+578	1	2	27655	Mage-Lord Urom
+578	1	3	27656	Ley-Guardian Eregos
+585	0	0	24723	Selin Fireheart
+585	0	1	24744	Vexallus
+585	0	2	24560	Priestess Delrissa
+585	0	3	24664	Kael'thas Sunstrider
+585	1	0	24723	Selin Fireheart
+585	1	1	24744	Vexallus
+585	1	2	24560	Priestess Delrissa
+585	1	3	24664	Kael'thas Sunstrider
+595	0	0	26529	Meathook
+595	0	1	26530	Salram the Fleshcrafter
+595	0	2	26532	Chrono-Lord Epoch
+595	1	0	26529	Meathook
+595	1	1	26530	Salram the Fleshcrafter
+595	1	2	26532	Chrono-Lord Epoch
+599	0	0	27977	Krystallus
+599	0	1	27975	Maiden of Grief
+599	0	3	27978	Sjonnir the Ironshaper
+599	1	0	27977	Krystallus
+599	1	1	27975	Maiden of Grief
+599	1	3	27978	Sjonnir the Ironshaper
+600	0	0	26630	Trollgore
+600	0	1	26631	Novos the Summoner
+600	0	2	27483	King Dred
+600	1	0	26630	Trollgore
+600	1	1	26631	Novos the Summoner
+600	1	2	27483	King Dred
+601	0	0	28684	Krik'thir the Gatewatcher
+601	0	1	28921	Hadronox
+601	0	2	29120	Anub'arak
+601	1	0	28684	Krik'thir the Gatewatcher
+601	1	1	28921	Hadronox
+601	1	2	29120	Anub'arak
+602	0	0	28586	General Bjarngrim
+602	0	1	28587	Volkhan
+602	0	2	28546	Ionar
+602	0	3	28923	Loken
+602	1	0	28586	General Bjarngrim
+602	1	1	28587	Volkhan
+602	1	2	28546	Ionar
+602	1	3	28923	Loken
+604	0	0	29304	Slad'ran
+604	0	1	29573	Drakkari Colossus
+604	0	2	29305	Moorabi
+604	0	3	29306	Gal'darah
+604	1	0	29304	Slad'ran
+604	1	1	29573	Drakkari Colossus
+604	1	2	29305	Moorabi
+604	1	3	29932	Eck the Ferocious
+604	1	4	29306	Gal'darah
+608	0	0	29315	First Prisoner
+608	0	1	29316	Second Prisoner
+608	0	2	31134	Cyanigosa
+608	1	0	29315	First Prisoner
+608	1	1	29316	Second Prisoner
+608	1	2	31134	Cyanigosa
+619	0	0	29309	Elder Nadox
+619	0	1	29308	Prince Taldaram
+619	0	2	29310	Jedoga Shadowseeker
+619	0	3	29311	Herald Volazj
+619	1	0	29309	Elder Nadox
+619	1	1	29308	Prince Taldaram
+619	1	2	29310	Jedoga Shadowseeker
+619	1	3	30258	Amanitar
+619	1	4	29311	Herald Volazj
+632	0	0	36497	Bronjahm
+632	0	1	36502	Devourer of Souls
+632	1	0	36497	Bronjahm 
+632	1	1	36502	Devourer of Souls
+658	0	0	36494	Forgemaster Garfrost
+658	0	1	36476	Krick
+658	0	2	36658	Overlrod Tyrannus
+658	1	0	36494	Forgemaster Garfrost
+658	1	1	36476	Krick
+658	1	2	36658	Overlrod Tyrannus
+668	0	0	38113	Marwyn
+668	0	1	38112	Falric
+668	1	0	38113	Marwyn
+668	1	1	38112	Falric

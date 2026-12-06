@@ -92,6 +92,7 @@ public:
     bool dungeonLeadRunBackOnFoot;
     bool dungeonLeadRezOrder;
     bool dungeonLeadPartyChat;
+    bool dungeonLeadAvoidAoe;
     uint32 dungeonLeadValidationSimPlayer;
     bool dungeonLeadQueueAutoStart;
     bool dungeonLeadValidationQueue;
@@ -179,6 +180,7 @@ private:
         dungeonLeadRunBackOnFoot = Bounded("AiPlayerbot.DungeonLead.RunBackOnFoot", 1, 0, 1) != 0;
         dungeonLeadRezOrder = Bounded("AiPlayerbot.DungeonLead.RezOrder", 1, 0, 1) != 0;
         dungeonLeadPartyChat = Bounded("AiPlayerbot.DungeonLead.PartyChat", 1, 0, 1) != 0;
+        dungeonLeadAvoidAoe = Bounded("AiPlayerbot.DungeonLead.AvoidAoe", 1, 0, 1) != 0;
         dungeonLeadValidationSimPlayer = Bounded("AiPlayerbot.DungeonLead.ValidationSimPlayer", 0, 0, 2);
         dungeonLeadQueueAutoStart = Bounded("AiPlayerbot.DungeonLead.QueueAutoStart", 0, 0, 1) != 0;
         dungeonLeadValidationQueue = Bounded("AiPlayerbot.DungeonLead.ValidationQueue", 0, 0, 1) != 0;

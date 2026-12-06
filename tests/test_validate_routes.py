@@ -28,13 +28,16 @@ def row(step, kind, boss, entry="", x="", y="", z="", source=""):
     return f"1,Test Dungeon,1,0,0,-,{step},{kind},{boss},{entry},{x},{y},{z},{source},\n"
 
 
-def run_validate(rows):
-    """Writes a fixture lfg_dungeons.tsv + dungeon_routes.csv to a temp dir and runs validate()
+def run_validate(rows, encounters=None):
+    """Writes a fixture lfg_dungeons.tsv + dungeon_routes.csv (and boss_encounters.tsv when `encounters`
+    is given: "map<TAB>difficulty<TAB>bit<TAB>credit entry<TAB>name" lines) to a temp dir and runs validate()
     against it - same code path as the real data/, just pointed at throwaway fixture files."""
     with tempfile.TemporaryDirectory() as tmp:
         tmp_path = Path(tmp)
         (tmp_path / "lfg_dungeons.tsv").write_text(LFG_HEADER + LFG_ROW)
         (tmp_path / "dungeon_routes.csv").write_text(CSV_HEADER + "".join(rows))
+        if encounters is not None:
+            (tmp_path / "boss_encounters.tsv").write_text("# comment\nmap\tdifficulty\tbit\tcredit_entry\tname\n" + "".join(encounters))
         return validate(tmp_path)
 
 
@@ -173,6 +176,71 @@ class DoorOpenerTest(unittest.TestCase):
         _, errors, _, _, _ = run_validate(rows)
         self.assertEqual(len(errors), 1, errors)
         self.assertIn("does not name a talk row", errors[0])
+
+
+class BossEncounterTest(unittest.TestCase):
+    """A boss row resolves to an instance encounter or names its credit creature with
+    `encounter=<entry>`; `encounter=-` says it has none (DungeonLeadKernel::ParseEncounterNote)."""
+
+    ENCOUNTERS = ["1\t0\t0\t100\tFirst\n", "1\t0\t1\t201\tSecond\n", "1\t1\t0\t300\tHeroic only\n"]
+
+    @staticmethod
+    def boss(step, entry, note="", kind="boss"):
+        return f"1,Test Dungeon,1,0,0,-,{step},{kind},B{step},{entry},1,2,3,spawn,{note}\n"
+
+    def check(self, rows, encounters=None):
+        _, errors, warnings, _, _ = run_validate(rows, self.ENCOUNTERS if encounters is None else encounters)
+        return errors, [w for w in warnings if "encounter" in w]
+
+    def test_a_boss_with_an_encounter_is_fine(self):
+        self.assertEqual(self.check([self.boss(1, 100)]), ([], []))
+
+    def test_a_boss_without_one_warns(self):
+        errors, warnings = self.check([self.boss(1, 400)])
+        self.assertEqual(errors, [])
+        self.assertEqual(len(warnings), 1, warnings)
+        self.assertIn("no instance encounter has creature 400", warnings[0])
+
+    def test_the_difficulty_is_the_rows(self):
+        errors, warnings = self.check([self.boss(1, 300)])
+        self.assertEqual((errors, len(warnings)), ([], 1))
+
+    def test_a_named_credit_creature(self):
+        self.assertEqual(self.check([self.boss(1, 200, "pops out (encounter=201)")]), ([], []))
+
+    def test_a_named_credit_creature_that_is_no_encounter_errors(self):
+        errors, _ = self.check([self.boss(1, 200, "encounter=999")])
+        self.assertEqual(len(errors), 1, errors)
+        self.assertIn("creature 999", errors[0])
+
+    def test_encounter_minus_is_not_reported(self):
+        self.assertEqual(self.check([self.boss(1, 400, "no state; encounter=-")]), ([], []))
+
+    def test_a_malformed_token_errors(self):
+        errors, _ = self.check([self.boss(1, 100, "encounter=abc")])
+        self.assertEqual(len(errors), 1, errors)
+        self.assertIn("neither a creature entry nor '-'", errors[0])
+
+    def test_a_token_of_non_ascii_digits_errors_and_does_not_crash(self):
+        # str.isdigit() takes these, int() does not, and the kernel's parser reads ASCII only
+        for token in ("\u0663", "\u0661\u0662", "\u00b2"):
+            errors, _ = self.check([self.boss(1, 100, f"encounter={token}")])
+            self.assertEqual(len(errors), 1, (token, errors))
+            self.assertIn("neither a creature entry nor '-'", errors[0])
+
+    def test_the_token_belongs_to_boss_rows(self):
+        errors, _ = self.check([self.boss(1, 100, "encounter=-", kind="optional")])
+        self.assertEqual(len(errors), 1, errors)
+        self.assertIn("encounter= is for boss rows", errors[0])
+
+    def test_a_map_without_encounter_data_is_not_checked(self):
+        row = "1,Test Dungeon,2,0,0,-,1,boss,B,400,1,2,3,spawn,\n"
+        _, errors, warnings, _, _ = run_validate([row], self.ENCOUNTERS)
+        self.assertFalse([e for e in errors + warnings if "encounter" in e], errors + warnings)
+
+    def test_without_the_data_file_nothing_is_checked(self):
+        _, errors, warnings, _, _ = run_validate([self.boss(1, 400)])
+        self.assertFalse([e for e in errors + warnings if "encounter" in e])
 
 
 class RouteSqlTest(unittest.TestCase):

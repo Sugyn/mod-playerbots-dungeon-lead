@@ -44,6 +44,14 @@ struct DungeonRouteStep
         float x, y, z;
     };
     std::vector<SpawnSpot> spawnSpots;
+    // Boss rows: the bit of the instance's completed-encounter mask that is this boss's credit
+    // (DungeonEncounter's encounterIndex), resolved once at load from the row's entry or its note's
+    // `encounter=` token; -1 = the instance has no state for it. See DungeonLeadKernel::DecideBossState.
+    int8 encounterBit = -1;
+    // Every static spawn of the row's creature on its map (a boss has a few at most), resolved at
+    // load: whether one of them is alive tells a done boss from a boss that came back. Empty for a
+    // boss that is summoned.
+    std::vector<uint32> bossSpawnIds;
 
     bool HasPosition() const { return entry != 0 && !(x == 0.f && y == 0.f && z == 0.f); }
     bool IsWalkable() const
@@ -386,6 +394,9 @@ struct DungeonLeadState
     uint32 lastWipeTs = 0;  // getMSTime() of the last wipe (valid when wipeCount > 0)
     std::vector<uint8> visited;
     std::vector<uint8> wipesAtStep;  // per route step: wipes with it as the current step (DungeonLeadKernel::SkipAfterWipe)
+    // Per route row, the last boss-state verdict written to the telemetry plus one (0 = none yet);
+    // see DungeonLeadKernel::BossStateChanged.
+    std::vector<uint8> bossStateTold;
     std::vector<std::string> skippedSteps;  // bosses skipped (stuck/not-found) - reported at "route complete"
     bool mandatorySkipped = false;  // true if any of the above was IsMandatory() - run outcome PARTIAL, not COMPLETE
     DungeonRunOutcome outcome = DungeonRunOutcome::Running;
@@ -640,6 +651,7 @@ struct DungeonLeadState
         targetPrimary = targetSecondary = targetCc = ObjectGuid::Empty;
         visited.clear();
         wipesAtStep.clear();
+        bossStateTold.clear();
         skippedSteps.clear();
         mandatorySkipped = false;
         outcome = DungeonRunOutcome::Running;
@@ -772,6 +784,8 @@ public:
     // restart also resets the instance's own creature respawns for a fresh instance anyway).
     bool IsStepKilled(uint32 instanceId, uint32 entry);
     void MarkStepKilled(uint32 instanceId, uint32 entry);
+    // Takes the entry's kill back: the boss is alive again (DungeonLeadKernel::BossStateUnmarks).
+    void ClearStepKilled(uint32 instanceId, uint32 entry);
 
     // Drops one instance's kill memory outright - called when that instance is actually destroyed
     // (every dungeon-lead session in it is long over by then), so this map doesn't otherwise grow
