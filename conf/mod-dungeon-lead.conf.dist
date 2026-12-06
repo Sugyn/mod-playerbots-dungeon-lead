@@ -339,6 +339,21 @@ AiPlayerbot.DungeonLead.PartyChat = 1
 
 AiPlayerbot.DungeonLead.AvoidAoe = 1
 
+#    AiPlayerbot.DungeonLead.TankOpensBoss
+#        Description: 1 = at a boss row of the route the party's damage dealers and healer do not
+#                      start attacking the boss before the leading tank has engaged it: the boss
+#                      attacks the tank, or the tank has been in combat with it for 2 seconds. The
+#                      party's own AI otherwise attacks the skull-marked boss as soon as it is marked
+#                      and in sight, which lets a member without threat open the fight (and take
+#                      the boss's first heavy hit) while the tank is still on its way. The wait ends
+#                      at the latest 6 seconds after the pull order, at once when the boss already
+#                      attacks another member, and with the pull. Healing, buffs and fighting what
+#                      attacks a member are not held. 0 = the party attacks as soon as the boss is
+#                      marked. Read at server start.
+#        Default:     1
+
+AiPlayerbot.DungeonLead.TankOpensBoss = 1
+
 #    AiPlayerbot.DungeonLead.BossStateFromInstance
 #        Description: 1 = a route boss that the instance's completed-encounter mask credits as done, with
 #                      nothing of it alive, counts as killed, so the party does not walk to and wait for

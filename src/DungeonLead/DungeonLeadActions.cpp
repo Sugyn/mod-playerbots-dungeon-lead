@@ -55,6 +55,7 @@
 #include "PlayerbotRepository.h"
 #include "PlayerbotWorldThreadProcessor.h"
 #include "Playerbots.h"
+#include "AiFactory.h"
 #include "PositionValue.h"
 #include "RtiTargetValue.h"
 #include "ScriptMgr.h"
@@ -1300,6 +1301,122 @@ namespace
     }
 }
 
+namespace
+{
+    // The row's boss name for a creature entry ("" when the route has none).
+    std::string BossRowName(DungeonRoute const* route, uint32 entry)
+    {
+        if (route)
+            for (DungeonRouteStep const& s : route->steps)
+                if (s.NodeType() == DungeonRouteNodeType::Boss && s.entry == entry)
+                    return s.boss;
+        return std::string();
+    }
+
+    bool UnitAttackable(Unit const* u)
+    {
+        return DungeonLeadKernel::BossAttackable(u->HasUnitFlag(UNIT_FLAG_NON_ATTACKABLE), u->HasUnitFlag(UNIT_FLAG_NOT_SELECTABLE),
+                                                 u->HasUnitFlag(UNIT_FLAG_IMMUNE_TO_PC));
+    }
+
+    char const* RoleOf(Player* p)
+    {
+        return PlayerbotAI::IsTank(p) ? "tank" : PlayerbotAI::IsHeal(p) ? "healer" : "dps";
+    }
+
+    // boss_fight_sample (docs/telemetry-schema-v2.md): the boss's health, who it attacks, and where each
+    // member stands to it - distance and the angle from its facing (front / side / back). Written from
+    // the guard pass at most every kBossSampleMs per boss. Evidence only.
+    void RecordBossSample(PlayerbotAI* botAI, DungeonLeadState const& st, Group* group, Creature* boss,
+                          DungeonLeadState::FightBoss const& fb, DungeonRoute const* route)
+    {
+        using DungeonLeadKernel::JsonLine;
+        Player* bot = botAI->GetBot();
+        std::string members;
+        for (GroupReference* ref = group->GetFirstMember(); ref; ref = ref->next())
+        {
+            Player* member = ref->GetSource();
+            if (!member || member->GetMapId() != bot->GetMapId())
+                continue;
+            JsonLine one;
+            one.Str("name", member->GetName()).Str("role", RoleOf(member)).Bool("leader", member == bot).Bool("alive", member->IsAlive());
+            if (member->IsAlive())
+            {
+                float const angle = DungeonLeadKernel::RelativeAngleDeg(boss->GetRelativeAngle(member));
+                one.Num("dist", boss->GetExactDist(member))
+                    .Num("angle", angle)
+                    .Str("sector", DungeonLeadKernel::ToString(DungeonLeadKernel::FacingSectorOf(angle)))
+                    .Num("health_pct", uint32_t(member->GetHealthPct()));
+            }
+            members += (members.empty() ? "" : ",") + one.Done();
+        }
+        JsonLine j;
+        j.Num("fight_id", uint32_t(st.fightId))
+            .Num("fight_ms", uint32_t(st.fightStartTs ? GetMSTimeDiffToNow(st.fightStartTs) : 0))
+            .Str("name", BossRowName(route, fb.entry))
+            .Raw("unit", UnitJson(boss))
+            .Num("health_pct", boss->GetHealthPct())
+            .Bool("attackable", UnitAttackable(boss))
+            .Num("display_id", uint32_t(boss->GetDisplayId()))
+            .Num("o", boss->GetOrientation());
+        if (Unit* victim = boss->GetVictim())
+        {
+            j.Str("victim", victim->GetName());
+            if (Player* victimPlayer = victim->GetCharmerOrOwnerPlayerOrPlayerItself())
+                j.Str("victim_role", RoleOf(victimPlayer))
+                    .Bool("victim_leader", victimPlayer == bot)
+                    .Bool("victim_is_pet", victimPlayer != victim)
+                    .Num("victim_dist", boss->GetExactDist(victim));
+        }
+        j.Raw("members", "[" + members + "]");
+        DungeonLead::RecordEventV2(botAI, "boss_fight_sample", j.Done());
+    }
+
+    // The boss rows' units of the running fight, once per guard pass: the sample every kBossSampleMs and
+    // boss_phase when the unit's entry, its attackability or its model changed since the last pass.
+    void ObserveBossFight(PlayerbotAI* botAI, DungeonLeadState& st, Group* group, DungeonRoute const* route)
+    {
+        using DungeonLeadKernel::JsonLine;
+        Player* bot = botAI->GetBot();
+        uint32 const now = getMSTime();
+        for (DungeonLeadState::FightBoss& fb : st.fightBosses)
+        {
+            Creature* boss = ObjectAccessor::GetCreature(*bot, fb.guid);
+            if (!boss || !boss->IsAlive())
+                continue;
+            DungeonLeadKernel::BossPhaseView const cur{boss->GetEntry(), boss->GetDisplayId(), UnitAttackable(boss)};
+            DungeonLeadKernel::BossPhaseChange const change = DungeonLeadKernel::DetectBossPhase(fb.view, cur);
+            if (change != DungeonLeadKernel::BossPhaseChange::None && DungeonLeadKernel::BossPhaseReportable(fb.phaseEvents))
+            {
+                ++fb.phaseEvents;
+                DungeonLead::RecordEventV2(
+                    botAI, "boss_phase",
+                    JsonLine()
+                        .Num("fight_id", uint32_t(st.fightId))
+                        .Num("fight_ms", uint32_t(st.fightStartTs ? GetMSTimeDiffToNow(st.fightStartTs) : 0))
+                        .Str("name", BossRowName(route, fb.entry))
+                        .Str("why", DungeonLeadKernel::ToString(change))
+                        .Num("entry_from", fb.view.entry)
+                        .Num("entry_to", cur.entry)
+                        .Bool("attackable_from", fb.view.attackable)
+                        .Bool("attackable_to", cur.attackable)
+                        .Num("display_from", fb.view.displayId)
+                        .Num("display_to", cur.displayId)
+                        .Bool("feigning_death", boss->HasUnitFlag2(UNIT_FLAG2_FEIGN_DEATH))
+                        .Num("health_pct", boss->GetHealthPct())
+                        .Raw("unit", UnitJson(boss))
+                        .Done());
+            }
+            fb.view = cur;
+            if (DungeonLeadKernel::BossSampleDue(fb.sampleTs, now))
+            {
+                fb.sampleTs = now;
+                RecordBossSample(botAI, st, group, boss, fb, route);
+            }
+        }
+    }
+}
+
 void DungeonLead::ObserveCombatEvidence(PlayerbotAI* botAI, DungeonLeadState& st, Group* group)
 {
     using DungeonLeadKernel::JsonLine;
@@ -1321,6 +1438,7 @@ void DungeonLead::ObserveCombatEvidence(PlayerbotAI* botAI, DungeonLeadState& st
                                                                          : "dps")
                               .Num("class", uint32_t(member->getClass()))
                               .Num("level", uint32_t(member->GetLevel()))
+                              .Num("spec_tab", uint32_t(AiFactory::GetPlayerSpecTab(member)))
                               .Bool("leader", member == bot)
                               .Bool("bot", GET_PLAYERBOT_AI(member) != nullptr && !IsSimulatedPlayer(member))
                               .Done();
@@ -1455,6 +1573,7 @@ void DungeonLead::ObserveCombatEvidence(PlayerbotAI* botAI, DungeonLeadState& st
             DungeonLeadState::FightBoss boss;
             boss.guid = c->GetGUID();
             boss.entry = unitEntry;
+            boss.view = DungeonLeadKernel::BossPhaseView{unitEntry, c->GetDisplayId(), UnitAttackable(c)};
             st.fightBosses.push_back(boss);
         }
         bool const inPack = std::find(st.packLocked.begin(), st.packLocked.end(), c->GetGUID()) != st.packLocked.end();
@@ -1510,6 +1629,8 @@ void DungeonLead::ObserveCombatEvidence(PlayerbotAI* botAI, DungeonLeadState& st
         if (Creature* c = ObjectAccessor::GetCreature(*bot, boss.guid))
             if (c->IsAlive())
                 boss.lowPct = DungeonLeadKernel::BossLowWater(boss.lowPct, c->GetHealthPct());
+    if (!st.fightBosses.empty() && (!attackers.empty() || partyInCombat || st.fightUnits.empty()))
+        ObserveBossFight(botAI, st, group, fightRoute);
     if (attackers.empty() && !partyInCombat && !st.fightUnits.empty())
     {
         // route bosses of the fight: alive or not, the health at the end (alive ones only) and the lowest it had

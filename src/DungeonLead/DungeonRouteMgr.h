@@ -379,6 +379,12 @@ struct DungeonLeadState
     uint32 pullStopSince = 0;        // walk stopped in pull range, waiting for the controller (StopForPull)
     uint8 pullFights = 0;            // fights in which the pack itself engaged and survived (resets)
     bool pullPackFought = false;     // the pack itself engaged during the current fight
+    // The tank opens a boss fight (DungeonLeadKernel::DecideBossOpen): when the pull order was given for
+    // the current boss row, since when the leader is in combat with a unit of it, and since when the
+    // party's hold has lasted (0 = none of them).
+    uint32 bossOpenOrderTs = 0;
+    uint32 bossOpenLeaderSince = 0;
+    uint32 bossOpenHeldSince = 0;
     // Combat anchor: where the current fight began (set by DungeonLeadBrain at the start of every
     // fight, cleared once the session walks on). The tank does not chase a target beyond the leash
     // radius of it, nor a mob beating a party member beyond PickupRadius (DungeonLeadKernel::ChaseAllowed).
@@ -544,6 +550,11 @@ struct DungeonLeadState
         ObjectGuid guid;
         uint32 entry = 0;
         float lowPct = -1.0f;
+        // boss_fight_sample / boss_phase: when the last sample was written, how the unit looked on the
+        // last pass, and how many phase changes were written for it
+        uint32 sampleTs = 0;
+        DungeonLeadKernel::BossPhaseView view;
+        uint8 phaseEvents = 0;
     };
     std::vector<FightBoss> fightBosses;
     std::vector<std::pair<ObjectGuid, bool>> memberAlive;
@@ -707,6 +718,7 @@ struct DungeonLeadState
         pullOrderRefused = false;
         pullFights = 0;
         pullPackFought = false;
+        bossOpenOrderTs = bossOpenLeaderSince = bossOpenHeldSince = 0;
         checkpointStep = -1;
         objectiveFailures = 0;
         interactionType = DungeonLeadKernel::InteractionType::None;

@@ -1274,7 +1274,7 @@ namespace DungeonLeadKernel
                event == "dead_member_state" || event == "strategy_restored" || event == "pull_gate" ||
                event == "boss_state" || event == "boss_state_conflict" || event == "unit_evaded" ||
                event == "recovery_clock_restart" || event == "fight_opener" || event == "first_hit" ||
-               event == "mark_hold";
+               event == "mark_hold" || event == "boss_open" || event == "boss_fight_sample" || event == "boss_phase";
     }
     // Events that say nothing has moved on do not count as progress: diagnostics, position samples
     // and path decisions of a leader that stands (or re-paths) in place, the player's comings and
@@ -2999,6 +2999,100 @@ namespace DungeonLeadKernel
         return lowest < 0.0f || healthPct < lowest ? healthPct : lowest;
     }
 
+    // ---------------------------------------------------------------------------------------
+    // Boss fight telemetry (boss_fight_sample, boss_phase): evidence only, nothing decides on it
+    // ---------------------------------------------------------------------------------------
+    // A sample of a boss fight is written at most every kBossSampleMs per boss (the first one on the
+    // first pass that sees the boss in the fight).
+    constexpr uint32_t kBossSampleMs = 10000;
+    inline bool BossSampleDue(uint32_t lastTs, uint32_t now)
+    {
+        return lastTs == 0 || uint32_t(now - lastTs) >= kBossSampleMs;
+    }
+
+    // Where a member stands as seen from the boss's facing: the angle from the boss's orientation to
+    // the member in degrees, -180..180 (0 = straight ahead, positive = to the boss's left), and the
+    // sector it falls in: front within 60 degrees of the facing (a frontal cone is inside it), back
+    // beyond 120, side between. `radians` is the unit's own relative angle (Position::GetRelativeAngle,
+    // 0..2 pi, or any angle).
+    enum class FacingSector : uint8_t { Front, Side, Back };
+
+    inline float RelativeAngleDeg(float radians)
+    {
+        constexpr double kPi = 3.14159265358979323846;
+        double deg = std::fmod(double(radians) * 180.0 / kPi, 360.0);
+        if (deg > 180.0)
+            deg -= 360.0;
+        else if (deg <= -180.0)
+            deg += 360.0;
+        return float(deg);
+    }
+
+    inline FacingSector FacingSectorOf(float angleDeg)
+    {
+        float const a = angleDeg < 0.0f ? -angleDeg : angleDeg;
+        if (a <= 60.0f)
+            return FacingSector::Front;
+        return a > 120.0f ? FacingSector::Back : FacingSector::Side;
+    }
+
+    inline char const* ToString(FacingSector s)
+    {
+        switch (s)
+        {
+            case FacingSector::Front: return "front";
+            case FacingSector::Side:  return "side";
+            case FacingSector::Back:  return "back";
+        }
+        return "side";
+    }
+
+    // What changed about a boss row's unit between two passes of a fight: it became another creature
+    // entry (Unit::UpdateEntry), it can no longer / can again be attacked (BossAttackable: a boss that
+    // feigns death and is brought back, one that submerges), or its model changed (a transformation
+    // that keeps the entry). The first is reported before the second before the third when several
+    // happen in one pass; the values are in the event anyway. At most kBossPhaseMaxEvents per boss and
+    // fight are written, so a unit that flickers does not fill the file.
+    struct BossPhaseView
+    {
+        uint32_t entry = 0;
+        uint32_t displayId = 0;
+        bool attackable = true;
+    };
+
+    enum class BossPhaseChange : uint8_t { None, Entry, Unattackable, Attackable, Display };
+
+    constexpr uint8_t kBossPhaseMaxEvents = 12;
+
+    inline BossPhaseChange DetectBossPhase(BossPhaseView const& before, BossPhaseView const& now)
+    {
+        if (before.entry != now.entry)
+            return BossPhaseChange::Entry;
+        if (before.attackable != now.attackable)
+            return now.attackable ? BossPhaseChange::Attackable : BossPhaseChange::Unattackable;
+        if (before.displayId != now.displayId)
+            return BossPhaseChange::Display;
+        return BossPhaseChange::None;
+    }
+
+    inline char const* ToString(BossPhaseChange c)
+    {
+        switch (c)
+        {
+            case BossPhaseChange::None:         return "none";
+            case BossPhaseChange::Entry:        return "entry_changed";
+            case BossPhaseChange::Unattackable: return "became_unattackable";
+            case BossPhaseChange::Attackable:   return "became_attackable";
+            case BossPhaseChange::Display:      return "display_changed";
+        }
+        return "none";
+    }
+
+    inline bool BossPhaseReportable(uint8_t alreadyReported)
+    {
+        return alreadyReported < kBossPhaseMaxEvents;
+    }
+
     struct LeashFacts
     {
         bool anchorSet = false;
@@ -3611,6 +3705,91 @@ namespace DungeonLeadKernel
     inline bool PullHoldExpired(PullState s, uint32_t msInState)
     {
         return s == PullState::WaitingParty && msInState >= kPullHoldStillMaxMs;
+    }
+
+    // ---------------------------------------------------------------------------------------
+    // The tank opens a boss fight
+    // ---------------------------------------------------------------------------------------
+    // mod-playerbots' damage dealers and healers attack the skull-marked unit as soon as it is marked
+    // and in sight (the "dps assist" action of their non-combat engine), and the leader marks a boss
+    // that is near before it pulls it, so a member without threat on it opened the fight, and the
+    // tank was the one standing behind. While a boss row's pull is under way those members are held
+    // from attacking the row's units until the leader has engaged one: its victim is the leader, or
+    // the leader is in combat with it for kBossOpenLeaderMs. The hold is also released when a unit
+    // already beats another member (nobody can be held from a fight that has begun) and, after the
+    // pull order, at the latest kBossOpenMaxAfterOrderMs later, so a fight never waits on it.
+    constexpr uint32_t kBossOpenLeaderMs = 2000;
+    constexpr uint32_t kBossOpenMaxAfterOrderMs = 6000;
+
+    struct BossOpenFacts
+    {
+        bool enabled = false;          // AiPlayerbot.DungeonLead.TankOpensBoss
+        bool bossRow = false;          // the current pull is a boss row's
+        bool leaderAlive = false;
+        PullState pull = PullState::None;
+        bool orderGiven = false;       // the pull order was given for this try (Initiating or later)
+        uint32_t msSinceOrder = 0;
+        bool leaderIsVictim = false;   // a unit of the row attacks the leader
+        uint32_t msLeaderEngaged = 0;  // the leader has been in combat with a unit of the row for this long
+        bool memberIsVictim = false;   // a unit of the row attacks a member other than the leader
+    };
+
+    enum class BossOpen : uint8_t
+    {
+        Off,            // not applicable: switched off, no boss row, the leader dead, no pull under way
+        Hold,           // the party waits for the tank
+        LeaderIsVictim, // released: the unit attacks the leader
+        LeaderEngaged,  // released: the leader is in combat with the unit
+        MemberBeaten,   // released: the unit already attacks another member
+        TimedOut,       // released: kBossOpenMaxAfterOrderMs after the pull order
+    };
+
+    inline char const* ToString(BossOpen v)
+    {
+        switch (v)
+        {
+            case BossOpen::Off:            return "off";
+            case BossOpen::Hold:           return "hold";
+            case BossOpen::LeaderIsVictim: return "leader_victim";
+            case BossOpen::LeaderEngaged:  return "leader_engaged";
+            case BossOpen::MemberBeaten:   return "member_beaten";
+            case BossOpen::TimedOut:       return "timeout";
+        }
+        return "off";
+    }
+
+    inline BossOpen DecideBossOpen(BossOpenFacts const& f)
+    {
+        if (!f.enabled || !f.bossRow || !f.leaderAlive)
+            return BossOpen::Off;
+        switch (f.pull)
+        {
+            case PullState::Approaching:
+            case PullState::WaitingParty:
+            case PullState::WaitingPatrol:
+            case PullState::Marking:
+            case PullState::Initiating:
+            case PullState::Establishing:
+                break;
+            default:  // no pull, a pull that is made (Established) or failed: the class AI owns the fight
+                return BossOpen::Off;
+        }
+        if (f.leaderIsVictim)
+            return BossOpen::LeaderIsVictim;
+        if (f.msLeaderEngaged >= kBossOpenLeaderMs)
+            return BossOpen::LeaderEngaged;
+        if (f.memberIsVictim)
+            return BossOpen::MemberBeaten;
+        if (f.orderGiven && f.msSinceOrder >= kBossOpenMaxAfterOrderMs)
+            return BossOpen::TimedOut;
+        return BossOpen::Hold;
+    }
+
+    // What a held member's own AI asks at the moment it would attack: the controller's verdict is
+    // up to ~2 s old, so a unit that has a victim by now (the tank's, or anyone's) is not held.
+    inline bool BossOpenBlocksAttack(bool unitHeld, bool unitHasVictim)
+    {
+        return unitHeld && !unitHasVictim;
     }
 
     // While a stand row's unit cannot be attacked, the party fights its adds, not the pack: the unit

@@ -6102,6 +6102,154 @@ void TestStandMarkHold()
     Check(LivenessRepeatEvent("mark_hold") && !LivenessCountsEvent("mark_hold"), "the record is no progress of the session");
 }
 
+void TestTankOpensBoss()
+{
+    BossOpenFacts f;
+    f.enabled = true;
+    f.bossRow = true;
+    f.leaderAlive = true;
+    f.pull = PullState::Marking;
+    Check(DecideBossOpen(f) == BossOpen::Hold, "a boss row's pull before the order: the party is held");
+    for (PullState s : {PullState::Approaching, PullState::WaitingParty, PullState::WaitingPatrol, PullState::Initiating,
+                        PullState::Establishing})
+    {
+        f.pull = s;
+        Check(DecideBossOpen(f) == BossOpen::Hold, "held in every state of a pull that is under way");
+    }
+    for (PullState s : {PullState::None, PullState::Established, PullState::Failed})
+    {
+        f.pull = s;
+        Check(DecideBossOpen(f) == BossOpen::Off, "no hold without a pull, once the fight is made, or after a failed try");
+    }
+
+    // switched off, trash, a dead leader
+    f.pull = PullState::Initiating;
+    f.enabled = false;
+    Check(DecideBossOpen(f) == BossOpen::Off, "TankOpensBoss 0: nobody is held");
+    f.enabled = true;
+    f.bossRow = false;
+    Check(DecideBossOpen(f) == BossOpen::Off, "a pack that is no boss row: nobody is held");
+    f.bossRow = true;
+    f.leaderAlive = false;
+    Check(DecideBossOpen(f) == BossOpen::Off, "a dead leader opens nothing: the party is not held for it");
+    f.leaderAlive = true;
+
+    // the leader engages
+    f.leaderIsVictim = true;
+    Check(DecideBossOpen(f) == BossOpen::LeaderIsVictim, "the unit attacks the leader: released at once");
+    f.leaderIsVictim = false;
+    f.msLeaderEngaged = kBossOpenLeaderMs - 1;
+    Check(DecideBossOpen(f) == BossOpen::Hold, "the leader in combat with it for less than 2 s: still held");
+    f.msLeaderEngaged = kBossOpenLeaderMs;
+    Check(DecideBossOpen(f) == BossOpen::LeaderEngaged, "for 2 s: released");
+    f.msLeaderEngaged = 0;
+
+    // somebody else is beaten already
+    f.memberIsVictim = true;
+    Check(DecideBossOpen(f) == BossOpen::MemberBeaten, "a unit that beats another member is not waited for");
+    f.leaderIsVictim = true;
+    Check(DecideBossOpen(f) == BossOpen::LeaderIsVictim, "the leader as its victim is the better reason");
+    f.leaderIsVictim = f.memberIsVictim = false;
+
+    // the bound after the order
+    f.orderGiven = true;
+    f.msSinceOrder = kBossOpenMaxAfterOrderMs - 1;
+    Check(DecideBossOpen(f) == BossOpen::Hold, "just under 6 s after the order: still held");
+    f.msSinceOrder = kBossOpenMaxAfterOrderMs;
+    Check(DecideBossOpen(f) == BossOpen::TimedOut, "6 s after the order: released, a fight never waits longer");
+    f.pull = PullState::Establishing;
+    Check(DecideBossOpen(f) == BossOpen::TimedOut, "the same while the pull is being established");
+    f.orderGiven = false;
+    f.msSinceOrder = 100000;
+    f.pull = PullState::WaitingParty;
+    Check(DecideBossOpen(f) == BossOpen::Hold, "before the order the time counts for nothing: the party wait is the pull's own bound");
+
+    // what a member's AI asks
+    Check(BossOpenBlocksAttack(true, false), "held and nobody has the unit: the attack is not made");
+    Check(!BossOpenBlocksAttack(true, true), "the unit has a victim by now: the attack goes ahead");
+    Check(!BossOpenBlocksAttack(false, false), "a unit that is not held is attacked as always");
+    Check(std::string(ToString(BossOpen::LeaderIsVictim)) == "leader_victim" && std::string(ToString(BossOpen::TimedOut)) == "timeout" &&
+              std::string(ToString(BossOpen::MemberBeaten)) == "member_beaten" && std::string(ToString(BossOpen::LeaderEngaged)) == "leader_engaged",
+          "the reasons of a release are named");
+    Check(LivenessRepeatEvent("boss_open") && !LivenessCountsEvent("boss_open"), "the record is no progress of the session");
+}
+
+void TestBossFightTelemetry()
+{
+    // the sample cadence: the first pass that sees the boss, then every 10 s
+    Check(BossSampleDue(0, 123456), "no sample yet: the first one is due");
+    Check(!BossSampleDue(1000, 1000 + kBossSampleMs - 1), "9.999 s after the last sample: not due");
+    Check(BossSampleDue(1000, 1000 + kBossSampleMs), "10 s after it: due");
+    Check(BossSampleDue(4294967000u, 9704u), "the clock wraps: 10 s over the wrap is due");
+    Check(!BossSampleDue(4294967000u, 5000u), "and 5 s over the wrap is not");
+
+    // the angle and the sector from the boss's facing
+    constexpr float kPi = 3.14159265358979f;
+    Check(std::fabs(RelativeAngleDeg(0.0f)) < 0.01f, "straight ahead is 0");
+    Check(std::fabs(RelativeAngleDeg(kPi / 2) - 90.0f) < 0.01f, "a quarter turn is 90 (to the left)");
+    Check(std::fabs(RelativeAngleDeg(3 * kPi / 2) + 90.0f) < 0.01f, "three quarters of a turn is -90 (to the right)");
+    Check(std::fabs(std::fabs(RelativeAngleDeg(kPi)) - 180.0f) < 0.01f, "behind is 180 (either sign at the seam)");
+    Check(std::fabs(RelativeAngleDeg(2 * kPi - 0.1f) + 0.1f * 180.0f / kPi) < 0.01f, "just short of a full turn is just right of the front");
+    Check(std::fabs(RelativeAngleDeg(-kPi / 2) + 90.0f) < 0.01f, "negative angles are taken as they are");
+    Check(FacingSectorOf(0.0f) == FacingSector::Front && FacingSectorOf(-59.0f) == FacingSector::Front &&
+              FacingSectorOf(60.0f) == FacingSector::Front,
+          "within 60 degrees of the facing is the front, either side");
+    Check(FacingSectorOf(61.0f) == FacingSector::Side && FacingSectorOf(-90.0f) == FacingSector::Side &&
+              FacingSectorOf(120.0f) == FacingSector::Side,
+          "between 60 and 120 is the side");
+    Check(FacingSectorOf(121.0f) == FacingSector::Back && FacingSectorOf(180.0f) == FacingSector::Back &&
+              FacingSectorOf(-150.0f) == FacingSector::Back,
+          "beyond 120 is the back");
+    Check(std::string(ToString(FacingSector::Front)) == "front" && std::string(ToString(FacingSector::Side)) == "side" &&
+              std::string(ToString(FacingSector::Back)) == "back",
+          "the sectors are named");
+
+    // phases: nothing changed, then the changes in the order of the report
+    BossPhaseView a;
+    a.entry = 23954;
+    a.displayId = 21953;
+    a.attackable = true;
+    Check(DetectBossPhase(a, a) == BossPhaseChange::None, "a unit that looks as before has no phase change");
+    BossPhaseView b = a;
+    b.attackable = false;
+    Check(DetectBossPhase(a, b) == BossPhaseChange::Unattackable, "a unit that cannot be attacked now (feigned death) changes phase");
+    Check(DetectBossPhase(b, a) == BossPhaseChange::Attackable, "and one that can be again");
+    BossPhaseView c = b;
+    c.displayId = 26351;
+    Check(DetectBossPhase(b, c) == BossPhaseChange::Display, "a new model with the same entry and attackability: a transformation");
+    BossPhaseView d = a;
+    d.entry = 23980;
+    Check(DetectBossPhase(a, d) == BossPhaseChange::Entry, "a new entry is reported first");
+    d.attackable = false;
+    d.displayId = 26351;
+    Check(DetectBossPhase(a, d) == BossPhaseChange::Entry, "also when the rest changed with it");
+    BossPhaseView e = a;
+    e.attackable = false;
+    e.displayId = 26351;
+    Check(DetectBossPhase(a, e) == BossPhaseChange::Unattackable, "attackability before the model");
+    // the sequence of an Ingvar-like boss: feigns death, is brought back and morphs, can be attacked again
+    BossPhaseView seq = a;
+    int events = 0;
+    for (BossPhaseView const& next : {BossPhaseView{23954, 21953, false}, BossPhaseView{23954, 21953, false},
+                                      BossPhaseView{23954, 26351, false}, BossPhaseView{23954, 26351, true}})
+    {
+        if (DetectBossPhase(seq, next) != BossPhaseChange::None)
+            ++events;
+        seq = next;
+    }
+    Check(events == 3, "feign death, the model change and the return are three events; a pass with no change is none");
+    Check(std::string(ToString(BossPhaseChange::Entry)) == "entry_changed" &&
+              std::string(ToString(BossPhaseChange::Unattackable)) == "became_unattackable" &&
+              std::string(ToString(BossPhaseChange::Attackable)) == "became_attackable" &&
+              std::string(ToString(BossPhaseChange::Display)) == "display_changed",
+          "the changes are named");
+    Check(BossPhaseReportable(0) && BossPhaseReportable(kBossPhaseMaxEvents - 1) && !BossPhaseReportable(kBossPhaseMaxEvents),
+          "a unit that flickers is reported kBossPhaseMaxEvents times at most");
+    Check(LivenessRepeatEvent("boss_fight_sample") && !LivenessCountsEvent("boss_fight_sample") &&
+              LivenessRepeatEvent("boss_phase") && !LivenessCountsEvent("boss_phase"),
+          "neither record is progress of the session");
+}
+
 void TestEvadingUnits()
 {
     // the verdict on a unit
@@ -6916,6 +7064,8 @@ int main()
     TestFightOpener();
     TestFirstHit();
     TestStandMarkHold();
+    TestTankOpensBoss();
+    TestBossFightTelemetry();
     TestEvadingUnits();
     TestLivenessMove();
     TestSkipAfterWipe();
