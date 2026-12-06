@@ -17,4 +17,8 @@ the route table ships as a numbered pair:
 - `python3 tools/check_route_sql.py` must pass (CSV == base SQL). With database access,
   `--upgrade-from <rev> --mysql "<cmd>"` also proves that the base SQL of `<rev>` plus the new
   updates equals a fresh install; rollback files are not part of that path.
+- Every file replaces its dungeons' routes in one step (the new rows are staged first, then swapped in
+  inside one transaction). If loading a file stops with an error, the previous routes stay in place;
+  report the complete error text with the file name. `tools/check_route_sql.py` refuses a file that
+  does not have this form, and `tools/route_insert.py` writes it.
 - The worldserver reads the table at startup only: restart it after applying an update.

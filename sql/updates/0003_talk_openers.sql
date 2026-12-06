@@ -1,8 +1,11 @@
 -- Shadowfang Keep and Zul'Farrak: a door row names the creatures whose talk opens it (`opener=<entry>` in the
 -- note), so a talk step whose NPC is gone can be settled by the door being open.
 -- Replaces the Shadowfang Keep and Zul'Farrak routes.
-DELETE FROM `playerbots_dungeon_route` WHERE `lfg_id`=8;
-INSERT INTO `playerbots_dungeon_route` (`lfg_id`,`map_id`,`difficulty`,`name`,`wing`,`step`,`kind`,`boss`,`entry`,`x`,`y`,`z`,`note`) VALUES
+-- The new rows are staged first; the route is replaced in one transaction, and only when every staged row is there,
+-- so a load that fails leaves the previous routes in place.
+DROP TEMPORARY TABLE IF EXISTS `playerbots_dungeon_route_load`;
+CREATE TEMPORARY TABLE `playerbots_dungeon_route_load` LIKE `playerbots_dungeon_route`;
+INSERT INTO `playerbots_dungeon_route_load` (`lfg_id`,`map_id`,`difficulty`,`name`,`wing`,`step`,`kind`,`boss`,`entry`,`x`,`y`,`z`,`note`) VALUES
 (8,33,0,'Shadowfang Keep','-',1,'boss','Rethilgore',3914,-252.1,2123.1,81.2,''),
 (8,33,0,'Shadowfang Keep','-',2,'talk','Deathstalker Adamant',3849,-243.712,2113.72,81.2629,'Horde prisoner: \'Please unlock the courtyard door\' after Rethilgore'),
 (8,33,0,'Shadowfang Keep','-',3,'talk','Sorcerer Ashcrombe',3850,-240.904,2122.55,81.2629,'Alliance prisoner: \'Please unlock the courtyard door\' after Rethilgore'),
@@ -21,8 +24,7 @@ INSERT INTO `playerbots_dungeon_route` (`lfg_id`,`map_id`,`difficulty`,`name`,`w
 (8,33,0,'Shadowfang Keep','-',16,'boss','Fenrus the Devourer',4274,-135.6,2168.7,128.8,''),
 (8,33,0,'Shadowfang Keep','-',17,'boss','Wolf Master Nandos',3927,-120.7,2162,155.8,'kills opens Arugal\'s door'),
 (8,33,0,'Shadowfang Keep','-',18,'boss','Archmage Arugal',4275,-76.8,2152.4,155.8,'');
-DELETE FROM `playerbots_dungeon_route` WHERE `lfg_id`=24;
-INSERT INTO `playerbots_dungeon_route` (`lfg_id`,`map_id`,`difficulty`,`name`,`wing`,`step`,`kind`,`boss`,`entry`,`x`,`y`,`z`,`note`) VALUES
+INSERT INTO `playerbots_dungeon_route_load` (`lfg_id`,`map_id`,`difficulty`,`name`,`wing`,`step`,`kind`,`boss`,`entry`,`x`,`y`,`z`,`note`) VALUES
 (24,209,0,'Zul\'Farrak','-',1,'boss','Theka the Martyr',7272,1778,859.7,8.9,''),
 (24,209,0,'Zul\'Farrak','-',2,'boss','Antu\'sul',8127,1815.8,670.4,15,''),
 (24,209,0,'Zul\'Farrak','-',3,'boss','Witch Doctor Zum\'rah',7271,1912.2,1016.1,11.6,''),
@@ -37,3 +39,8 @@ INSERT INTO `playerbots_dungeon_route` (`lfg_id`,`map_id`,`difficulty`,`name`,`w
 (24,209,0,'Zul\'Farrak','-',12,'boss','Chief Ukorz Sandscalp',7267,1727.5,1017.3,54.9,'with Ruuzlu'),
 (24,209,0,'Zul\'Farrak','-',13,'optional','Hydromancer Velratha',7795,1698.2,1210.7,9.4,''),
 (24,209,0,'Zul\'Farrak','-',14,'optional','Gahz\'rilla',NULL,NULL,NULL,NULL,'Mallet summon');
+START TRANSACTION;
+DELETE FROM `playerbots_dungeon_route` WHERE `lfg_id` IN (8,24) AND (SELECT COUNT(*) FROM `playerbots_dungeon_route_load`) = 32;
+INSERT INTO `playerbots_dungeon_route` (`lfg_id`,`map_id`,`difficulty`,`name`,`wing`,`step`,`kind`,`boss`,`entry`,`x`,`y`,`z`,`note`) SELECT `lfg_id`,`map_id`,`difficulty`,`name`,`wing`,`step`,`kind`,`boss`,`entry`,`x`,`y`,`z`,`note` FROM `playerbots_dungeon_route_load` ORDER BY `id`;
+COMMIT;
+DROP TEMPORARY TABLE `playerbots_dungeon_route_load`;

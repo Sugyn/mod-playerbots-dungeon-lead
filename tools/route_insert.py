@@ -7,19 +7,20 @@ rows.tsv: kind<TAB>name<TAB>entry<TAB>x<TAB>y<TAB>z<TAB>note, one row per new st
 <update name>: NNNN_<topic>, the next free number in sql/updates (see sql/updates/README.md).
 Updates data/dungeon_routes.csv, data/routes.tsv, sql/playerbots_dungeon_route.sql and writes
 sql/updates/<update name>.sql (replaces the dungeon's route) plus
-sql/updates/<update name>.rollback.sql (puts the previous route back). Run tools/routes_md.py
-and tools/validate_routes.py afterwards.
+sql/updates/<update name>.rollback.sql (puts the previous route back); every SQL file is written in the
+staged, transactional form of tools/route_sql.py, so a failed load keeps the previous routes. Run
+tools/routes_md.py and tools/validate_routes.py afterwards.
 """
 import csv
 import io
 import os
 import sys
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import route_sql  # noqa: E402
+
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-
-
-def q(s):
-    return "'" + s.replace("\\", "\\\\").replace("'", "\\'") + "'"
+q = route_sql.q
 
 
 def num(v):
@@ -89,17 +90,14 @@ def main():
                 f"{num(r['entry'])},{num(r['x'])},{num(r['y'])},{num(r['z'])},{q(r['note'])})"
                 for r in sorted(rows, key=lambda r: int(r["step"]))]
 
-    def insert(vals):
-        return ("INSERT INTO `playerbots_dungeon_route` (`lfg_id`,`map_id`,`difficulty`,`name`,`wing`,`step`,`kind`,"
-                "`boss`,`entry`,`x`,`y`,`z`,`note`) VALUES\n" + ",\n".join(vals) + ";\n")
+    def script(vals):
+        return route_sql.NOTE + "\n" + route_sql.load_script([(None, int(lfg), vals)])
 
     vals = values(route)
-    delete = f"DELETE FROM `playerbots_dungeon_route` WHERE `lfg_id`={lfg};\n"
     with open(os.path.join(ROOT, "sql", "updates", update + ".sql"), "w") as f:
-        f.write("".join(f"-- {ln}\n" for ln in why.splitlines()) + f"-- Replaces the {name} route.\n" + delete
-                + insert(vals))
+        f.write("".join(f"-- {ln}\n" for ln in why.splitlines()) + f"-- Replaces the {name} route.\n" + script(vals))
     with open(os.path.join(ROOT, "sql", "updates", update + ".rollback.sql"), "w") as f:
-        f.write(f"-- Rollback of {update}: puts the previous {name} route back.\n" + delete + insert(values(previous)))
+        f.write(f"-- Rollback of {update}: puts the previous {name} route back.\n" + script(values(previous)))
 
     sql = os.path.join(ROOT, "sql", "playerbots_dungeon_route.sql")
     lines = open(sql).read().split("\n")
@@ -108,7 +106,7 @@ def main():
     newl = [v + "," for v in vals]
     newl[-1] = newl[-1][:-1] + end
     lines[idx[0]:idx[-1] + 1] = newl
-    open(sql, "w").write("\n".join(lines))
+    open(sql, "w").write(route_sql.with_guard_count("\n".join(lines)))
 
     tsv = os.path.join(ROOT, "data", "routes.tsv")
     lines = open(tsv).read().split("\n")

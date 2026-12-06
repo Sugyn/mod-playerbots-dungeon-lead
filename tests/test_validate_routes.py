@@ -266,7 +266,7 @@ class RouteSqlTest(unittest.TestCase):
 
 
 class TestColumnLengths(unittest.TestCase):
-    """A value longer than its column makes the base SQL fail after it has emptied the table."""
+    """A value longer than its column makes the route SQL fail to load."""
 
     def test_note_over_255_bytes_errors(self):
         long_row = "1,Test Dungeon,1,0,0,-,1,boss,Boss,100,1,2,3,spawn," + "n" * 256 + "\n"

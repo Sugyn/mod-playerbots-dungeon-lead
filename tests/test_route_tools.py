@@ -7,7 +7,8 @@ import unittest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
-from tools.check_route_sql import tsv_note_mismatches  # noqa: E402
+from tools import route_sql  # noqa: E402
+from tools.check_route_sql import form_problems, sql_files, tsv_note_mismatches  # noqa: E402
 from tools.route_insert import tsv_block  # noqa: E402
 
 
@@ -52,6 +53,72 @@ class TsvNoteCheck(unittest.TestCase):
     def test_a_line_without_a_csv_row_is_not_compared(self):
         self.assertEqual(self.check(["7\t-\t1\toptional\tGoblin\tanything"]), [])
 
+
+ROW_A = "(6,36,0,'Deadmines','-',1,'boss','Rhahk\\'Zor',644,-192.9,-448.2,54.4,'a; b -- c')"
+ROW_B = "(6,36,0,'Deadmines','-',2,'boss','Gilnid',1763,-177.4,-574.5,19.3,'')"
+ROW_C = "(24,209,0,'Zul\\'Farrak','-',1,'boss','Theka',7272,1778,859.7,8.9,'')"
+BASE_HEAD = ("-- header\nCREATE TABLE IF NOT EXISTS `playerbots_dungeon_route` (\n  `id` INT\n) ENGINE=InnoDB DEFAULT "
+             "CHARSET=utf8mb4;\n")
+
+
+class TransactionForm(unittest.TestCase):
+    """Every route SQL file stages its rows and replaces the route in one transaction, so a load that
+    fails keeps the previous routes."""
+
+    def update(self, groups=((None, 6, [ROW_A, ROW_B]),)):
+        return route_sql.load_script(list(groups))
+
+    def base(self):
+        return BASE_HEAD + route_sql.load_script([(None, None, [ROW_A, ROW_C])], whole_table=True)
+
+    def test_every_sql_file_of_the_repository_is_in_the_form(self):
+        self.assertGreater(len(sql_files()), 2)
+        self.assertEqual(form_problems(), [])
+
+    def test_written_scripts_pass_and_keep_their_rows(self):
+        sql = self.update([("first", 6, [ROW_A, ROW_B]), ("second", 24, [ROW_C])])
+        self.assertEqual(route_sql.form_problems(sql, False), [])
+        self.assertEqual(route_sql.parse_values(sql), route_sql.parse_values("VALUES " + ",".join([ROW_A, ROW_B, ROW_C])))
+        self.assertIn("`lfg_id` IN (6,24) AND", sql)
+        self.assertIn("= 3;", sql)
+        self.assertEqual(route_sql.form_problems(self.base(), True), [])
+
+    def test_the_old_delete_then_insert_form_is_refused(self):
+        old = ("DELETE FROM `playerbots_dungeon_route` WHERE `lfg_id`=6;\nINSERT INTO `playerbots_dungeon_route` "
+               f"({route_sql.COLUMN_LIST}) VALUES\n{ROW_A};\n")
+        self.assertTrue(route_sql.form_problems(old, False))
+        self.assertTrue(route_sql.form_problems(BASE_HEAD + "DELETE FROM `playerbots_dungeon_route`;\n" + old, True))
+
+    def test_a_missing_commit_or_start_is_refused(self):
+        sql = self.update()
+        self.assertTrue(route_sql.form_problems(sql.replace("COMMIT;\n", ""), False))
+        self.assertTrue(route_sql.form_problems(sql.replace("START TRANSACTION;\n", ""), False))
+
+    def test_a_guard_that_does_not_count_the_staged_rows_is_refused(self):
+        bad = self.update().replace("= 2;", "= 3;")
+        self.assertTrue(any("guard counts 3" in p for p in route_sql.form_problems(bad, False)))
+
+    def test_a_dungeon_that_is_not_staged_is_refused(self):
+        bad = self.update().replace("`lfg_id`=6 AND", "`lfg_id`=7 AND")
+        self.assertTrue(any("lfg_id" in p for p in route_sql.form_problems(bad, False)))
+
+    def test_an_update_may_not_empty_the_whole_table(self):
+        whole = route_sql.load_script([(None, 6, [ROW_A, ROW_B])], whole_table=True)
+        self.assertTrue(route_sql.form_problems(whole, False))
+
+    def test_a_myisam_table_is_refused(self):
+        bad = self.base().replace("InnoDB", "MyISAM")
+        self.assertTrue(any("InnoDB" in p for p in route_sql.form_problems(bad, True)))
+
+    def test_a_statement_after_the_script_is_refused(self):
+        self.assertTrue(route_sql.form_problems(self.update() + "DELETE FROM `playerbots_dungeon_route`;\n", False))
+
+    def test_semicolons_and_comment_marks_inside_quotes_do_not_split_statements(self):
+        self.assertEqual(route_sql.statements("INSERT 'a; -- b'; -- tail 'x\nCOMMIT;"), ["INSERT 'a; -- b'", "COMMIT"])
+
+    def test_guard_count_follows_the_staged_rows(self):
+        sql = route_sql.with_guard_count(self.update().replace("= 2;", "= 9;"))
+        self.assertEqual(route_sql.form_problems(sql, False), [])
 
 if __name__ == "__main__":
     unittest.main()

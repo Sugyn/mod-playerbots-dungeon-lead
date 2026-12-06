@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
 """Check that the route data agrees across its three places.
 
-  tools/check_route_sql.py                      CSV == sql/playerbots_dungeon_route.sql, and the notes
-                                                 of routes.tsv == the CSV's (offline)
+  tools/check_route_sql.py                      CSV == sql/playerbots_dungeon_route.sql, the notes
+                                                 of routes.tsv == the CSV's, and every route SQL file
+                                                 (base, updates, rollbacks) is in the staged
+                                                 transaction form of tools/route_sql.py (offline)
   tools/check_route_sql.py --upgrade-from REV --mysql "CMD"
                                                  also: fresh install == the base SQL of git REV
                                                  plus every sql/updates/NNNN_*.sql in name order,
@@ -18,11 +20,14 @@ import os
 import subprocess
 import sys
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import route_sql  # noqa: E402
+from route_sql import COLUMNS, parse_values  # noqa: E402,F401
+
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 CSV = os.path.join(ROOT, "data", "dungeon_routes.csv")
 BASE_SQL = os.path.join(ROOT, "sql", "playerbots_dungeon_route.sql")
 UPDATES = os.path.join(ROOT, "sql", "updates")
-COLUMNS = ("lfg_id", "map_id", "difficulty", "name", "wing", "step", "kind", "boss", "entry", "x", "y", "z", "note")
 
 
 def _num(v):
@@ -60,44 +65,23 @@ def tsv_note_mismatches(csv_path=CSV, tsv_path=os.path.join(ROOT, "data", "route
     return bad
 
 
-def parse_values(sql):
-    """The value tuples of the INSERT statements in `sql`, as lists of strings (None for NULL)."""
-    out, i, n = [], 0, len(sql)
-    while True:
-        i = sql.find("VALUES", i)
-        if i < 0:
-            return out
-        i += len("VALUES")
-        while i < n:
-            while i < n and sql[i] in " \t\r\n,":
-                i += 1
-            if i >= n or sql[i] != "(":
-                break
-            i += 1
-            vals, cur, quoted = [], "", False
-            while i < n:
-                c = sql[i]
-                if quoted:
-                    if c == "\\" and i + 1 < n:
-                        cur += sql[i + 1]
-                        i += 2
-                        continue
-                    if c == "'":
-                        quoted = False
-                    else:
-                        cur += c
-                elif c == "'":
-                    quoted = True
-                elif c in ",)":
-                    vals.append(None if cur.strip() == "NULL" else cur.strip())
-                    cur = ""
-                    if c == ")":
-                        i += 1
-                        break
-                else:
-                    cur += c
-                i += 1
-            out.append(vals)
+def sql_files():
+    """Every route SQL file of the repository: the base file, then the numbered updates and their rollbacks."""
+    out = [BASE_SQL]
+    for dirpath, _, names in sorted(os.walk(UPDATES)):
+        out += [os.path.join(dirpath, n) for n in sorted(names) if n.endswith(".sql")]
+    return out
+
+
+def form_problems(paths=None):
+    """(file, problem) for every route SQL file that does not use the staged, transactional form of
+    tools/route_sql.py, so that a load that fails keeps the previous routes."""
+    out = []
+    for path in paths or sql_files():
+        with open(path, encoding="utf-8") as f:
+            for problem in route_sql.form_problems(f.read(), path == BASE_SQL):
+                out.append((os.path.relpath(path, ROOT), problem))
+    return out
 
 
 def sql_rows(path=BASE_SQL):
@@ -157,6 +141,11 @@ def upgrade_check(rev, cmd):
 
 def main():
     ok = report("csv", csv_rows(), "base_sql", sql_rows())
+    problems = form_problems()
+    for path, problem in problems[:20]:
+        print(f"  {path}: {problem}")
+    print(f"{len(sql_files())} route SQL files, {len(problems)} not in the transaction form")
+    ok = ok and not problems
     bad = tsv_note_mismatches()
     for lfg, step, boss, tsv_note, csv_note in bad[:20]:
         print(f"  routes.tsv note differs from the CSV: lfg {lfg} step {step} {boss}: {tsv_note!r} != {csv_note!r}")

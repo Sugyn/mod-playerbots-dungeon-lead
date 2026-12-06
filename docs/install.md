@@ -196,6 +196,14 @@ Windows it is part of the MySQL installation, in its `bin` folder. Three ways to
 - **A graphical database tool** (for example HeidiSQL): open the file
   `sql/playerbots_dungeon_route.sql`, choose the database `acore_playerbots` and run it.
 
+The file replaces the route table in one step. If loading stops with an error, the previous routes stay
+in place (in the "MySQL Command Line Client" type `ROLLBACK;` after the error; in a graphical tool
+check that `SELECT COUNT(*) FROM playerbots_dungeon_route;` is not 0). Report the complete error text,
+including the line number, the version of the module and your MySQL or MariaDB version. The file
+uses a temporary table, so the database user needs the `CREATE TEMPORARY TABLES` right; the usual
+AzerothCore user with all rights on `acore_playerbots` has it. Without it, loading stops with an
+access error and the previous routes stay.
+
 ## Check the mmaps
 
 Bots find their way with mmaps. The tool that makes them is `mmaps_generator`, part of AzerothCore's
@@ -268,6 +276,7 @@ work in it, so read the version from `CHANGELOG.md` (the top entry with a date).
 5. Build and install again (see Build or Docker above).
 6. Reload the route table. The simplest and safe way is to load the base file again with the same
    command as for the install. It always holds the complete table, with every earlier change, and it
-   empties and fills only the table `playerbots_dungeon_route`. (Loading only the numbered files in
+   replaces only the table `playerbots_dungeon_route`, in one step: if loading stops with an error,
+   the previous routes stay. (Loading only the numbered files in
    `sql/updates` that you do not have yet is possible too, see its README, but needs bookkeeping.)
 7. Start the worldserver. With Docker: `docker restart ac-worldserver`.

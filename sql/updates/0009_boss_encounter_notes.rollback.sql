@@ -1,7 +1,10 @@
 -- Rollback of 0009_boss_encounter_notes: puts the previous Deadmines, Scarlet Monastery Cathedral and Zul'Farrak routes back.
+-- The new rows are staged first; the route is replaced in one transaction, and only when every staged row is there,
+-- so a load that fails leaves the previous routes in place.
+DROP TEMPORARY TABLE IF EXISTS `playerbots_dungeon_route_load`;
+CREATE TEMPORARY TABLE `playerbots_dungeon_route_load` LIKE `playerbots_dungeon_route`;
 -- Deadmines
-DELETE FROM `playerbots_dungeon_route` WHERE `lfg_id`=6;
-INSERT INTO `playerbots_dungeon_route` (`lfg_id`,`map_id`,`difficulty`,`name`,`wing`,`step`,`kind`,`boss`,`entry`,`x`,`y`,`z`,`note`) VALUES
+INSERT INTO `playerbots_dungeon_route_load` (`lfg_id`,`map_id`,`difficulty`,`name`,`wing`,`step`,`kind`,`boss`,`entry`,`x`,`y`,`z`,`note`) VALUES
 (6,36,0,'Deadmines','-',1,'boss','Rhahk\'Zor',644,-192.9,-448.2,54.4,''),
 (6,36,0,'Deadmines','-',2,'boss','Sneed\'s Shredder',642,-289.5,-513,49.7,'Sneed pops out after shredder dies (script)'),
 (6,36,0,'Deadmines','-',3,'optional','Goblin Craftsman',1731,-183.2,-564.6,51.2,'goblin foundry: the ramp\'s goblins are pulled one by one before Gilnid, or they join him'),
@@ -26,8 +29,7 @@ INSERT INTO `playerbots_dungeon_route` (`lfg_id`,`map_id`,`difficulty`,`name`,`w
 (6,36,0,'Deadmines','-',22,'optional','Cookie',645,-67.6,-853.7,17.1,'after VanCleef');
 
 -- Scarlet Monastery - Cathedral
-DELETE FROM `playerbots_dungeon_route` WHERE `lfg_id`=164;
-INSERT INTO `playerbots_dungeon_route` (`lfg_id`,`map_id`,`difficulty`,`name`,`wing`,`step`,`kind`,`boss`,`entry`,`x`,`y`,`z`,`note`) VALUES
+INSERT INTO `playerbots_dungeon_route_load` (`lfg_id`,`map_id`,`difficulty`,`name`,`wing`,`step`,`kind`,`boss`,`entry`,`x`,`y`,`z`,`note`) VALUES
 (164,189,0,'Scarlet Monastery - Cathedral','Cathedral',1,'optional','Scarlet Centurion',4301,1061.5,1386,30,'nave entrance: south pair'),
 (164,189,0,'Scarlet Monastery - Cathedral','Cathedral',2,'optional','Scarlet Centurion',4301,1061.5,1410.5,30,'nave entrance: north pair'),
 (164,189,0,'Scarlet Monastery - Cathedral','Cathedral',3,'optional','Scarlet Champion',4302,1087,1392,30,'nave west: central group'),
@@ -40,8 +42,7 @@ INSERT INTO `playerbots_dungeon_route` (`lfg_id`,`map_id`,`difficulty`,`name`,`w
 (164,189,0,'Scarlet Monastery - Cathedral','Cathedral',10,'event','High Inquisitor Whitemane',3977,1202.1,1399.1,29.1,'enters + resurrects Mograine (scripted)');
 
 -- Zul'Farrak
-DELETE FROM `playerbots_dungeon_route` WHERE `lfg_id`=24;
-INSERT INTO `playerbots_dungeon_route` (`lfg_id`,`map_id`,`difficulty`,`name`,`wing`,`step`,`kind`,`boss`,`entry`,`x`,`y`,`z`,`note`) VALUES
+INSERT INTO `playerbots_dungeon_route_load` (`lfg_id`,`map_id`,`difficulty`,`name`,`wing`,`step`,`kind`,`boss`,`entry`,`x`,`y`,`z`,`note`) VALUES
 (24,209,0,'Zul\'Farrak','-',1,'boss','Theka the Martyr',7272,1778,859.7,8.9,''),
 (24,209,0,'Zul\'Farrak','-',2,'boss','Antu\'sul',8127,1815.8,670.4,15,''),
 (24,209,0,'Zul\'Farrak','-',3,'boss','Witch Doctor Zum\'rah',7271,1912.2,1016.1,11.6,''),
@@ -56,3 +57,8 @@ INSERT INTO `playerbots_dungeon_route` (`lfg_id`,`map_id`,`difficulty`,`name`,`w
 (24,209,0,'Zul\'Farrak','-',12,'boss','Chief Ukorz Sandscalp',7267,1727.5,1017.3,54.9,'with Ruuzlu'),
 (24,209,0,'Zul\'Farrak','-',13,'optional','Hydromancer Velratha',7795,1698.2,1210.7,9.4,''),
 (24,209,0,'Zul\'Farrak','-',14,'optional','Gahz\'rilla',NULL,NULL,NULL,NULL,'Mallet summon');
+START TRANSACTION;
+DELETE FROM `playerbots_dungeon_route` WHERE `lfg_id` IN (6,24,164) AND (SELECT COUNT(*) FROM `playerbots_dungeon_route_load`) = 46;
+INSERT INTO `playerbots_dungeon_route` (`lfg_id`,`map_id`,`difficulty`,`name`,`wing`,`step`,`kind`,`boss`,`entry`,`x`,`y`,`z`,`note`) SELECT `lfg_id`,`map_id`,`difficulty`,`name`,`wing`,`step`,`kind`,`boss`,`entry`,`x`,`y`,`z`,`note` FROM `playerbots_dungeon_route_load` ORDER BY `id`;
+COMMIT;
+DROP TEMPORARY TABLE `playerbots_dungeon_route_load`;

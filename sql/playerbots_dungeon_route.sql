@@ -14,8 +14,11 @@ CREATE TABLE IF NOT EXISTS `playerbots_dungeon_route` (
   `note` VARCHAR(255) NULL,
   PRIMARY KEY (`id`), UNIQUE KEY `lfg_step` (`lfg_id`,`step`), KEY `map` (`map_id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
-DELETE FROM `playerbots_dungeon_route`;
-INSERT INTO `playerbots_dungeon_route` (`lfg_id`,`map_id`,`difficulty`,`name`,`wing`,`step`,`kind`,`boss`,`entry`,`x`,`y`,`z`,`note`) VALUES
+-- The new rows are staged first; the route is replaced in one transaction, and only when every staged row is there,
+-- so a load that fails leaves the previous routes in place.
+DROP TEMPORARY TABLE IF EXISTS `playerbots_dungeon_route_load`;
+CREATE TEMPORARY TABLE `playerbots_dungeon_route_load` LIKE `playerbots_dungeon_route`;
+INSERT INTO `playerbots_dungeon_route_load` (`lfg_id`,`map_id`,`difficulty`,`name`,`wing`,`step`,`kind`,`boss`,`entry`,`x`,`y`,`z`,`note`) VALUES
 (4,389,0,'Ragefire Chasm','-',1,'boss','Oggleflint',11517,-147.5,38.7,-38.8,''),
 (4,389,0,'Ragefire Chasm','-',2,'boss','Taragaman the Hungerer',11520,-244.7,150.1,-18.7,''),
 (4,389,0,'Ragefire Chasm','-',3,'boss','Jergosh the Invoker',11518,-376.8,209.2,-21.8,''),
@@ -529,3 +532,8 @@ INSERT INTO `playerbots_dungeon_route` (`lfg_id`,`map_id`,`difficulty`,`name`,`w
 (254,658,1,'Pit of Saron','-',3,'event','Tunnel gauntlet',NULL,NULL,NULL,NULL,'cave-in, run through'),
 (254,658,1,'Pit of Saron','-',4,'boss','Scourgelord Tyrannus',36794,522.3,226.4,548,'with Rimefang'),
 (256,668,1,'Halls of Reflection','-',1,'skip','Halls of Reflection',NULL,NULL,NULL,NULL,'event dungeon: 10 waves, Falric(5) / Marwyn(10), Lich King escape');
+START TRANSACTION;
+DELETE FROM `playerbots_dungeon_route` WHERE (SELECT COUNT(*) FROM `playerbots_dungeon_route_load`) = 513;
+INSERT INTO `playerbots_dungeon_route` (`lfg_id`,`map_id`,`difficulty`,`name`,`wing`,`step`,`kind`,`boss`,`entry`,`x`,`y`,`z`,`note`) SELECT `lfg_id`,`map_id`,`difficulty`,`name`,`wing`,`step`,`kind`,`boss`,`entry`,`x`,`y`,`z`,`note` FROM `playerbots_dungeon_route_load` ORDER BY `id`;
+COMMIT;
+DROP TEMPORARY TABLE `playerbots_dungeon_route_load`;

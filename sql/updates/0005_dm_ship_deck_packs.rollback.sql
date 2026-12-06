@@ -1,6 +1,9 @@
 -- Rollback of 0005_dm_ship_deck_packs: puts the previous Deadmines route back.
-DELETE FROM `playerbots_dungeon_route` WHERE `lfg_id`=6;
-INSERT INTO `playerbots_dungeon_route` (`lfg_id`,`map_id`,`difficulty`,`name`,`wing`,`step`,`kind`,`boss`,`entry`,`x`,`y`,`z`,`note`) VALUES
+-- The new rows are staged first; the route is replaced in one transaction, and only when every staged row is there,
+-- so a load that fails leaves the previous routes in place.
+DROP TEMPORARY TABLE IF EXISTS `playerbots_dungeon_route_load`;
+CREATE TEMPORARY TABLE `playerbots_dungeon_route_load` LIKE `playerbots_dungeon_route`;
+INSERT INTO `playerbots_dungeon_route_load` (`lfg_id`,`map_id`,`difficulty`,`name`,`wing`,`step`,`kind`,`boss`,`entry`,`x`,`y`,`z`,`note`) VALUES
 (6,36,0,'Deadmines','-',1,'boss','Rhahk\'Zor',644,-192.9,-448.2,54.4,''),
 (6,36,0,'Deadmines','-',2,'boss','Sneed\'s Shredder',642,-289.5,-513,49.7,'Sneed pops out after shredder dies (script)'),
 (6,36,0,'Deadmines','-',3,'optional','Goblin Craftsman',1731,-183.2,-564.6,51.2,'goblin foundry: the ramp\'s goblins are pulled one by one before Gilnid, or they join him'),
@@ -20,3 +23,8 @@ INSERT INTO `playerbots_dungeon_route` (`lfg_id`,`map_id`,`difficulty`,`name`,`w
 (6,36,0,'Deadmines','-',17,'boss','Captain Greenskin',647,-59.6,-820.1,41.6,'on ship'),
 (6,36,0,'Deadmines','-',18,'boss','Edwin VanCleef',639,-87.4,-819.9,39.3,'cabin; adds'),
 (6,36,0,'Deadmines','-',19,'optional','Cookie',645,-67.6,-853.7,17.1,'after VanCleef');
+START TRANSACTION;
+DELETE FROM `playerbots_dungeon_route` WHERE `lfg_id`=6 AND (SELECT COUNT(*) FROM `playerbots_dungeon_route_load`) = 19;
+INSERT INTO `playerbots_dungeon_route` (`lfg_id`,`map_id`,`difficulty`,`name`,`wing`,`step`,`kind`,`boss`,`entry`,`x`,`y`,`z`,`note`) SELECT `lfg_id`,`map_id`,`difficulty`,`name`,`wing`,`step`,`kind`,`boss`,`entry`,`x`,`y`,`z`,`note` FROM `playerbots_dungeon_route_load` ORDER BY `id`;
+COMMIT;
+DROP TEMPORARY TABLE `playerbots_dungeon_route_load`;
