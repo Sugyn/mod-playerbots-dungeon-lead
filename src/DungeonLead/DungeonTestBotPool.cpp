@@ -34,6 +34,11 @@
 #include "RandomPlayerbotMgr.h"
 #include "Timer.h"
 
+// the kernel mirrors two dungeon finder types; keep them tied to the core enum
+static_assert(DungeonLeadKernel::kLfgTypeDungeon == uint32(lfg::LFG_TYPE_DUNGEON) &&
+                  DungeonLeadKernel::kLfgTypeHeroic == uint32(lfg::LFG_TYPE_HEROIC),
+              "dungeon finder types differ from the core");
+
 #include <algorithm>
 #include <map>
 #include <set>

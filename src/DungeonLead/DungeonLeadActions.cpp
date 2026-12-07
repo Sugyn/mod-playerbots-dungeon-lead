@@ -3394,11 +3394,14 @@ bool DungeonLead::StartSession(PlayerbotAI* botAI, Group* group, DungeonLeadSess
     // read here, whatever was set on the group, since the core falls back to a lower difficulty when
     // a map has no data for the requested one. Nothing was applied to the party yet, so ending the
     // run here leaves it as it was; the run's record says why. Never run the wrong mode.
-    if (Map const* map = bot->GetMap();
-        DungeonLeadKernel::VerifyDungeonDifficulty(expectedDifficulty, map ? uint32(map->GetDifficulty()) : 0) ==
-        DungeonLeadKernel::DifficultyVerdict::Mismatch)
+    // only a session that asked for a difficulty reads the map; an unreadable map cannot be verified
+    // and does not start either
+    Map const* diffMap = expectedDifficulty != DungeonLeadKernel::kNoExpectedDifficulty ? bot->FindMap() : nullptr;
+    uint32 const actual = diffMap ? uint32(diffMap->GetDifficulty()) : 0xFFu;
+    if (expectedDifficulty != DungeonLeadKernel::kNoExpectedDifficulty &&
+        (!diffMap || DungeonLeadKernel::VerifyDungeonDifficulty(expectedDifficulty, actual) ==
+                         DungeonLeadKernel::DifficultyVerdict::Mismatch))
     {
-        uint32 const actual = uint32(map->GetDifficulty());
         DungeonLeadState& st = sDungeonRouteMgr.State(bot->GetGUID());
         LOG_ERROR("playerbots.dungeonlead",
                   "[DungeonLead] {} lfg {} was asked for {} but map {} instance {} runs on {} - not starting (run={})",
