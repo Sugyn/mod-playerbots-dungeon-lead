@@ -519,6 +519,7 @@ char const* ToString(DungeonFailureReason v)
         case DungeonFailureReason::SessionStalled:    return "session_stalled";
         case DungeonFailureReason::LeaderDisconnected: return "leader_disconnected";
         case DungeonFailureReason::StragglerLimit:    return "straggler_limit";
+        case DungeonFailureReason::RecoveryTimeout:   return "recovery_timeout";
     }
     return "unknown";
 }

@@ -118,7 +118,9 @@ to a hostile creature it sees, chosen by its distance to the nearest member of t
 from the leader. Such a pull is taken only when the target is within the pull range of the leader (`PullRange` bounds these
 pulls as well as the route's own), and not while the step is a talk step whose NPC stands within 45 yards of the leader:
 the party waits for the NPC there, and an event that runs on the instance's clock (Zul'Farrak's crew leaves 156 seconds
-after its last wave) must not lose that time to the stragglers of the area. A creature that already beats the leader or a
+after its last wave) must not lose that time to the stragglers of the area. While the current step names a stand spot
+(see "Stand spot") the leader pulls nothing by itself at all, at the spot or on the way to it (`why` `stand_spot`): the step's
+fight is opened by the pull controller from the spot. A creature that already beats the leader or a
 player of its group is no pull and is never held back. A creature in evade mode is no target for a pull either (the leader's own pull,
 the pull controller's target and the target plan's candidates all skip it while it evades), and one that went into evade mode right
 after the party engaged it - the core's evade hook notes it, the guard pass writes `unit_evaded` once per unit and fight - is left
@@ -127,6 +129,13 @@ Keep's Dragonflayer Forge Masters evade on engage unless the one before them was
 pull controller takes the pack's next live member when its first choice evades and waits while all of them do; a step whose pack
 keeps evading ends through the existing limits - the pull attempts and the pack resets, the step's walking limit - not through a
 rule of its own. The route's own packs are pulled by the pull controller.
+
+Before a pull the target plan takes every hostile within 20 yards of the row's lead, and a boss ranks first. A boss that
+stands near a pack is therefore left out of the scan of every row that is not a boss row: a creature the module ranks as a
+boss, or the entry of a boss row of the route, is no pull target, no mark and no plan candidate for a pack row, so the pull
+controller takes the pack's own members instead (Azjol-Nerub's Krik'thir stands 18 yards from the watcher group before him).
+It stays in the scan when the row is about that very creature (an event or stand-spot row on its entry) and when it already
+fights the party. Boss rows and the fight scan, once the leader is in combat, are unchanged.
 
 A pull waits for patrols to pass and for the party to stand still, each
 wait bounded. A fight that does not start, or a pack
@@ -205,6 +214,10 @@ of the row). Without the token nothing changes. With it:
   fights of the unit's adds, not of its pack: a lull between waves (the combat flag is dropped after
   `kStaleCombatMs`, 20 s) does not count as the pack resetting (`kMaxPackResets`), however often it
   repeats;
+- the leader's own pulls (the grind strategy's "attack anything") are held for the whole step, at the spot and on the way to it
+  (`pull_gate` `why` `stand_spot`), so a creature the leader sees on its way, the row's unit included, does not open the fight
+  from where the leader happens to stand; a creature that already attacks the party is still engaged. The pull controller's
+  pull from the spot is not affected;
 - the pull has no melee fallback. A pull from a stand spot is the ranged pull (`pull rti target`) only;
   when the order is refused, or `RangedPull` is off, the try fails (`order=refused`) and the pull
   controller's retry rounds follow, then the objective policy. An `attack rti target` would send the tank
@@ -256,6 +269,16 @@ from its first such fight): the party waits for the member in a recovery. Each b
 course and ends the run as `straggler_limit`, not as a missing player. The leader's
 own death is `WipeRecovery`. The route resumes after the last checkpoint confirmed
 safe, so nothing that was only passed over stays skipped because of a wipe.
+
+A recovery that is open when a fight begins is not charged the fight: its clocks (the reason's window and the
+episode cap of two full windows) start over on the first pass after the fight ends, and its step with them
+(`recovery_clock_restart`), so a fight of several minutes cannot use up the windows of a wait that began before it, and
+the reason seen after the fight - another one, such as a healer low on mana after a boss - gets its own full windows
+(a straggler's recovery that was still open when Novos's fight began, 230 seconds long, used to end the run 8 seconds
+after the boss died). The episode cap stays shared across a change of reason, on purpose: it bounds a party that flaps
+between reasons (a straggler, a drink, a straggler again) as one problem; it measures the time spent waiting, not
+fighting. A run that ends because a recovery ran out is `player_missing` only when the reason concerns the session's
+player (`master_unavailable`, `master_too_far`, or a member that is no bot); a bot's reason ends it as `recovery_timeout`.
 
 A session a player started waits for that player instead of running the recovery windows
 (`RecoveryTimeoutSeconds`, `RecoveryEscalationSeconds`) out: while the player is dead, offline or

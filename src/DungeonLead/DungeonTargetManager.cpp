@@ -82,6 +82,33 @@ namespace
         return c->IsDungeonBoss() || (ct && ct->rank == CREATURE_ELITE_WORLDBOSS);
     }
 
+    // The entry is the boss of one of the route's boss rows.
+    bool IsRouteBossEntry(DungeonRoute const* route, uint32 entry)
+    {
+        if (!route)
+            return false;
+        for (DungeonRouteStep const& step : route->steps)
+            if (step.entry == entry && step.NodeType() == DungeonRouteNodeType::Boss)
+                return true;
+        return false;
+    }
+
+    // In combat and attacking the party: its victim is a member, or a member's attacker list has it.
+    bool FightsParty(Group* group, Creature* c)
+    {
+        if (!c->IsInCombat())
+            return false;
+        Unit* victim = c->GetVictim();
+        Player* victimPlayer = victim ? victim->ToPlayer() : nullptr;
+        if (victimPlayer && group->IsMember(victimPlayer->GetGUID()))
+            return true;
+        for (GroupReference* ref = group->GetFirstMember(); ref; ref = ref->next())
+            if (Player* m = ref->GetSource())
+                if (m->GetMap() == c->GetMap() && m->getAttackers().count(c))
+                    return true;
+        return false;
+    }
+
     std::string NameOf(PlayerbotAI* botAI, ObjectGuid guid)
     {
         Unit* u = guid.IsEmpty() ? nullptr : botAI->GetUnit(guid);
@@ -120,6 +147,8 @@ bool DungeonTargetManager::Update(PlayerbotAI* botAI)
     bool const inCombat = DungeonPartyState::LeaderFightsEnemy(bot);
     bool haveAnchor = false;
     float ax = 0.f, ay = 0.f, az = 0.f;
+    DungeonRoute const* const route = st.lfgId ? sDungeonRouteMgr.GetByLfgId(st.lfgId) : nullptr;
+    DungeonPack pack;  // the row being pulled (before a pull only)
     if (inCombat)
     {
         // The fight's own anchor (where it began, or the boss's spot), so the candidate area does
@@ -129,9 +158,9 @@ bool DungeonTargetManager::Update(PlayerbotAI* botAI)
         ay = st.anchorSet ? st.anchorY : bot->GetPositionY();
         az = st.anchorSet ? st.anchorZ : bot->GetPositionZ();
     }
-    else if (DungeonRoute const* route = st.lfgId ? sDungeonRouteMgr.GetByLfgId(st.lfgId) : nullptr)
+    else if (route)
     {
-        DungeonPack const pack = DungeonPacks::ForStep(*route, st.stepIndex, st.spotIndex);
+        pack = DungeonPacks::ForStep(*route, st.stepIndex, st.spotIndex);
         if (pack.Pulled())
             if (Creature* lead = DungeonPacks::Observe(bot, pack, st.instanceId).firstAlive)
             {
@@ -195,8 +224,20 @@ bool DungeonTargetManager::Update(PlayerbotAI* botAI)
                 if (!DungeonLeadKernel::IsFightCandidate(ff, radius, leash, sDungeonLeadConfig.dungeonLeadPickupRadius))
                     continue;
             }
-            else if (d > radius)
-                continue;
+            else
+            {
+                if (d > radius)
+                    continue;
+                // a boss standing near a pack row is not that row's to pull or mark
+                DungeonLeadKernel::BossScanFacts bf;
+                bf.boss = IsBoss(c) || IsRouteBossEntry(route, c->GetEntry());
+                bf.bossRow = pack.bossPack;
+                bf.ownEntry = std::find(pack.expectedEntries.begin(), pack.expectedEntries.end(), c->GetEntry()) !=
+                              pack.expectedEntries.end();
+                bf.engagedWithParty = bf.boss && FightsParty(group, c);
+                if (DungeonLeadKernel::BossOutOfPackScan(bf))
+                    continue;
+            }
             DungeonLeadKernel::TargetCandidate t;
             t.id = guids.size() + 1;
             t.boss = IsBoss(c);

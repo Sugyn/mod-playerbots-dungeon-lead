@@ -1272,7 +1272,8 @@ namespace DungeonLeadKernel
                event == "combat_unit_joined" || event == "mob_fleeing" || event == "cc_outcome" ||
                event == "cc_landed" || event == "cc_released" ||
                event == "dead_member_state" || event == "strategy_restored" || event == "pull_gate" ||
-               event == "boss_state" || event == "boss_state_conflict" || event == "unit_evaded";
+               event == "boss_state" || event == "boss_state_conflict" || event == "unit_evaded" ||
+               event == "recovery_clock_restart" || event == "fight_opener";
     }
     // Events that say nothing has moved on do not count as progress: diagnostics, position samples
     // and path decisions of a leader that stands (or re-paths) in place, the player's comings and
@@ -2148,6 +2149,12 @@ namespace DungeonLeadKernel
     // the party waits for the NPC there. A creature that already attacks the party is no pull: the
     // tank engages it wherever it is, the gate never holds that. The route's own packs are pulled by
     // the pull controller.
+    //
+    // While the current step names a stand spot (`stand=` in the note) the leader pulls nothing by
+    // itself either: the fight of that step is opened from the spot, by the pull controller's pull,
+    // and a creature the leader picks on the way (Novos from 6-10 yd instead of from the spot 27 yd
+    // away) opens it from where the leader happens to stand - in the unit's field. This holds for
+    // the whole step, at the spot and before it; a creature that attacks the party is still engaged.
     constexpr float kTalkNpcHoldYd = 45.0f;
 
     enum class OwnPull : uint8_t
@@ -2157,6 +2164,7 @@ namespace DungeonLeadKernel
         TalkNpc,  // the party is at the NPC of a talk step
         Evading,  // the target is in evade mode right now
         LeftOut,  // the target went into evade mode right after the party engaged it, a short while ago
+        StandSpot,  // the current step names a stand spot: its fight is opened from the spot, not by the leader's own pull
     };
 
     inline char const* ToString(OwnPull p)
@@ -2168,6 +2176,7 @@ namespace DungeonLeadKernel
             case OwnPull::TalkNpc: return "talk_npc";
             case OwnPull::Evading: return "evading";
             case OwnPull::LeftOut: return "evaded";
+            case OwnPull::StandSpot: return "stand_spot";
         }
         return "unknown";
     }
@@ -2177,6 +2186,7 @@ namespace DungeonLeadKernel
         float targetYd = -1.0f;      // the chosen target's distance from the leader, -1 = no target
         float reachYd = 0.0f;        // how far an opportunistic pull may reach (the pull range)
         bool talkNpcNear = false;    // the step is a talk step and its NPC is alive within kTalkNpcHoldYd
+        bool standStep = false;      // the current step names a stand spot (ParseStandNote), reached or not
         bool attacksParty = false;   // the target's victim is the leader or a player of its group
         EvadeVerdict evade = EvadeVerdict::Fine;  // JudgeEvade of the target
     };
@@ -2191,6 +2201,8 @@ namespace DungeonLeadKernel
             return OwnPull::LeftOut;
         if (f.talkNpcNear)
             return OwnPull::TalkNpc;
+        if (f.standStep)
+            return OwnPull::StandSpot;
         return f.targetYd > f.reachYd ? OwnPull::TooFar : OwnPull::Allowed;
     }
 
@@ -2881,6 +2893,60 @@ namespace DungeonLeadKernel
         return int32_t(std::min(100.0f, std::max(0.0f, pct)));
     }
 
+    // Who opened a fight, for the fight_opener record: read on the pass that sees the fight's first
+    // unit attack a member, so it is the member that is engaged with that unit then, not a measured
+    // "first hit" (the pass is ~2 s wide). Ranked: a member that attacks the unit and is in combat with
+    // it, then one that is only in combat with it (a healer, a caster between casts), then one the
+    // unit attacks without being in combat with it by the combat manager's books; among equals the
+    // nearest to the unit (the one that walked up to it or was reached by it), then the first in the
+    // group's order. -1 = nobody qualifies.
+    struct OpenerFact
+    {
+        bool alive = false;
+        bool inCombatWithUnit = false;  // Unit::IsInCombatWith(the fight's first unit)
+        bool attacksUnit = false;       // the member's victim is that unit
+        bool unitAttacksIt = false;     // the unit's victim is the member
+        float distToUnit = 0.0f;
+    };
+
+    inline int OpenerRank(OpenerFact const& m)
+    {
+        if (!m.alive)
+            return 0;
+        if (m.attacksUnit && m.inCombatWithUnit)
+            return 3;
+        if (m.inCombatWithUnit)
+            return 2;
+        return m.unitAttacksIt ? 1 : 0;
+    }
+
+    inline int PickFightOpener(std::vector<OpenerFact> const& members)
+    {
+        int best = -1, bestRank = 0;
+        for (size_t i = 0; i < members.size(); ++i)
+        {
+            int const rank = OpenerRank(members[i]);
+            if (rank == 0)
+                continue;
+            if (best < 0 || rank > bestRank || (rank == bestRank && members[i].distToUnit < members[size_t(best)].distToUnit))
+            {
+                best = int(i);
+                bestRank = rank;
+            }
+        }
+        return best;
+    }
+
+    // How many members are engaged with the unit by the same books as the pick: the pick is one of
+    // several when this is above 1.
+    inline uint32_t OpenerCandidates(std::vector<OpenerFact> const& members)
+    {
+        uint32_t n = 0;
+        for (OpenerFact const& m : members)
+            n += OpenerRank(m) > 0 ? 1u : 0u;
+        return n;
+    }
+
     inline FightVitals SummarizeFightVitals(std::vector<VitalsFact> const& members)
     {
         FightVitals v;
@@ -3121,6 +3187,12 @@ namespace DungeonLeadKernel
     inline bool StandReached(bool hasStand, float leaderDistToStand, float configuredArriveYd)
     {
         return !hasStand || leaderDistToStand <= StandArriveYd(configuredArriveYd);
+    }
+
+    // Whether the leader stands on the current step's stand spot (false for a step without one).
+    inline bool LeaderOnStandSpot(bool hasStand, float leaderDistToStand, float configuredArriveYd)
+    {
+        return hasStand && StandReached(hasStand, leaderDistToStand, configuredArriveYd);
     }
 
     // Whether players can attack a unit right now: not NON_ATTACKABLE, not NOT_SELECTABLE and not
@@ -3603,6 +3675,25 @@ namespace DungeonLeadKernel
         }
     };
 
+    // Before a pull, the target plan takes every hostile within the pack radius of the row's lead, and
+    // a boss ranks first: a boss that stands near a pack (Azjol-Nerub's Krik'thir, 18 yards from the
+    // group before him) would become the pull target and the first mark of a row that is not his. A
+    // boss is left out of the scan of a row that is not a boss row, unless the row is about that very
+    // creature (an event row or a stand-spot row on a boss's own entry) or it already fights the
+    // party (then it belongs to the fight whatever the row). Boss rows are unchanged.
+    struct BossScanFacts
+    {
+        bool boss = false;              // the module ranks it as a boss, or it is the entry of a boss row of the route
+        bool bossRow = false;           // the row being pulled is a boss row
+        bool ownEntry = false;          // its entry is one of the row's own
+        bool engagedWithParty = false;  // in combat and attacking the party
+    };
+
+    inline bool BossOutOfPackScan(BossScanFacts const& f)
+    {
+        return f.boss && !f.bossRow && !f.ownEntry && !f.engagedWithParty;
+    }
+
     inline int TargetRank(TargetCandidate const& c)
     {
         if (c.controlled)
@@ -3883,6 +3974,7 @@ namespace DungeonLeadKernel
         uint64_t subject = 0;
         bool relapse = false;     // the current reason resumed a recently cleared one
         bool playerWaitEpisode = false;  // the last pass waited for the player (PlayerWaitClock)
+        bool fightSeen = false;   // a fight ran while this recovery was open (RestartAfterFight)
         // The player's absence: kept across every recovery that opens, changes or closes, and ended
         // only by ObservePlayerPresence.
         PlayerAbsence absence;
@@ -3909,6 +4001,41 @@ namespace DungeonLeadKernel
     // clocks running, bounded by its own episode cap.
     inline bool RecoveryClosesWhenIneligible(RecoveryReason r) { return r == RecoveryReason::PersistentWait; }
 
+    // A fight is not waiting. A recovery that stays open through a fight (a straggler that was still
+    // on its way when the fight began) would otherwise be charged the fight's time: its reason
+    // window and the episode cap (EpisodeCapMs, 240 s by default) run on through a 4-minute fight,
+    // and whatever the first pass after it sees - the same reason or another, a healer's low mana
+    // after the boss - is already past the cap and ends the run. So the clocks of an open recovery
+    // start over on the first pass after a fight, and the step with them (the escalation has not
+    // been tried since). The cap stays shared across a change of reason - it bounds a party that
+    // flaps between reasons (a straggler, then a drink, then a straggler again) - but it measures
+    // the time spent waiting, not the time spent fighting. Called on every pass of the controller,
+    // eligible or not, before anything reads the clocks. Returns true on the pass that restarted them.
+    inline bool IsFightState(LeadState s)
+    {
+        return s == LeadState::Combat || s == LeadState::BossCombat;
+    }
+
+    inline bool RestartAfterFight(RecoveryTimers& t, bool fightNow, uint32_t now)
+    {
+        if (t.reason == RecoveryReason::None)
+        {
+            t.fightSeen = false;  // nothing open: nothing to restart (a closed one resumes only as a relapse)
+            return false;
+        }
+        if (fightNow)
+        {
+            t.fightSeen = true;
+            return false;
+        }
+        if (!t.fightSeen)
+            return false;
+        t.fightSeen = false;
+        t.reasonSince = t.episodeSince = now ? now : 1;
+        t.step = RecoveryStep::None;
+        return true;
+    }
+
     // Feed one observation (only while the controller is eligible to judge - in combat an open
     // recovery is simply kept). Returns true if the reason changed (a new recovery started); a
     // relapse of the recovery that cleared less than kRecoveryRelapseMs ago (same reason, same
@@ -3934,6 +4061,7 @@ namespace DungeonLeadKernel
             t.subject = 0;
             t.relapse = false;
             t.playerWaitEpisode = false;  // the absence itself is not a recovery's to end
+            t.fightSeen = false;
             return false;
         }
         // Same reason: the recovery goes on, even if the farthest member changes while it is still
@@ -3976,6 +4104,41 @@ namespace DungeonLeadKernel
         t.subject = subject;
         t.relapse = false;
         return true;
+    }
+
+    // What a recovery that ran out ends the run as. `player_missing` is the session's player: the
+    // reasons about the master (dead, offline, left, too far) and any other reason whose subject is a
+    // real player. A bot's absence or a wait for a bot's resources (a straggler, a lost or dead
+    // member, a healer low on mana, a drink) is a recovery that timed out, not a missing player.
+    enum class RecoveryFailure : uint8_t
+    {
+        InternalInvariant,  // leadership lost
+        StragglerLimit,     // a bot was brought to the leader too often
+        PlayerMissing,      // the session's player
+        RecoveryTimeout,    // the windows ran out on a bot's reason
+    };
+
+    inline char const* ToString(RecoveryFailure f)
+    {
+        switch (f)
+        {
+            case RecoveryFailure::InternalInvariant: return "internal_invariant";
+            case RecoveryFailure::StragglerLimit:    return "straggler_limit";
+            case RecoveryFailure::PlayerMissing:     return "player_missing";
+            case RecoveryFailure::RecoveryTimeout:   return "recovery_timeout";
+        }
+        return "unknown";
+    }
+
+    inline RecoveryFailure RecoveryFailureFor(RecoveryReason observed, bool stragglerLimitHit, bool subjectIsPlayer)
+    {
+        if (observed == RecoveryReason::LeadershipLost)
+            return RecoveryFailure::InternalInvariant;
+        if (stragglerLimitHit)
+            return RecoveryFailure::StragglerLimit;
+        if (observed == RecoveryReason::MasterUnavailable || observed == RecoveryReason::MasterTooFar || subjectIsPlayer)
+            return RecoveryFailure::PlayerMissing;
+        return RecoveryFailure::RecoveryTimeout;
     }
 
     // How often one bot is brought to the leader before the run gives up on keeping the party together:
