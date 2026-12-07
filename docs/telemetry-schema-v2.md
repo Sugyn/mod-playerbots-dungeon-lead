@@ -93,7 +93,7 @@ Computed once per worldserver process at the first world tick: `context_id` (FNV
 parts below), `module_sha` (`DUNGEONLEAD_COMMIT_SHA`, `-dirty` for uncommitted sources),
 `core_sha` (`GitRevision::GetHash()`), `playerbots_sha` (passed to `tools/write_build_info.sh` by
 the build host, else `unknown`), `route_digest` + `route_rows` (playerbots_dungeon_route as
-loaded), `config_digest` + `config_keys` (the `AiPlayerbot.DungeonLead.*` keys set in config
+loaded, notes included), `config_digest` + `config_keys` (the `AiPlayerbot.DungeonLead.*` keys set in config
 files; unset keys are the code defaults of `module_sha`), `mmap_digest` + `mmap_files` (mmaps
 file names and sizes), `incomplete` (a part unknown or a dirty module). The full object is in the
 `start` event's payload (`context`) and in `campaign_started`; every event carries

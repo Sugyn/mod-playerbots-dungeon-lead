@@ -3235,6 +3235,28 @@ namespace
         }
     }
 
+    void TestUseByState()
+    {
+        Check(UseConfirmsByState("confirm=state") && UseConfirmsByState("frees Keristrasza; confirm=state"),
+              "the token anywhere in a note");
+        Check(UseConfirmsByState("confirm=state (the last sphere)") && UseConfirmsByState("a, confirm=state."),
+              "followed by a space or punctuation");
+        Check(!UseConfirmsByState("") && !UseConfirmsByState("confirm=") && !UseConfirmsByState("confirm=stated"),
+              "no token, no state check");
+        Check(!UseConfirmsByState("reconfirm=state") && !UseConfirmsByState("confirm=state_x"), "whole token only");
+        Check(UseConfirmsByState("x confirm=statey confirm=state"), "a later token counts");
+        Check(DecideUseGate(true, false, false) == UseGate::WaitSelectable, "an object not selectable yet is waited for");
+        Check(DecideUseGate(true, true, false) == UseGate::Use, "a selectable one is used");
+        Check(DecideUseGate(false, false, false) == UseGate::Use, "a row without the token is used as before");
+        Check(DecideUseGate(true, false, true) == UseGate::AlreadyDone,
+              "already used and not selectable (loaded again): done, not waited for");
+        Check(DecideUseGate(true, true, true) == UseGate::AlreadyDone, "already used and selectable: done");
+        Check(DecideUseGate(false, false, true) == UseGate::Use, "a row without the token never takes the state shortcut");
+        Check(UseStateConfirmed(true, false), "an object that left its spawn state: confirmed");
+        Check(!UseStateConfirmed(true, true), "still in its spawn state (a use the world ignored): not confirmed");
+        Check(!UseStateConfirmed(false, false) && !UseStateConfirmed(false, true), "an object that is not found: not confirmed");
+    }
+
     void TestChestUse()
     {
         using S = ChestState;
@@ -5913,6 +5935,7 @@ int main()
     TestLivenessWaitsForPlayer();
     TestPlayerHold();
     TestPartyChat();
+    TestUseByState();
     TestChestUse();
     TestFightWatch();
     TestStuckEnemy();

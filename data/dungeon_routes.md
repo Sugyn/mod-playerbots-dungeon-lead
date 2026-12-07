@@ -328,8 +328,9 @@ Legend: `spawn` = static spawn in `creature` table (entry + x/y/z resolved), `sc
 ### Blood Furnace (LFD 137, map 542, heroic LFD 187)
 
 1. **The Maker** — entry 17381 @ (327.2, 137.8, 9.6)
-2. **Broggok** **[event]** — entry 17380 @ (455.3, -1.8, 9.6) — cell waves lever
-3. **Keli'dan the Breaker** — entry 17377 @ (326.5, -86, -24.6) — channelers first
+2. **Cell Door Lever** `gameobject` — entry 181982 @ (456.555, 54.3522, 9.61573) — starts the cell waves; Broggok is passive and immune until the fourth cell is cleared
+3. **Broggok** **[event]** — entry 17380 @ (455.3, -1.8, 9.6) — the waves start at the lever one step before and are not modeled; the rear door opens after the fourth cell
+4. **Keli'dan the Breaker** — entry 17377 @ (326.5, -86, -24.6) — channelers first
 ### Shattered Halls (LFD 138, map 540, heroic LFD 189)
 
 1. **Grand Warlock Nethekurse** — entry 16807 @ (172.7, 289.6, -8.1)
@@ -471,7 +472,8 @@ Legend: `spawn` = static spawn in `creature` table (entry + x/y/z resolved), `sc
 
 1. **Prince Keleseth** — entry 23953 @ (193.1, 197.5, 40.8)
 2. **Skarvald the Constructor** — entry 24200 @ (109.5, -33.7, 118.9) — with Dalronn the Controller
-3. **Ingvar the Plunderer** — entry 23954 @ (242.7, -333.6, 180.6)
+3. **Dalronn the Controller** — entry 24201 @ (112.023, -40.2865, 118.861) — stands next to Skarvald and fights with him; the encounter is done only when both are dead
+4. **Ingvar the Plunderer** — entry 23954 @ (242.7, -333.6, 180.6)
 ### Utgarde Pinnacle (LFD 203, map 575, heroic LFD 205)
 
 1. **Svala Sorrowgrave** **[event]** `script` — entry 26668 (no static spawn) — ritual (script-spawned)
@@ -483,7 +485,10 @@ Legend: `spawn` = static spawn in `creature` table (entry + x/y/z resolved), `sc
 2. **Grand Magus Telestra** — entry 26731 @ (494.7, 89.1, -16)
 3. **Anomalus** — entry 26763 @ (637.7, -289.1, -9.1)
 4. **Ormorok the Tree-Shaper** — entry 26794 @ (265, -225.4, -9)
-5. **Keristrasza** — entry 26723 @ (301.5, -5.5, -15.5) — freed after previous three
+5. **Telestra's Containment Sphere** `gameobject` — entry 188526 @ (281.923, -25.4521, -16.9398) — selectable once Telestra is dead; frees Keristrasza together with the other two spheres; confirm=state
+6. **Ormorok's Containment Sphere** `gameobject` — entry 188528 @ (281.783, 15.2074, -16.621) — selectable once Ormorok is dead; frees Keristrasza together with the other two spheres; confirm=state
+7. **Anomalus' Containment Sphere** `gameobject` — entry 188527 @ (322.153, 14.6832, -16.8019) — selectable once Anomalus is dead; the last of the three that frees Keristrasza; confirm=state
+8. **Keristrasza** — entry 26723 @ (301.5, -5.5, -15.5) — attackable only after the three spheres are used
 ### The Oculus (LFD 206, map 578, heroic LFD 211)
 
 1. **Drakos the Interrogator** — entry 27654 @ (947.8, 1045.8, 360.1)

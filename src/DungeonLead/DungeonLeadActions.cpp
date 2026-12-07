@@ -4611,6 +4611,17 @@ namespace
         return entry == 16398 || entry == 141070;
     }
 
+    // Whether a use step's effect has happened. A row whose note says `confirm=state` (the
+    // Nexus containment spheres) is confirmed only by the object it used having left its spawn
+    // state; any other row by the entry's own check above.
+    bool UseStepConfirmed(Player* bot, DungeonRouteStep const& step, GameObject* usedObject)
+    {
+        if (DungeonLeadKernel::UseConfirmsByState(step.note))
+            return DungeonLeadKernel::UseStateConfirmed(usedObject != nullptr,
+                                                        usedObject && usedObject->GetGoState() == GO_STATE_READY);
+        return UseEffectConfirmed(bot, step.entry, usedObject);
+    }
+
     // Same idea for "talk" objectives. Shadowfang Keep's two faction-exclusive prisoners both
     // unlock a door (a DIFFERENT object than the NPC); Zul'Farrak's Sergeant Bly turns hostile on
     // his own (no cross-object needed). Weegli Blastfuse's gossip starts a multi-step scripted
@@ -4707,7 +4718,7 @@ bool DungeonLeadNextAction::WalkUseStep(DungeonLeadState& st, WorldPosition cons
     // what some of these confirmations actually watch for.
     if (st.interactionIssued)
     {
-        if (UseEffectConfirmed(bot, step.entry, go))
+        if (UseStepConfirmed(bot, step, go))
         {
             st.interactionIssued = false;
             DungeonLead::AdvanceStep(st, /*confirmed*/ true);
@@ -4853,6 +4864,31 @@ bool DungeonLeadNextAction::WalkUseStep(DungeonLeadState& st, WorldPosition cons
          DungeonLeadKernel::ChestApproachNeeded(go->IsWithinDistInMap(bot), st.useAttempts, bot->GetExactDist(go))))
         return MoveRouteTo(st, WorldPosition(go), step);
     bot->StopMoving();
+    // A `confirm=state` step: an object that is out of its spawn state already (used by a player, or
+    // saved so and loaded again, which leaves it not selectable) is done; one that is not selectable
+    // yet ignores a use without a word (a containment sphere before its boss is dead), so the step
+    // waits for it, bounded by the event wait.
+    switch (DungeonLeadKernel::DecideUseGate(DungeonLeadKernel::UseConfirmsByState(step.note),
+                                             !go->HasGameObjectFlag(GO_FLAG_NOT_SELECTABLE),
+                                             DungeonLeadKernel::UseStateConfirmed(true, go->GetGoState() == GO_STATE_READY)))
+    {
+        case DungeonLeadKernel::UseGate::AlreadyDone:
+            DungeonLead::RecordEvent(botAI, "use", step.boss + " entry=" + std::to_string(step.entry) + " already done");
+            DungeonLead::AdvanceStep(st, /*confirmed*/ true);
+            return true;
+        case DungeonLeadKernel::UseGate::WaitSelectable:
+            if (!st.arrivedTold)
+            {
+                st.arrivedTold = true;
+                DungeonLead::RecordEvent(botAI, "use_waiting", step.boss + " not selectable yet");
+            }
+            if (EventWaitExpired(st))
+                DungeonLead::FailObjective(botAI, st, step, DungeonFailureDomain::Encounter,
+                                           DungeonFailureReason::ObjectiveTimeout, "use_not_selectable");
+            return true;
+        case DungeonLeadKernel::UseGate::Use:
+            break;
+    }
     // A second attempt comes after a real pause, not in the same breath as the first.
     if (chest && st.useAttempts && GetMSTimeDiffToNow(st.useAttemptTs) < DungeonLeadKernel::kChestRetryDelayMs)
         return true;
@@ -4962,7 +4998,7 @@ bool DungeonLeadNextAction::WalkUseStep(DungeonLeadState& st, WorldPosition cons
     // script sequence is not instant) - confirm now if already observable (UseEffectConfirmed),
     // otherwise wait across ticks (st.interactionIssued, rechecked by the early branch above) up
     // to the existing active-time budget before giving up through the same bounded policy.
-    if (UseEffectConfirmed(bot, step.entry, go))
+    if (UseStepConfirmed(bot, step, go))
         DungeonLead::AdvanceStep(st, /*confirmed*/ true);
     else
     {

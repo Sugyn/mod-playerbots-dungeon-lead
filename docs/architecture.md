@@ -291,7 +291,13 @@ minutes at most.
 A closed door on the way is opened the way a player can - by hand, with a key a bot carries, or
 with a lever on the near side - or waited for (`DoorWaitSeconds`). `use` and `talk` steps run the
 events a route needs; their effect is confirmed in the world before the step counts as done, where
-the effect is observable. A `talk` step whose NPC is dead is settled at once instead of waited out:
+the effect is observable. A `use` row whose note carries `confirm=state` (the containment spheres of
+The Nexus) is confirmed only by the object it used leaving its spawn state. An object that is out of
+its spawn state already (used by a player, or saved so) makes the step done at once. Otherwise the
+leader does not use the object while it is not selectable (the world ignores such a use without a
+word): it waits, bounded by `EventWaitSeconds`, and the step fails through the objective retry
+rounds when the object never becomes usable or never changes. `tools/validate_routes.py` allows the
+token on `use` rows only. A `talk` step whose NPC is dead is settled at once instead of waited out:
 skipped when the NPC is hostile to the party (the route lists the NPCs of both factions, and only
 the party's own can be talked to), done when what the talk is for is already in the world, failed
 through the objective retry rounds when the party's own NPC is dead for good; only an NPC that is not

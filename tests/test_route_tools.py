@@ -9,6 +9,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 from tools import route_sql  # noqa: E402
 from tools.check_route_sql import form_problems, sql_files, tsv_note_mismatches  # noqa: E402
+from tools import route_insert  # noqa: E402
 from tools.route_insert import tsv_block  # noqa: E402
 
 
@@ -29,6 +30,68 @@ class TsvBlock(unittest.TestCase):
         old = ["6\t-\t1\tboss\tA"]
         route = [route_row(1, "boss", "A", "", 1), route_row(2, "optional", "B", "from csv", 2)]
         self.assertEqual(tsv_block("6", route, old), ["6\t-\t1\tboss\tA", "6\t-\t2\toptional\tB\tfrom csv"])
+
+
+class TsvOnlyRows(unittest.TestCase):
+    def test_a_tsv_only_row_before_the_insert_keeps_its_step(self):
+        old = ["9\t-\t1\theroic_only\tKolurg\tfor heroic", "9\t-\t2\tboss\tA", "9\t-\t3\tboss\tB"]
+        route = [route_row(2, "boss", "A", "", 2), route_row(3, "use", "Sphere", "new", ""), route_row(4, "boss", "B", "", 3)]
+        self.assertEqual(tsv_block("9", route, old),
+                         ["9\t-\t1\theroic_only\tKolurg\tfor heroic", "9\t-\t2\tboss\tA", "9\t-\t3\tuse\tSphere\tnew",
+                          "9\t-\t4\tboss\tB"])
+
+    def test_a_tsv_only_row_after_the_insert_moves_with_the_rows_after_it(self):
+        old = ["9\t-\t1\tboss\tA", "9\t-\t2\tboss\tB", "9\t-\t3\tskip\tNot in the csv\twhy"]
+        route = [route_row(1, "boss", "A", "", 1), route_row(2, "use", "X", "n1", ""), route_row(3, "use", "Y", "n2", ""),
+                 route_row(4, "boss", "B", "", 2)]
+        self.assertEqual(tsv_block("9", route, old),
+                         ["9\t-\t1\tboss\tA", "9\t-\t2\tuse\tX\tn1", "9\t-\t3\tuse\tY\tn2", "9\t-\t4\tboss\tB",
+                          "9\t-\t5\tskip\tNot in the csv\twhy"])
+
+
+class InsertTool(unittest.TestCase):
+    """route_insert.py end to end on a throwaway tree: a heroic id the TSV does not list."""
+
+    CSV = ("lfg_id,lfg_name,map,difficulty,expansion,wing,step,kind,boss,entry,x,y,z,source,note\n"
+           "9,Test,5,0,1,-,1,boss,A,10,1,1,1,spawn,\n"
+           "9,Test,5,0,1,-,2,boss,B,11,2,2,2,spawn,\n"
+           "19,Test,5,1,1,-,1,boss,A,10,1,1,1,spawn,\n"
+           "19,Test,5,1,1,-,2,boss,B,11,2,2,2,spawn,\n")
+    SQL = ("INSERT INTO `playerbots_dungeon_route` (`lfg_id`) VALUES\n"
+           "(9,5,0,'Test','-',1,'boss','A',10,1,1,1,''),\n(9,5,0,'Test','-',2,'boss','B',11,2,2,2,''),\n"
+           "(19,5,1,'Test','-',1,'boss','A',10,1,1,1,''),\n(19,5,1,'Test','-',2,'boss','B',11,2,2,2,'');\n")
+    TSV = "9\t-\t1\tboss\tA\n9\t-\t2\tboss\tB\n"
+
+    def run_insert(self, lfg):
+        with tempfile.TemporaryDirectory() as root:
+            for d in ("data", "sql/updates"):
+                os.makedirs(os.path.join(root, d))
+            open(os.path.join(root, "data", "dungeon_routes.csv"), "w").write(self.CSV)
+            open(os.path.join(root, "data", "routes.tsv"), "w").write(self.TSV)
+            open(os.path.join(root, "sql", "playerbots_dungeon_route.sql"), "w").write(self.SQL)
+            rows = os.path.join(root, "rows.tsv")
+            open(rows, "w").write("use\tLever\t500\t3\t3\t3\tpull it\n")
+            saved = (route_insert.ROOT, sys.argv)
+            route_insert.ROOT, sys.argv = root, ["route_insert.py", lfg, "2", rows, "0001_test", "why"]
+            try:
+                route_insert.main()
+            finally:
+                route_insert.ROOT, sys.argv = saved
+            read = lambda *p: open(os.path.join(root, *p)).read()
+            return (read("data", "dungeon_routes.csv"), read("data", "routes.tsv"), read("sql", "playerbots_dungeon_route.sql"),
+                    os.path.exists(os.path.join(root, "sql", "updates", "0001_test.sql")))
+
+    def test_an_id_the_tsv_does_not_list_is_inserted_without_touching_the_tsv(self):
+        csv_text, tsv, sql, update = self.run_insert("19")
+        self.assertIn("19,Test,5,1,1,-,2,use,Lever,500,3,3,3,spawn,pull it", csv_text)
+        self.assertIn("19,Test,5,1,1,-,3,boss,B", csv_text)
+        self.assertIn("(19,5,1,'Test','-',3,'boss','B'", sql)
+        self.assertEqual(tsv, self.TSV)
+        self.assertTrue(update)
+
+    def test_an_id_the_tsv_lists_gets_its_block_rewritten(self):
+        _, tsv, _, _ = self.run_insert("9")
+        self.assertEqual(tsv, "9\t-\t1\tboss\tA\n9\t-\t2\tuse\tLever\tpull it\n9\t-\t3\tboss\tB\n")
 
 
 class TsvNoteCheck(unittest.TestCase):

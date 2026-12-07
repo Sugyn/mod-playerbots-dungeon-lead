@@ -243,6 +243,28 @@ class BossEncounterTest(unittest.TestCase):
         self.assertFalse([e for e in errors + warnings if "encounter" in e])
 
 
+class ConfirmStateTest(unittest.TestCase):
+    """`confirm=state` belongs on use rows and is the only value of `confirm=`."""
+
+    @staticmethod
+    def with_note(kind, note):
+        return f"1,Test Dungeon,1,0,0,-,1,{kind},Sphere,500,1,2,3,gameobject,{note}\n"
+
+    def test_use_row_with_the_token_is_fine(self):
+        _, errors, _, _, _ = run_validate([self.with_note("use", "frees the boss; confirm=state")])
+        self.assertEqual(errors, [])
+
+    def test_token_on_another_kind_errors(self):
+        _, errors, _, _, _ = run_validate([self.with_note("boss", "confirm=state")])
+        self.assertEqual(len(errors), 1, errors)
+        self.assertIn("confirm=state is for use rows", errors[0])
+
+    def test_unknown_value_errors(self):
+        _, errors, _, _, _ = run_validate([self.with_note("use", "confirm=door")])
+        self.assertEqual(len(errors), 1, errors)
+        self.assertIn("not a known value", errors[0])
+
+
 class RouteSqlTest(unittest.TestCase):
     """The base SQL parser reads quoted values with commas, escaped quotes and NULLs."""
 

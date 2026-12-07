@@ -4384,6 +4384,54 @@ namespace DungeonLeadKernel
         return attempts >= kChestAttemptsMax ? ChestUse::Fail : ChestUse::Retry;
     }
 
+    // ---- a use step whose effect is read from the object's state ----
+    //
+    // A use row whose note carries the token `confirm=state` is done only when the object it used
+    // has left GO_STATE_READY (a goober that was used, or a door the instance script opened). The
+    // world refuses to use an object that is not selectable yet, silently, so such a step neither
+    // uses the object before it is selectable nor counts the call as the effect. A use row without
+    // the token is confirmed as before. tools/validate_routes.py allows the token on use rows only.
+    inline bool UseConfirmsByState(std::string_view note)
+    {
+        std::string_view const key = "confirm=state";
+        auto const word = [](char c) { return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_'; };
+        for (size_t at = note.find(key); at != std::string_view::npos; at = note.find(key, at + 1))
+        {
+            bool const before = at == 0 || !word(note[at - 1]);
+            size_t const end = at + key.size();
+            bool const after = end >= note.size() || !word(note[end]);
+            if (before && after)
+                return true;
+        }
+        return false;
+    }
+
+    enum class UseGate : uint8_t
+    {
+        Use,             // use the object now
+        WaitSelectable,  // the object cannot be used yet: wait, bounded by the event wait
+        AlreadyDone,     // the object is out of its spawn state already: the step is done
+    };
+
+    // `alreadyDone`: the object is already out of its spawn state (used by a player, or saved so
+    // and loaded again). It comes first: such an object may well be not selectable, and waiting for
+    // it would fail a step whose effect is in the world.
+    inline UseGate DecideUseGate(bool confirmsByState, bool selectable, bool alreadyDone)
+    {
+        if (!confirmsByState)
+            return UseGate::Use;
+        if (alreadyDone)
+            return UseGate::AlreadyDone;
+        return selectable ? UseGate::Use : UseGate::WaitSelectable;
+    }
+
+    // `objectSeen`: the used object is found in the world; `stateReady`: it is still in its spawn
+    // state. An object that is not there is not confirmation.
+    inline bool UseStateConfirmed(bool objectSeen, bool stateReady)
+    {
+        return objectSeen && !stateReady;
+    }
+
     // ---------------------------------------------------------------------------------------
     // Interaction / gating (DungeonInteractionController)
     // ---------------------------------------------------------------------------------------

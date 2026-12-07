@@ -280,8 +280,9 @@
 136	-	2	boss	Vazruden the Herald	Nazan lands after Vazruden dismounts (script)
 136	-	3	boss	Omor the Unscarred
 137	-	1	boss	The Maker
-137	-	2	event	Broggok	cell waves lever
-137	-	3	boss	Keli'dan the Breaker	channelers first
+137	-	2	use	Cell Door Lever	starts the cell waves; Broggok is passive and immune until the fourth cell is cleared
+137	-	3	event	Broggok	the waves start at the lever one step before and are not modeled; the rear door opens after the fourth cell
+137	-	4	boss	Keli'dan the Breaker	channelers first
 138	-	1	boss	Grand Warlock Nethekurse
 138	-	2	event	Gauntlet of Flame	archers gauntlet
 138	-	3	heroic_only	Blood Guard Porung
@@ -394,7 +395,8 @@
 # ===================== WOTLK (normal ids; heroics derived by map) =====================
 202	-	1	boss	Prince Keleseth
 202	-	2	boss	Skarvald the Constructor	with Dalronn the Controller
-202	-	3	boss	Ingvar the Plunderer
+202	-	3	boss	Dalronn the Controller	stands next to Skarvald and fights with him; the encounter is done only when both are dead
+202	-	4	boss	Ingvar the Plunderer
 203	-	1	event	Svala Sorrowgrave	ritual (script-spawned)
 203	-	2	event	Gortok Palehoof	animal gauntlet
 203	-	3	event	Skadi the Ruthless	gauntlet + harpoons
@@ -403,7 +405,10 @@
 225	-	2	boss	Grand Magus Telestra
 225	-	3	boss	Anomalus
 225	-	4	boss	Ormorok the Tree-Shaper
-225	-	5	boss	Keristrasza	freed after previous three
+225	-	5	use	Telestra's Containment Sphere	selectable once Telestra is dead; frees Keristrasza together with the other two spheres; confirm=state
+225	-	6	use	Ormorok's Containment Sphere	selectable once Ormorok is dead; frees Keristrasza together with the other two spheres; confirm=state
+225	-	7	use	Anomalus' Containment Sphere	selectable once Anomalus is dead; the last of the three that frees Keristrasza; confirm=state
+225	-	8	boss	Keristrasza	attackable only after the three spheres are used
 206	-	1	boss	Drakos the Interrogator
 206	-	2	skip	The Oculus	vehicle dungeon after Drakos: Varos Cloudstrider -> Mage-Lord Urom -> Ley-Guardian Eregos on drakes
 209	-	1	skip	The Culling of Stratholme	event dungeon: Arthas escort, Meathook -> Salramm -> Chrono-Lord Epoch -> (Infinite Corruptor H) -> Mal'Ganis
