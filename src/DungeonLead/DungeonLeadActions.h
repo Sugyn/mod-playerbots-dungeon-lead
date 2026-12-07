@@ -209,6 +209,15 @@ namespace DungeonLead
     // The core's evade hook (UnitScript, any map thread): remembers that a creature of a dungeon went
     // into evade mode, for ObserveEvades. `reason` is CreatureAI::EvadeReason.
     void NoteCreatureEvade(Creature const* creature, uint8 reason);
+    // From GuardActiveSessions(), next to ObserveEvades: the first time a player of the group (or its pet)
+    // engaged the current stand row's unit since the last pass (NoteCreatureEngaged) is written once per
+    // step as "first_hit": who, its role, how far from the unit and from the leader, and where the leader
+    // stood in relation to the stand spot at that moment. Telemetry only.
+    void ObserveFirstHits(PlayerbotAI* botAI, DungeonLeadState& st);
+    // The core's engagement hook (UnitScript::OnUnitEnterCombat, any map thread): remembers that a creature
+    // of a dungeon was engaged by `victim`, a player or a player's pet (the first unit on its threat list),
+    // for ObserveFirstHits. Nothing is kept for any other creature or victim.
+    void NoteCreatureEngaged(Creature const* creature, Unit const* victim);
     // Whether `unit` is a target for the leader's pulls and the target plan as far as evading goes:
     // not while it is in evade mode, and for the leader's own pulls not for a while after it went into
     // evade mode (DungeonLeadKernel::JudgeEvade). A unit that beats the party is always Fine.

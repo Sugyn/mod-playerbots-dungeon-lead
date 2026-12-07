@@ -363,12 +363,23 @@ namespace
         }
     };
 
-    // The core's evade hook: a hostile creature of a dungeon went into evade mode. Only noted here (any
-    // map's update thread); the session reads it in the guard pass (DungeonLead::ObserveEvades).
+    // The core's evade and engagement hooks: a hostile creature of a dungeon went into evade mode, or was
+    // engaged by a player (or a player's pet). Only noted here (any map's update thread); the session
+    // reads them in the guard pass (DungeonLead::ObserveEvades, ObserveFirstHits). The engagement hook
+    // (Creature::AtEngage) runs once per creature engagement, not per hit, so it is cheap.
     class DungeonLeadUnitScript : public UnitScript
     {
     public:
-        DungeonLeadUnitScript() : UnitScript("DungeonLeadUnitScript", true, {UNITHOOK_ON_UNIT_ENTER_EVADE_MODE}) {}
+        DungeonLeadUnitScript()
+            : UnitScript("DungeonLeadUnitScript", true, {UNITHOOK_ON_UNIT_ENTER_EVADE_MODE, UNITHOOK_ON_UNIT_ENTER_COMBAT})
+        {
+        }
+
+        void OnUnitEnterCombat(Unit* unit, Unit* victim) override
+        {
+            if (unit)
+                DungeonLead::NoteCreatureEngaged(unit->ToCreature(), victim);
+        }
 
         void OnUnitEnterEvadeMode(Unit* unit, uint8 evadeReason) override
         {

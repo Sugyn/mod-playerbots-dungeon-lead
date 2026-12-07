@@ -401,6 +401,10 @@ struct DungeonLeadState
     uint32 standIdleMs = 0;
     uint32 standIdleLastTs = 0;
     bool standHoldTold = false;
+    // The step's first_hit record was written (once per step and round, DungeonLead::ObserveFirstHits).
+    bool firstHitTold = false;
+    // The step's mark_hold record was written (DungeonTargetManager::Update).
+    bool markHoldTold = false;
     // DungeonRecoveryController: the open recovery (if any), since when, and the last step taken
     DungeonLeadKernel::RecoveryTimers recovery;
     // Wipe checkpoint: last step confirmed safe (cleared pack / reached travel node), -1 = none.
@@ -711,6 +715,8 @@ struct DungeonLeadState
         standCurrent = standHold = false;
         standIdleMs = standIdleLastTs = 0;
         standHoldTold = false;
+        firstHitTold = false;
+        markHoldTold = false;
         anchorSet = false;
         anchorFightId = 0;
         targetPrimary = targetSecondary = targetCc = ObjectGuid::Empty;

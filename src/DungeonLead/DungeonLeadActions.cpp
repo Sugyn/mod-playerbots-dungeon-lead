@@ -1642,6 +1642,145 @@ void DungeonLead::ObserveEvades(PlayerbotAI* botAI, DungeonLeadState& st)
     }
 }
 
+namespace
+{
+    // Engagements the core reported (UnitScript hook, written by any map's update thread) that no guard
+    // pass has taken yet: a creature of a dungeon that a player, or a player's pet, came onto the threat
+    // list of. The distances are taken in the hook, at the moment of the hit; the guard pass is ~2 s wide.
+    struct EngageNote
+    {
+        ObjectGuid creature;
+        ObjectGuid hitter;  // the player, or the owner of the pet
+        uint32 entry = 0;
+        uint32 mapId = 0;
+        uint32 instanceId = 0;
+        uint32 ts = 0;
+        bool viaPet = false;
+        bool marked = false;      // the creature holds a raid icon of the hitter's group
+        float distUnit = -1.0f;   // hitter -> creature
+        bool haveLeader = false;  // the group's leader was found on the map
+        float leaderX = 0.0f, leaderY = 0.0f, leaderZ = 0.0f;
+        float leaderDistUnit = -1.0f;
+        float leaderDistHitter = -1.0f;
+    };
+    std::mutex g_engageMutex;
+    std::vector<EngageNote> g_engageNotes;
+    constexpr std::size_t kEngageNotesMax = 64;
+    constexpr uint32 kEngageNoteMaxAgeMs = 10000;
+}
+
+void DungeonLead::NoteCreatureEngaged(Creature const* creature, Unit const* victim)
+{
+    if (!creature || !victim || !creature->IsInWorld() || creature->IsControlledByPlayer())
+        return;
+    Map const* map = creature->FindMap();
+    if (!map || !map->IsDungeon())
+        return;
+    Player* const hitter = victim->GetCharmerOrOwnerPlayerOrPlayerItself();
+    if (!hitter)
+        return;
+    EngageNote note;
+    note.creature = creature->GetGUID();
+    note.hitter = hitter->GetGUID();
+    note.entry = creature->GetEntry();
+    note.mapId = creature->GetMapId();
+    note.instanceId = creature->GetInstanceId();
+    note.ts = getMSTime();
+    note.viaPet = victim->GetGUID() != hitter->GetGUID();
+    note.distUnit = hitter->GetExactDist(creature);
+    if (Group const* group = hitter->GetGroup())
+    {
+        for (uint8 icon = 0; icon < TARGETICONCOUNT; ++icon)
+            if (group->GetTargetIcon(icon) == note.creature)
+                note.marked = true;
+        if (Player* leader = ObjectAccessor::GetPlayer(*creature, group->GetLeaderGUID()))
+        {
+            note.haveLeader = true;
+            note.leaderX = leader->GetPositionX();
+            note.leaderY = leader->GetPositionY();
+            note.leaderZ = leader->GetPositionZ();
+            note.leaderDistUnit = leader->GetExactDist(creature);
+            note.leaderDistHitter = leader->GetExactDist(hitter);
+        }
+    }
+    std::lock_guard<std::mutex> lock(g_engageMutex);
+    if (g_engageNotes.size() >= kEngageNotesMax)
+        g_engageNotes.erase(g_engageNotes.begin());
+    g_engageNotes.push_back(note);
+}
+
+void DungeonLead::ObserveFirstHits(PlayerbotAI* botAI, DungeonLeadState& st)
+{
+    using DungeonLeadKernel::JsonLine;
+    Player* bot = botAI->GetBot();
+    if (!bot->IsInWorld())
+        return;
+    std::vector<EngageNote> mine;
+    {
+        uint32 const now = getMSTime();
+        std::lock_guard<std::mutex> lock(g_engageMutex);
+        // what no session takes is dropped
+        g_engageNotes.erase(std::remove_if(g_engageNotes.begin(), g_engageNotes.end(),
+                                           [&](EngageNote const& n) { return getMSTimeDiff(n.ts, now) > kEngageNoteMaxAgeMs; }),
+                            g_engageNotes.end());
+        for (auto it = g_engageNotes.begin(); it != g_engageNotes.end();)
+        {
+            if (it->mapId == bot->GetMapId() && it->instanceId == bot->GetInstanceId())
+            {
+                mine.push_back(*it);
+                it = g_engageNotes.erase(it);
+            }
+            else
+                ++it;
+        }
+    }
+    if (mine.empty())
+        return;
+    DungeonRoute const* route = st.lfgId ? sDungeonRouteMgr.GetByLfgId(st.lfgId) : nullptr;
+    Group* group = bot->GetGroup();
+    if (!route || !group || st.stepIndex >= route->steps.size())
+        return;
+    DungeonRouteStep const& step = route->steps[st.stepIndex];
+    for (EngageNote const& n : mine)
+    {
+        DungeonLeadKernel::FirstHitFacts facts;
+        facts.standStep = step.hasStand;
+        facts.rowUnit = step.entry && n.entry == step.entry;
+        facts.byMember = group->IsMember(n.hitter);
+        facts.told = st.firstHitTold;
+        if (!DungeonLeadKernel::ReportFirstHit(facts))
+            continue;
+        Player* hitter = ObjectAccessor::GetPlayer(*bot, n.hitter);
+        if (!hitter)
+            continue;
+        st.firstHitTold = true;
+        float const leaderDistStand =
+            n.haveLeader ? std::sqrt((n.leaderX - step.standX) * (n.leaderX - step.standX) +
+                                     (n.leaderY - step.standY) * (n.leaderY - step.standY) +
+                                     (n.leaderZ - step.standZ) * (n.leaderZ - step.standZ))
+                         : -1.0f;
+        RecordEventV2(botAI, "first_hit",
+                      JsonLine()
+                          .Str("unit", step.boss)
+                          .Num("entry", uint32_t(n.entry))
+                          .Str("name", hitter->GetName())
+                          .Str("role", PlayerbotAI::IsTank(hitter) ? "tank" : PlayerbotAI::IsHeal(hitter) ? "healer" : "dps")
+                          .Bool("leader", hitter == bot)
+                          .Bool("via_pet", n.viaPet)
+                          .Bool("marked", n.marked)
+                          .Num("dist_unit", n.distUnit)
+                          .Num("dist_leader", n.haveLeader ? n.leaderDistHitter : -1.0f)
+                          .Num("leader_dist_unit", n.haveLeader ? n.leaderDistUnit : -1.0f)
+                          .Num("leader_dist_stand", leaderDistStand)
+                          .Bool("leader_at_stand", DungeonLeadKernel::LeaderOnStandSpot(
+                                                       true, leaderDistStand < 0.0f ? 1000.0f : leaderDistStand,
+                                                       sDungeonLeadConfig.dungeonLeadArriveDistance))
+                          .Num("age_ms", uint32_t(getMSTimeDiff(n.ts, getMSTime())))
+                          .Num("fight_id", uint32_t(st.fightId))
+                          .Done());
+    }
+}
+
 DungeonLeadKernel::EvadeVerdict DungeonLead::EvadeVerdictFor(Player* bot, DungeonLeadState const& st, Unit const* unit)
 {
     Creature const* c = unit ? unit->ToCreature() : nullptr;
@@ -2835,6 +2974,7 @@ void DungeonLead::GuardActiveSessions()
         DungeonLead::SamplePosition(botAI, st);
         DungeonLead::ObserveCombatEvidence(botAI, st, group);
         DungeonLead::ObserveEvades(botAI, st);
+        DungeonLead::ObserveFirstHits(botAI, st);
 
         // Dead party bots - leader included - come back the way players do (DungeonRunBack.cpp):
         // a resurrection in place, or release, a ghost's walk to the portal and the walk to the party.
@@ -3929,6 +4069,8 @@ void DungeonLead::ResetStepState(DungeonLeadState& st)
     st.pullStopSince = 0;
     st.standIdleMs = st.standIdleLastTs = 0;
     st.standHoldTold = false;
+    st.firstHitTold = false;
+    st.markHoldTold = false;
     st.anchorSet = false;
     st.anchorFightId = 0;
     st.targetPrimary = st.targetSecondary = st.targetCc = ObjectGuid::Empty;

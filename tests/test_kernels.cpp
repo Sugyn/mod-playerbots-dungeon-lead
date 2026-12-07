@@ -6061,6 +6061,47 @@ void TestFightOpener()
     Check(LivenessRepeatEvent("fight_opener") && !LivenessCountsEvent("fight_opener"), "the record is no progress of the session");
 }
 
+void TestFirstHit()
+{
+    // the record: a stand row's own unit, engaged by a member of the group, once per step
+    FirstHitFacts f;
+    f.standStep = f.rowUnit = f.byMember = true;
+    Check(ReportFirstHit(f), "the first engagement of a stand row's unit by a member is written");
+    f.told = true;
+    Check(!ReportFirstHit(f), "and once per step: the second is not");
+    f.told = false;
+    f.standStep = false;
+    Check(!ReportFirstHit(f), "a step without a stand spot has no record");
+    f.standStep = true;
+    f.rowUnit = false;
+    Check(!ReportFirstHit(f), "a creature that is not the step's unit (an add, a pack on the way) has none");
+    f.rowUnit = true;
+    f.byMember = false;
+    Check(!ReportFirstHit(f), "nor one engaged by somebody who is not in the group");
+    Check(!ReportFirstHit(FirstHitFacts()), "an empty fact is no record");
+    Check(LivenessRepeatEvent("first_hit") && !LivenessCountsEvent("first_hit"), "the record is no progress of the session");
+}
+
+void TestStandMarkHold()
+{
+    // a step without a spot marks as ever
+    Check(!StandHoldsMarks(false, false, 125.0f, 8.0f, false), "no stand spot: the plan's marks are placed as before");
+    // Novos: the plan names him at 68 yd while the leader walks to the spot 27 yd from him
+    Check(StandHoldsMarks(true, false, 68.0f, 8.0f, false), "on the way to the spot nothing is marked");
+    Check(StandHoldsMarks(true, false, 31.0f, 8.0f, false), "also within the pull range of the unit, when the spot is still far");
+    Check(StandHoldsMarks(true, false, 3.5f, 8.0f, false), "a leader 3.5 yd from the spot has not reached it");
+    // at the spot the marks are placed, with the spot's own arrival distance
+    Check(!StandHoldsMarks(true, false, 3.0f, 8.0f, false) && !StandHoldsMarks(true, false, 0.5f, 8.0f, false),
+          "at the spot the marks follow");
+    Check(StandHoldsMarks(true, false, 2.5f, 2.0f, false) && !StandHoldsMarks(true, false, 1.9f, 2.0f, false),
+          "a smaller configured arrival distance applies");
+    // a fight that is running keeps its marks wherever the leader is
+    Check(!StandHoldsMarks(true, true, 68.0f, 8.0f, false), "in a fight the marks are the fight's");
+    // the hold at the spot has begun: a leader pushed off the spot keeps the mark of the pull under way
+    Check(!StandHoldsMarks(true, false, 6.0f, 8.0f, true), "once the hold has begun the marks stay");
+    Check(LivenessRepeatEvent("mark_hold") && !LivenessCountsEvent("mark_hold"), "the record is no progress of the session");
+}
+
 void TestEvadingUnits()
 {
     // the verdict on a unit
@@ -6873,6 +6914,8 @@ int main()
     TestSessionHygiene();
     TestOwnPull();
     TestFightOpener();
+    TestFirstHit();
+    TestStandMarkHold();
     TestEvadingUnits();
     TestLivenessMove();
     TestSkipAfterWipe();

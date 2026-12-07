@@ -218,6 +218,16 @@ of the row). Without the token nothing changes. With it:
   (`pull_gate` `why` `stand_spot`), so a creature the leader sees on its way, the row's unit included, does not open the fight
   from where the leader happens to stand; a creature that already attacks the party is still engaged. The pull controller's
   pull from the spot is not affected;
+- the party's bots keep away from the row's unit until the leader holds the spot. A party bot attacks
+  whatever carries the skull, in or out of a fight (mod-playerbots' `dps target` and `tank target` values
+  return the skull unit first, and the non-combat engine of a dps or tank runs `dps assist` / `tank assist`
+  on it), so a plan that marked the unit while the leader was still walking sent the members at it from
+  where they stood: at Drak'Tharon Keep the plan named Novos 6-8 s before each of five fights, 65-70 yd
+  away, and the fights opened 31-66 yd from the spot. Until the leader has reached the spot
+  (`kStandArriveYd`, 3 yd) nothing is marked for that step, and a skull or cross the module itself left up
+  is taken off; the target plan is made all the same, and the marks follow on the first pass after the
+  arrival (`mark_hold`, once per step, says what was held back). A fight that is running and a hold at the
+  spot that has begun keep their marks. A mark a player puts up is not touched;
 - the pull has no melee fallback. A pull from a stand spot is the ranged pull (`pull rti target`) only;
   when the order is refused, or `RangedPull` is off, the try fails (`order=refused`) and the pull
   controller's retry rounds follow, then the objective policy. An `attack rti target` would send the tank
@@ -232,6 +242,9 @@ of the row). Without the token nothing changes. With it:
   come every 3, 9 and 30 s: the longest lull between two fights of a working hold is well under a minute.
   A configured `PullRange` shorter than the spot's distance to the unit is such a case: no pull is made
   from the spot, and the party holds until the bound.
+
+The `first_hit` event names the member that first engaged the row's unit (once per step), with the leader's
+distance to the spot at that moment.
 
 The `stand_spot` event reports the spot once per step, `stand_hold_start` the start of the hold at it
 (once per step and round) and `stand_hold_timeout` its end by the bound.

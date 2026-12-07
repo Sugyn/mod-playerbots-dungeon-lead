@@ -135,6 +135,18 @@ namespace
     }
 }
 
+bool DungeonTargetManager::StandMarksHeld(PlayerbotAI* botAI, DungeonLeadState const& st)
+{
+    Player* bot = botAI->GetBot();
+    DungeonRoute const* route = st.lfgId ? sDungeonRouteMgr.GetByLfgId(st.lfgId) : nullptr;
+    if (!route || st.stepIndex >= route->steps.size() || !route->steps[st.stepIndex].hasStand)
+        return false;
+    DungeonRouteStep const& step = route->steps[st.stepIndex];
+    return DungeonLeadKernel::StandHoldsMarks(true, DungeonPartyState::LeaderFightsEnemy(bot),
+                                              bot->GetExactDist(step.standX, step.standY, step.standZ),
+                                              sDungeonLeadConfig.dungeonLeadArriveDistance, st.standHoldTold);
+}
+
 bool DungeonTargetManager::Update(PlayerbotAI* botAI)
 {
     Player* bot = botAI->GetBot();
@@ -314,15 +326,42 @@ bool DungeonTargetManager::Update(PlayerbotAI* botAI)
 
     // Mirror the plan in the raid marks. An empty plan leaves existing marks alone (a fight's
     // marks stay until their units die, and the next plan reuses the icons).
+    // Not while the leader is on its way to a stand spot: the party's own assist attacks whatever is
+    // marked, wherever the leader is, and opens the fight from there. The marks of ours that are up
+    // (a unit left marked by an earlier round) are taken off, and the plan stays as it is: the pull
+    // controller and the walk read it, and the marks follow once the leader holds the spot.
     bool changed = false;
-    if (!primary.IsEmpty())
-        changed |= SyncMark(botAI, group, RtiTargetValue::skullIndex, primary, st.skullGuid);
-    if (!secondary.IsEmpty())
-        changed |= SyncMark(botAI, group, RtiTargetValue::crossIndex, secondary, st.crossGuid);
+    bool const holdMarks = StandMarksHeld(botAI, st);
+    if (holdMarks)
+    {
+        changed |= SyncMark(botAI, group, RtiTargetValue::skullIndex, ObjectGuid::Empty, st.skullGuid);
+        changed |= SyncMark(botAI, group, RtiTargetValue::crossIndex, ObjectGuid::Empty, st.crossGuid);
+        if (!st.markHoldTold && (!primary.IsEmpty() || !secondary.IsEmpty()))
+        {
+            st.markHoldTold = true;
+            DungeonRouteStep const& step = route->steps[st.stepIndex];  // StandMarksHeld found it
+            DungeonLead::RecordEventV2(botAI, "mark_hold",
+                                       DungeonLeadKernel::JsonLine()
+                                           .Str("why", "stand_spot")
+                                           .Str("name", step.boss)
+                                           .Num("step", uint32_t(st.stepIndex))
+                                           .Str("primary", NameOf(botAI, primary))
+                                           .Str("secondary", NameOf(botAI, secondary))
+                                           .Num("leader_dist_stand", bot->GetExactDist(step.standX, step.standY, step.standZ))
+                                           .Done());
+        }
+    }
+    else
+    {
+        if (!primary.IsEmpty())
+            changed |= SyncMark(botAI, group, RtiTargetValue::skullIndex, primary, st.skullGuid);
+        if (!secondary.IsEmpty())
+            changed |= SyncMark(botAI, group, RtiTargetValue::crossIndex, secondary, st.crossGuid);
+    }
 
     // The moon has its own lifecycle (DungeonLead::CheckCcMark releases it when CC doesn't land in
     // time): place it only when no CC mark of ours is live.
-    if (!cc.IsEmpty() && sDungeonLeadConfig.dungeonLeadMarkCc)
+    if (!cc.IsEmpty() && sDungeonLeadConfig.dungeonLeadMarkCc && !holdMarks)
     {
         Unit* moon = botAI->GetUnit(group->GetTargetIcon(RtiTargetValue::moonIndex));
         if (!moon || !moon->IsAlive())
