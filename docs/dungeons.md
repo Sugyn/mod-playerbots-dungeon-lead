@@ -48,6 +48,7 @@ table above.
 | Verified | two full-route runs on the same build, route table, config and maps (run context) |
 | Verified (earlier contract) | two full-route runs on the same module build, recorded before the run context existed |
 | Verified (modeled route) | Verified, but the route skips content it cannot execute |
+| Experimental | tested in validation campaigns, but bot-only parties reach the route end in fewer than 80 % of runs; the note says why |
 | Full route | at least one run reached the route end with every boss and required objective done |
 | Partial | real route progress and at least one boss killed, route end not reached |
 | Route data only | route validated against the world database, no live run |
@@ -89,10 +90,10 @@ table above.
 | Classic | Wailing Caverns | Partial | the route ends after Skum; the Naralex escort and Mutanus are not modeled |
 | Classic | Zul'Farrak | Verified (modeled route) | the route does not model every event of the dungeon |
 | TBC | Auchenai Crypts | Route data only |  |
-| TBC | Blood Furnace | Verified (earlier contract) |  |
-| TBC | Hellfire Ramparts | Verified (earlier contract) |  |
+| TBC | Blood Furnace | Verified |  |
+| TBC | Hellfire Ramparts | Verified |  |
 | TBC | Magisters' Terrace | Route data only |  |
-| TBC | Mana-Tombs | Full route | latest two runs partial (wipe limit) |
+| TBC | Mana-Tombs | Verified |  |
 | TBC | Sethekk Halls | Route data only |  |
 | TBC | Shadow Labyrinth | Route data only |  |
 | TBC | Shattered Halls | Route data only |  |
@@ -104,10 +105,10 @@ table above.
 | TBC | The Frost Lord Ahune | Route data only |  |
 | TBC | The Mechanar | Route data only |  |
 | TBC | The Steamvault | Route data only |  |
-| TBC | Underbog | Full route | latest run failed |
+| TBC | Underbog | Verified |  |
 | WotLK | Ahn'kahet: The Old Kingdom | Route data only |  |
-| WotLK | Azjol-Nerub | Route data only |  |
-| WotLK | Drak'Tharon Keep | Route data only |  |
+| WotLK | Azjol-Nerub | Experimental | the server's navmesh has no walkable way from Hadronox down to Anub'arak, and Krik'thir's watcher groups usually beat a bot-only party |
+| WotLK | Drak'Tharon Keep | Experimental | the ghoul den before Trollgore usually wipes a bot-only party several times; full route reached |
 | WotLK | Gundrak | Route data only |  |
 | WotLK | Halls of Lightning | Route data only |  |
 | WotLK | Halls of Reflection | No route |  |
@@ -115,10 +116,10 @@ table above.
 | WotLK | Pit of Saron | Route data only |  |
 | WotLK | The Culling of Stratholme | No route |  |
 | WotLK | The Forge of Souls | Route data only |  |
-| WotLK | The Nexus | Route data only |  |
+| WotLK | The Nexus | Verified |  |
 | WotLK | The Oculus | Route data only | route covers Drakos the Interrogator only (vehicle section after it) |
 | WotLK | Trial of the Champion | No route |  |
-| WotLK | Utgarde Keep | Route data only |  |
+| WotLK | Utgarde Keep | Experimental | Ingvar's second phase usually beats a bot-only party; every other boss is done; full route reached |
 | WotLK | Utgarde Pinnacle | Route data only |  |
 | WotLK | Violet Hold | No route |  |
 
