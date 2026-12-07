@@ -119,7 +119,14 @@ from the leader. Such a pull is taken only when the target is within the pull ra
 pulls as well as the route's own), and not while the step is a talk step whose NPC stands within 45 yards of the leader:
 the party waits for the NPC there, and an event that runs on the instance's clock (Zul'Farrak's crew leaves 156 seconds
 after its last wave) must not lose that time to the stragglers of the area. A creature that already beats the leader or a
-player of its group is no pull and is never held back. The route's own packs are pulled by the pull controller.
+player of its group is no pull and is never held back. A creature in evade mode is no target for a pull either (the leader's own pull,
+the pull controller's target and the target plan's candidates all skip it while it evades), and one that went into evade mode right
+after the party engaged it - the core's evade hook notes it, the guard pass writes `unit_evaded` once per unit and fight - is left
+out of the leader's own pulls for 60 seconds, so the leader walks on with its route instead of pulling it again and again (Utgarde
+Keep's Dragonflayer Forge Masters evade on engage unless the one before them was engaged: the party meets the third first). The
+pull controller takes the pack's next live member when its first choice evades and waits while all of them do; a step whose pack
+keeps evading ends through the existing limits - the pull attempts and the pack resets, the step's walking limit - not through a
+rule of its own. The route's own packs are pulled by the pull controller.
 
 A pull waits for patrols to pass and for the party to stand still, each
 wait bounded. A fight that does not start, or a pack
@@ -222,7 +229,7 @@ recovery's limits, the stall watch). Dead, offline and out of the group count wh
 does. A player who has left
 the group (online or not; a dropped connection keeps the membership) is not waited for: the normal windows apply, from that moment. Nothing in the
 wait acts on the player's character. The stall watch (`session_stalled`: no progress and no leader
-movement for 5 minutes) is paused for a player's session while its player is away, or present but
+movement - leaving a 5 yard spot - for 5 minutes) is paused for a player's session while its player is away, or present but
 marked away, and only for the same 15 minutes of that absence or mark; a leader that is stuck in a
 state the recovery does not judge therefore still ends the session, 5 minutes after the bound. An
 absence starts and ends with `player_absence_start` / `player_absence_end` events.
@@ -255,7 +262,9 @@ does not keep the watch quiet; the waits that have their own bound (a door, a st
 recovery) are exempt from the watch itself, not through these events, and the pull's own timeouts (seconds) are far
 shorter than the watch. A wait without a bound of its own - the party in combat as a member reports it, a party
 spread out, a healer out of reach - is watched like any other state: five minutes of it without progress or
-leader movement end the session as `session_stalled`.
+leader movement end the session as `session_stalled`. Movement here is displacement: the leader has moved when it stands
+5 yards or more from where the movement clock was last restarted, so a leader that turns or circles in place - around a unit that
+evades, say - does not keep the watch quiet.
 
 A fight has its own stall watch with a limit of 10 minutes, since nothing else bounds one: an enemy
 the party cannot reach or hurt keeps the combat flag, and with it the fight state, up for as long as

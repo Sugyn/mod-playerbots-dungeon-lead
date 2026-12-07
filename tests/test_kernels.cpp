@@ -2851,7 +2851,8 @@ namespace
         for (char const* repeat : {"waiting", "pack_state", "pack_resolution", "pull_state", "leash_hold", "target_plan",
                                    "mark_moon", "combat_unit_joined", "mob_fleeing", "cc_outcome", "cc_landed",
                                    "cc_released", "dead_member_state", "strategy_restored", "pull_gate",
-                                   "boss_state", "boss_state_conflict", "pickup_hold", "pickup_hold_end"})
+                                   "boss_state", "boss_state_conflict", "pickup_hold", "pickup_hold_end",
+                                   "unit_evaded"})
             Check(LivenessRepeatEvent(repeat) && !LivenessCountsEvent(repeat),
                   (std::string("a repeating wait or flap report is not progress: ") + repeat).c_str());
         for (char const* progress : {"state_transition", "mob_died", "boss_killed", "pull_start", "pull_established",
@@ -5748,6 +5749,204 @@ void TestOwnPull()
     Check(kTalkNpcHoldYd > 30.0f && kTalkNpcHoldYd < 100.0f, "the NPC's neighbourhood is wider than a pull and is no region");
 }
 
+void TestEvadingUnits()
+{
+    // the verdict on a unit
+    EvadeFacts e;
+    Check(JudgeEvade(e) == EvadeVerdict::Fine, "a unit nothing is known against is a target");
+    e.evading = true;
+    Check(JudgeEvade(e) == EvadeVerdict::Evading, "a unit in evade mode is not");
+    e.attacksParty = true;
+    Check(JudgeEvade(e) == EvadeVerdict::Fine, "unless it beats a member of the party: that is no business of this rule");
+    e.attacksParty = false;
+    e.evading = false;
+    e.msSinceEvade = 0;
+    Check(JudgeEvade(e) == EvadeVerdict::LeftOut, "one that evaded just now is left out");
+    e.msSinceEvade = kEvadeLeftOutMs - 1;
+    Check(JudgeEvade(e) == EvadeVerdict::LeftOut, "up to the end of the bounded time");
+    e.msSinceEvade = kEvadeLeftOutMs;
+    Check(JudgeEvade(e) == EvadeVerdict::Fine, "and a target again after it");
+    e.msSinceEvade = 5000;
+    e.attacksParty = true;
+    Check(JudgeEvade(e) == EvadeVerdict::Fine, "one that evaded and now beats a member is not left out either");
+    Check(kEvadeLeftOutMs == 60000, "a minute");
+
+    // the leader's own pull
+    OwnPullFacts f;
+    f.reachYd = 30.0f;
+    f.targetYd = 5.0f;
+    f.evade = EvadeVerdict::Evading;
+    Check(DecideOwnPull(f) == OwnPull::Evading, "a unit that evades is not pulled, however near");
+    f.evade = EvadeVerdict::LeftOut;
+    Check(DecideOwnPull(f) == OwnPull::LeftOut, "nor one that evaded a moment ago");
+    f.evade = EvadeVerdict::Fine;
+    Check(DecideOwnPull(f) == OwnPull::Allowed, "any other near unit is");
+    f.evade = EvadeVerdict::Evading;
+    f.attacksParty = true;
+    Check(DecideOwnPull(f) == OwnPull::Allowed, "a unit that beats the party is engaged whatever the evade state says");
+    f.attacksParty = false;
+    f.targetYd = -1.0f;
+    Check(DecideOwnPull(f) == OwnPull::Allowed, "no target, nothing to hold");
+    f.targetYd = 80.0f;
+    f.talkNpcNear = true;
+    Check(DecideOwnPull(f) == OwnPull::Evading, "the evade is the reason named first");
+    Check(std::string(ToString(OwnPull::Evading)) == "evading" && std::string(ToString(OwnPull::LeftOut)) == "evaded",
+          "the reasons have names for the event");
+
+    // the pull target of the pull controller: the first that does not evade
+    Check(FirstNotEvading({EvadeVerdict::Fine, EvadeVerdict::Fine}) == 0, "the first choice stays when it does not evade");
+    Check(FirstNotEvading({EvadeVerdict::Evading, EvadeVerdict::Fine}) == 1, "the next of the pack when it evades");
+    Check(FirstNotEvading({EvadeVerdict::LeftOut, EvadeVerdict::Fine}) == 0,
+          "a unit that evaded a while ago is still the pack's target: the route needs it");
+    Check(FirstNotEvading({EvadeVerdict::Evading, EvadeVerdict::Evading}) == -1, "every one evading: the pull waits");
+    Check(FirstNotEvading({}) == -1, "none at all: none");
+
+    // the memory
+    std::vector<EvadeEntry> book;
+    uint32_t const t0 = 1000;
+    Check(MsSinceEvade(book, 7, t0) == kEvadeNever && EvadeCount(book, 7) == 0, "nothing known of a unit that never evaded");
+    Check(NoteEvade(book, 7, t0, 3), "the first evade of a unit in a fight is reported");
+    Check(!NoteEvade(book, 7, t0 + 5000, 3), "the next one in the same fight is not");
+    Check(NoteEvade(book, 7, t0 + 10000, 4), "the first one of the next fight is");
+    Check(EvadeCount(book, 7) == 3, "all are counted");
+    Check(MsSinceEvade(book, 7, t0 + 10000 + 12345) == 12345, "the time since the last one");
+    Check(NoteEvade(book, 8, t0 + 10000, 4) && book.size() == 2, "another unit has its own entry");
+    NoteEvade(book, 8, t0 + kEvadeForgetMs + 20000, 4);
+    Check(book.size() == 1 && book[0].id == 8, "an evade older than the forget time is dropped with the next note");
+    book.clear();
+    for (uint64_t id = 1; id <= kEvadeBookMax + 5; ++id)
+        NoteEvade(book, id, t0 + uint32_t(id), 1);
+    Check(book.size() == kEvadeBookMax && MsSinceEvade(book, 1, t0 + 100) == kEvadeNever &&
+              MsSinceEvade(book, kEvadeBookMax + 5, t0 + 100) != kEvadeNever,
+          "the memory is bounded and loses its oldest entry first");
+    book.clear();
+    uint32_t const nearWrap = 0xFFFFFF00u;
+    NoteEvade(book, 5, nearWrap, 1);
+    Check(MsSinceEvade(book, 5, nearWrap + 1000) == 1000, "the clock may wrap around");
+
+    // the leader's loop, as the session sees it: the unit evades on every engage
+    {
+        std::vector<EvadeEntry> mem;
+        uint32_t now = 0;
+        int ownPulls = 0, routePulls = 0;
+        uint32_t const fightId = 1;
+        for (int i = 0; i < 40; ++i, now += 3000)
+        {
+            EvadeFacts facts;
+            facts.msSinceEvade = MsSinceEvade(mem, 9, now);
+            OwnPullFacts of;
+            of.reachYd = 30.0f;
+            of.targetYd = 10.0f;
+            of.evade = JudgeEvade(facts);
+            if (DecideOwnPull(of) == OwnPull::Allowed)
+            {
+                ++ownPulls;
+                NoteEvade(mem, 9, now, fightId);  // the pull engages it, it evades
+            }
+            ++routePulls;
+        }
+        Check(ownPulls == 2 && routePulls == 40,
+              "two minutes at a unit that evades every time: two own pulls, a minute apart, the walk goes on in between");
+    }
+
+    // the event is no progress
+    Check(!LivenessCountsEvent("unit_evaded") && LivenessRepeatEvent("unit_evaded"),
+          "the report of an evade does not keep the stall watch quiet");
+    Check(!FightCountsEvent("unit_evaded"), "nor the fight's");
+    Check(std::string(EvadeReasonName(0)) == "no_hostiles" && std::string(EvadeReasonName(1)) == "boundary" &&
+              std::string(EvadeReasonName(2)) == "sequence_break" && std::string(EvadeReasonName(3)) == "no_path" &&
+              std::string(EvadeReasonName(4)) == "other" && std::string(EvadeReasonName(200)) == "other",
+          "the core's evade reasons have names");
+}
+
+void TestLivenessMove()
+{
+    uint32_t const sec = 1000, minute = 60 * sec;
+    // one pass every two seconds with a leader position; the clock as WatchSessionLiveness keeps it
+    struct Sim
+    {
+        LivenessMark mark;
+        uint32_t lastEvent = 0;
+        bool stalled = false;
+        uint32_t stalledAt = 0;
+        void Pass(uint32_t now, float x, float y, float z = 0.0f, bool watching = true)
+        {
+            uint32_t const sinceMove = LivenessSinceMove(mark, watching, x, y, z, now);
+            if (!stalled && watching && SessionStalled(now - lastEvent, sinceMove))
+            {
+                stalled = true;
+                stalledAt = now;
+            }
+        }
+    };
+    Check(kLivenessMoveYd == 5.0f, "a leader has moved when it left a five yard spot");
+    {
+        // circling within two yards of a unit's spawn for six minutes (no progress event in between)
+        Sim sim;
+        for (uint32_t t = 2 * sec; t <= 6 * minute; t += 2 * sec)
+            sim.Pass(t, 2.0f * std::cos(float(t) / 1500.0f), 2.0f * std::sin(float(t) / 1500.0f));
+        Check(sim.stalled, "a leader that circles in place for six minutes is stalled");
+        Check(sim.stalledAt <= 5 * minute + 4 * sec, "and at the limit, not after it");
+    }
+    {
+        // the same circle with a radius of 2 yd around a point 40 yd away: the same
+        Sim sim;
+        for (uint32_t t = 2 * sec; t <= 6 * minute; t += 2 * sec)
+            sim.Pass(t, 40.0f + 2.0f * std::cos(float(t) / 700.0f), -15.0f + 2.0f * std::sin(float(t) / 700.0f));
+        Check(sim.stalled, "wherever it circles");
+    }
+    {
+        // walking ten yards in the middle of the wait starts the clock over
+        Sim sim;
+        for (uint32_t t = 2 * sec; t <= 10 * minute; t += 2 * sec)
+        {
+            float const x = t < 4 * minute ? 0.0f : 10.0f;
+            sim.Pass(t, x + (t % (4 * sec) ? 1.0f : 0.0f), 0.0f);
+        }
+        Check(sim.stalled && sim.stalledAt >= 4 * minute + 5 * minute && sim.stalledAt <= 9 * minute + 4 * sec,
+              "the walk starts the clock over: the stall comes five minutes after it");
+    }
+    {
+        // a leader that keeps walking never stalls, a ten yard walk is movement
+        Sim sim;
+        for (uint32_t t = 2 * sec; t <= 30 * minute; t += 2 * sec)
+            sim.Pass(t, float(t / (2 * sec)) * 5.0f, 0.0f);
+        Check(!sim.stalled, "a leader that walks on does not stall");
+        LivenessMark m;
+        LivenessSinceMove(m, true, 0.0f, 0.0f, 0.0f, 1000);
+        Check(LivenessSinceMove(m, true, 10.0f, 0.0f, 0.0f, 3000) == 0, "walking ten yards restarts the clock");
+        Check(LivenessSinceMove(m, true, 12.0f, 0.0f, 0.0f, 5000) == 2000, "and two more yards do not");
+    }
+    {
+        // the spot is where the clock was restarted: a slow drift is no movement until it adds up to five yards
+        LivenessMark m;
+        LivenessSinceMove(m, true, 0.0f, 0.0f, 0.0f, 1000);
+        Check(LivenessSinceMove(m, true, 4.9f, 0.0f, 0.0f, 2000) == 1000, "4.9 yd from the spot: still there");
+        Check(LivenessSinceMove(m, true, 5.0f, 0.0f, 0.0f, 3000) == 0, "5 yd: moved");
+        LivenessMark h;
+        LivenessSinceMove(h, true, 0.0f, 0.0f, 0.0f, 1000);
+        Check(LivenessSinceMove(h, true, 0.0f, 0.0f, 4.0f, 2000) == 1000 && LivenessSinceMove(h, true, 3.0f, 0.0f, 4.0f, 3000) == 0,
+              "height counts as well");
+    }
+    {
+        // nothing watched: the clock is kept at the leader's position, and starts when watching does
+        Sim sim;
+        for (uint32_t t = 2 * sec; t <= 10 * minute; t += 2 * sec)
+            sim.Pass(t, 0.0f, 0.0f, 0.0f, false);
+        Check(!sim.stalled, "not watched: no stall");
+        LivenessMark m;
+        LivenessSinceMove(m, false, 0.0f, 0.0f, 0.0f, 7000);
+        Check(LivenessSinceMove(m, true, 0.0f, 0.0f, 0.0f, 9000) == 2000, "watching starts from the last unwatched pass");
+        Check(LivenessSinceMove(m, false, 1.0f, 0.0f, 0.0f, 20000) == 0, "an unwatched pass restarts the clock");
+    }
+    {
+        // the clock may wrap around
+        LivenessMark m;
+        LivenessSinceMove(m, true, 0.0f, 0.0f, 0.0f, 0xFFFFFFF0u);
+        Check(LivenessSinceMove(m, true, 1.0f, 0.0f, 0.0f, 0x00000010u) == 0x20u, "the movement clock wraps with the uptime");
+    }
+}
+
 void TestSkipAfterWipe()
 {
     bool const optionalPack = SkipOptionalEligible(DungeonRouteKind::Optional, 4842);
@@ -5947,6 +6146,8 @@ int main()
     TestRouteWaypointFallback();
     TestSessionHygiene();
     TestOwnPull();
+    TestEvadingUnits();
+    TestLivenessMove();
     TestSkipAfterWipe();
     TestBossState();
     TestAvoidAoeStrategy();

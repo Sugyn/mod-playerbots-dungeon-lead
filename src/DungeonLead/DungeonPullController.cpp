@@ -65,6 +65,12 @@ namespace
                c->GetExactDist(pack.x, pack.y, pack.z) <= pack.probeRadius;
     }
 
+    // In evade mode now (and beating nobody of the party): no pull target.
+    bool Evading(Player* bot, DungeonLeadState const& st, Unit const* unit)
+    {
+        return DungeonLead::EvadeVerdictFor(bot, st, unit) == DungeonLeadKernel::EvadeVerdict::Evading;
+    }
+
     // The nearest unengaged hostile on a waypoint path (a patrol) close to the pull target, not
     // the target itself nor of its pack.
     Creature* PatrolNear(Player* bot, Creature* target, DungeonPack const& pack)
@@ -108,13 +114,13 @@ bool DungeonPullController::StopForPull(PlayerbotAI* botAI, DungeonLeadState& st
     // the same target and range test as Update()
     Creature* target = nullptr;
     if (Unit* primary = st.targetPrimary.IsEmpty() ? nullptr : botAI->GetUnit(st.targetPrimary))
-        if (primary->IsAlive())
+        if (primary->IsAlive() && !Evading(bot, st, primary))
             target = primary->ToCreature();
     if (!target)
         for (uint32 entry : pack.expectedEntries)
         {
             Creature* c = bot->FindNearestCreature(entry, sDungeonLeadConfig.dungeonLeadPullRange, true);
-            if (c && IsPackMember(pack, c))
+            if (c && IsPackMember(pack, c) && !Evading(bot, st, c))
             {
                 target = c;
                 break;
@@ -154,10 +160,24 @@ void DungeonPullController::Update(PlayerbotAI* botAI, DungeonPartySnapshot cons
 
     // Pull the target plan's primary (DungeonTargetManager runs first and marks it); fall back to
     // the pack's first live creature when there is no plan.
-    Creature* target = sighting.firstAlive;
+    // A unit in evade mode is not the pull target: the pack's next one is, and when every one evades
+    // there is none and the pull waits for them to come out of it (the step's own limits end a pack
+    // that never does).
+    std::vector<Creature*> choices;
     if (Unit* primary = st.targetPrimary.IsEmpty() ? nullptr : botAI->GetUnit(st.targetPrimary))
         if (primary->IsAlive() && primary->ToCreature())
-            target = primary->ToCreature();
+            choices.push_back(primary->ToCreature());
+    if (sighting.firstAlive)
+        choices.push_back(sighting.firstAlive);
+    for (ObjectGuid const& guid : sighting.members)
+        if (Creature* member = botAI->GetCreature(guid))
+            if (member->IsAlive())
+                choices.push_back(member);
+    std::vector<DungeonLeadKernel::EvadeVerdict> verdicts;
+    for (Creature* choice : choices)
+        verdicts.push_back(DungeonLead::EvadeVerdictFor(bot, st, choice));
+    int const chosen = DungeonLeadKernel::FirstNotEvading(verdicts);
+    Creature* target = chosen >= 0 ? choices[size_t(chosen)] : nullptr;
     Unit* skull = botAI->GetUnit(group->GetTargetIcon(RtiTargetValue::skullIndex));
 
     DungeonLeadKernel::PullFacts f;
