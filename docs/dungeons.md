@@ -82,21 +82,21 @@ table above.
 | Classic | Maraudon - Purple Crystals | Route data only |  |
 | Classic | Ragefire Chasm | Verified |  |
 | Classic | Razorfen Downs | Verified (earlier contract) |  |
-| Classic | Razorfen Kraul | Partial |  |
+| Classic | Razorfen Kraul | Verified |  |
 | Classic | Scarlet Monastery - Armory | Verified (earlier contract) |  |
 | Classic | Scarlet Monastery - Cathedral | Verified (earlier contract) |  |
-| Classic | Scarlet Monastery - Graveyard | Full route |  |
+| Classic | Scarlet Monastery - Graveyard | Verified |  |
 | Classic | Scarlet Monastery - Library | Verified (earlier contract) |  |
 | Classic | Scholomance | Route data only |  |
-| Classic | Shadowfang Keep | Verified | latest run partial |
-| Classic | Stormwind Stockade | Route data only |  |
+| Classic | Shadowfang Keep | Verified |  |
+| Classic | Stormwind Stockade | Verified |  |
 | Classic | Stratholme - Main Gate | Route data only |  |
 | Classic | Stratholme - Service Entrance | Route data only |  |
 | Classic | Sunken Temple | Route data only |  |
 | Classic | The Crown Chemical Co. | Route data only |  |
 | Classic | The Headless Horseman | Route data only |  |
 | Classic | Uldaman | Route data only |  |
-| Classic | Wailing Caverns | Partial | the route ends after Skum; the Naralex escort and Mutanus are not modeled |
+| Classic | Wailing Caverns | Verified (modeled route) | the route ends after Skum; the Naralex escort and Mutanus are not modeled |
 | Classic | Zul'Farrak | Verified (modeled route) | the route does not model every event of the dungeon |
 | TBC | Auchenai Crypts | Route data only |  |
 | TBC | Blood Furnace | Verified |  |
