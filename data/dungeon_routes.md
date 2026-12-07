@@ -553,8 +553,8 @@ Legend: `spawn` = static spawn in `creature` table (entry + x/y/z resolved), `sc
 ### Drak'Tharon Keep (LFD 214, map 600, heroic LFD 215)
 
 1. **Drak'Tharon Keep path to den** *(optional)* — entry 1 @ (-360.5, -608.3, 2.5) — path anchor in the lower corridor and 55 yd from the near den group; the leader's own pulls do not reach the den from here
-2. **Ghoul Tormentor** — entry 26621 @ (-322.7, -647.6, 11.0) — den near group: Ghoul Tormentors with a Ghoul and a patrolling Belcher; pulled from range at the corridor mouth; stand=-343/-629.5/11
-3. **Ghoul Tormentor** — entry 26621 @ (-329.3, -658.4, 11.0) — den far group: Tormentors with a Ghoul/Soulmage/Warrior and a patrolling Belcher; pulled after the near group; stand=-334/-640.5/11.8
+2. **Ghoul Tormentor** **[event]** — entry 26621 @ (-320.5, -645.0, 11.0) — den near group: two Ghoul Tormentors with a Ghoul and a patrolling Belcher; pulled from range at the corridor mouth (an event row: a pull that cannot be made leaves the group to the next row); stand=-339.5/-633/11.4
+3. **Ghoul Tormentor** — entry 26621 @ (-329.3, -658.4, 11.0) — den far group: Tormentors with a Ghoul/Soulmage/Warrior and a patrolling Belcher; pulled after the near group
 4. **Ghoul Tormentor** *(optional)* — entry 26621 @ (-307.0, -667.6, 10.5) — den east group of 3, 18 yd from the path to Trollgore
 5. **Trollgore** — entry 26630 @ (-266.2, -660.1, 26.5)
 6. **Novos the Summoner** **[event]** — entry 26631 @ (-379.3, -737.7, 27.3) — waves; stand=-379/-765/28.5

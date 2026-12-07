@@ -430,8 +430,8 @@ lfg_id,lfg_name,map,difficulty,expansion,wing,step,kind,boss,entry,x,y,z,source,
 208,Halls of Stone,599,0,2,-,3,event,Brann Bronzebeard,28070,1077.4,474.2,207.8,spawn,"Tribunal of Ages escort, opens Sjonnir door"
 208,Halls of Stone,599,0,2,-,4,boss,Sjonnir The Ironshaper,27978,1295.2,667.2,189.7,spawn,
 214,Drak'Tharon Keep,600,0,2,-,1,optional,Drak'Tharon Keep path to den,1,-360.5,-608.3,2.5,spawn,path anchor in the lower corridor and 55 yd from the near den group; the leader's own pulls do not reach the den from here
-214,Drak'Tharon Keep,600,0,2,-,2,required,Ghoul Tormentor,26621,-322.7,-647.6,11.0,spawn,den near group: Ghoul Tormentors with a Ghoul and a patrolling Belcher; pulled from range at the corridor mouth; stand=-343/-629.5/11
-214,Drak'Tharon Keep,600,0,2,-,3,required,Ghoul Tormentor,26621,-329.3,-658.4,11.0,spawn,den far group: Tormentors with a Ghoul/Soulmage/Warrior and a patrolling Belcher; pulled after the near group; stand=-334/-640.5/11.8
+214,Drak'Tharon Keep,600,0,2,-,2,event,Ghoul Tormentor,26621,-320.5,-645.0,11.0,spawn,den near group: two Ghoul Tormentors with a Ghoul and a patrolling Belcher; pulled from range at the corridor mouth (an event row: a pull that cannot be made leaves the group to the next row); stand=-339.5/-633/11.4
+214,Drak'Tharon Keep,600,0,2,-,3,required,Ghoul Tormentor,26621,-329.3,-658.4,11.0,spawn,den far group: Tormentors with a Ghoul/Soulmage/Warrior and a patrolling Belcher; pulled after the near group
 214,Drak'Tharon Keep,600,0,2,-,4,optional,Ghoul Tormentor,26621,-307.0,-667.6,10.5,spawn,"den east group of 3, 18 yd from the path to Trollgore"
 214,Drak'Tharon Keep,600,0,2,-,5,boss,Trollgore,26630,-266.2,-660.1,26.5,spawn,
 214,Drak'Tharon Keep,600,0,2,-,6,event,Novos the Summoner,26631,-379.3,-737.7,27.3,spawn,waves; stand=-379/-765/28.5
@@ -635,8 +635,8 @@ lfg_id,lfg_name,map,difficulty,expansion,wing,step,kind,boss,entry,x,y,z,source,
 213,Halls of Stone,599,1,2,-,3,event,Brann Bronzebeard,28070,1077.4,474.2,207.8,spawn,"Tribunal of Ages escort, opens Sjonnir door"
 213,Halls of Stone,599,1,2,-,4,boss,Sjonnir The Ironshaper,27978,1295.2,667.2,189.7,spawn,
 215,Drak'Tharon Keep,600,1,2,-,1,optional,Drak'Tharon Keep path to den,1,-360.5,-608.3,2.5,spawn,path anchor in the lower corridor and 55 yd from the near den group; the leader's own pulls do not reach the den from here
-215,Drak'Tharon Keep,600,1,2,-,2,required,Ghoul Tormentor,26621,-322.7,-647.6,11.0,spawn,den near group: Ghoul Tormentors with a Ghoul and a patrolling Belcher; pulled from range at the corridor mouth; stand=-343/-629.5/11
-215,Drak'Tharon Keep,600,1,2,-,3,required,Ghoul Tormentor,26621,-329.3,-658.4,11.0,spawn,den far group: Tormentors with a Ghoul/Soulmage/Warrior and a patrolling Belcher; pulled after the near group; stand=-334/-640.5/11.8
+215,Drak'Tharon Keep,600,1,2,-,2,event,Ghoul Tormentor,26621,-320.5,-645.0,11.0,spawn,den near group: two Ghoul Tormentors with a Ghoul and a patrolling Belcher; pulled from range at the corridor mouth (an event row: a pull that cannot be made leaves the group to the next row); stand=-339.5/-633/11.4
+215,Drak'Tharon Keep,600,1,2,-,3,required,Ghoul Tormentor,26621,-329.3,-658.4,11.0,spawn,den far group: Tormentors with a Ghoul/Soulmage/Warrior and a patrolling Belcher; pulled after the near group
 215,Drak'Tharon Keep,600,1,2,-,4,optional,Ghoul Tormentor,26621,-307.0,-667.6,10.5,spawn,"den east group of 3, 18 yd from the path to Trollgore"
 215,Drak'Tharon Keep,600,1,2,-,5,boss,Trollgore,26630,-266.2,-660.1,26.5,spawn,
 215,Drak'Tharon Keep,600,1,2,-,6,event,Novos the Summoner,26631,-379.3,-737.7,27.3,spawn,waves; stand=-379/-765/28.5
