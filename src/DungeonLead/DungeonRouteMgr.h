@@ -389,6 +389,13 @@ struct DungeonLeadState
     // PostCombatPauseMs): since when (0 = no hold), and the lowest health % the party began it with.
     uint32 restHeldSince = 0;
     float restStartHealthPct = 100.f;
+    // The pull of a heroic boss row held for a rested party (DungeonLeadKernel::BossRestHolds): since
+    // when (0 = no hold), whether the row's rest is over (it is held once per try of the row), and the
+    // party's lowest health and the healers' lowest mana % when it began.
+    uint32 bossRestSince = 0;
+    bool bossRestDone = false;
+    float bossRestStartHealthPct = 100.f;
+    float bossRestStartManaPct = 100.f;
     // Combat anchor: where the current fight began (set by DungeonLeadBrain at the start of every
     // fight, cleared once the session walks on). The tank does not chase a target beyond the leash
     // radius of it, nor a mob beating a party member beyond PickupRadius (DungeonLeadKernel::ChaseAllowed).
@@ -726,6 +733,8 @@ struct DungeonLeadState
         pullPackFought = false;
         bossOpenOrderTs = bossOpenLeaderSince = bossOpenHeldSince = 0;
         restHeldSince = 0;
+        bossRestSince = 0;
+        bossRestDone = false;
         checkpointStep = -1;
         objectiveFailures = 0;
         interactionType = DungeonLeadKernel::InteractionType::None;

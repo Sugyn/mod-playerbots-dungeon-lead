@@ -726,7 +726,8 @@ namespace
             auto canCreate = [memberAI](char const* n) { return memberAI->GetAiObjectContext()->GetStrategy(n) != nullptr; };
             std::vector<OwnedStrategy> const followerNonCombat = AvailableStrategies(FollowerNonCombatStrategies(), canCreate);
             std::vector<OwnedStrategy> const followerCombat =
-                AvailableStrategies(WithAvoidAoe(FollowerCombatStrategies(), keepAvoidAoe), canCreate);
+                AvailableStrategies(WithConeDodge(WithAvoidAoe(FollowerCombatStrategies(), keepAvoidAoe),
+                                                  sDungeonLeadConfig.dungeonLeadConeDodge), canCreate);
             std::vector<OwnedStrategy> const followerDead = AvailableStrategies(DeadStrategies(), canCreate);
             bool const formationWiped = fv && fv->Save() != "leader";
             std::string const nonCombat = logWipeDetection
@@ -773,7 +774,8 @@ namespace
         auto leaderCanCreate = [botAI](char const* n) { return botAI->GetAiObjectContext()->GetStrategy(n) != nullptr; };
         std::vector<OwnedStrategy> const ownNonCombat = AvailableStrategies(LeaderNonCombatStrategies(), leaderCanCreate);
         std::vector<OwnedStrategy> const ownCombat =
-            AvailableStrategies(WithAvoidAoe(LeaderCombatStrategies(), keepAvoidAoe), leaderCanCreate);
+            AvailableStrategies(WithConeDodge(WithAvoidAoe(LeaderCombatStrategies(), keepAvoidAoe),
+                                              sDungeonLeadConfig.dungeonLeadConeDodge), leaderCanCreate);
         std::vector<OwnedStrategy> const ownDead = AvailableStrategies(DeadStrategies(), leaderCanCreate);
         std::string const leaderNonCombat = logWipeDetection
             ? StrategyDelta(ownNonCombat, leaderHas(BOT_STATE_NON_COMBAT))
@@ -4158,6 +4160,8 @@ void DungeonLead::AdvanceStep(DungeonLeadState& st, bool confirmed)
     st.pullNoSightSince = 0;
     st.pullPatrolSince = 0;
     st.pullStopSince = 0;
+    st.bossRestSince = 0;
+    st.bossRestDone = false;
     st.objectiveFailures = 0;
     st.interactionType = DungeonLeadKernel::InteractionType::None;
     st.interactionState = DungeonLeadKernel::InteractionState::None;
@@ -4193,6 +4197,8 @@ void DungeonLead::ResetStepState(DungeonLeadState& st)
     st.pullNoSightSince = 0;
     st.pullPatrolSince = 0;
     st.pullStopSince = 0;
+    st.bossRestSince = 0;
+    st.bossRestDone = false;
     st.standIdleMs = st.standIdleLastTs = 0;
     st.standHoldTold = false;
     st.firstHitTold = false;
