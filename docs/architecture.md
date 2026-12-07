@@ -130,6 +130,19 @@ pull controller takes the pack's next live member when its first choice evades a
 keeps evading ends through the existing limits - the pull attempts and the pack resets, the step's walking limit - not through a
 rule of its own. The route's own packs are pulled by the pull controller.
 
+At a boss row the tank opens the fight (`AiPlayerbot.DungeonLead.TankOpensBoss`). mod-playerbots' damage dealers and healers
+attack the skull-marked unit as soon as it is marked and in sight (the `dps assist` action of their non-combat engine), and the
+leader marks a boss that is within 60 yards before it pulls it, so a member without threat on the boss could open the fight with
+the tank still on its way. While a boss row's pull is under way (approaching, waiting for the party, marking, the order, the
+establishing) the pull controller publishes the row's units as held for every other member of the party, and a held member's
+`dps assist` does not attack them: the follower's multiplier (the one of the `dungeon lead run back` strategy, which every
+follower has in its non-combat engine) sets the action aside. The hold ends when the leader has engaged the unit - it attacks the
+leader, or the leader is in combat with it for 2 seconds - or when the unit already beats another member, at the latest 6 seconds
+after the pull order, and at once for a unit that has a victim; it also ends with the pull (failed, made, or the session leaving
+the step), and a hold the controller does not refresh for 5 seconds is no hold. A `boss_open` event records each hold when it
+ends. The class AI of the held members does everything else as before (heals, buffs, follows, fights what attacks them); only
+the attack on the row's own units waits. `TankOpensBoss = 0` leaves the party as it was.
+
 Before a pull the target plan takes every hostile within 20 yards of the row's lead, and a boss ranks first. A boss that
 stands near a pack is therefore left out of the scan of every row that is not a boss row: a creature the module ranks as a
 boss, or the entry of a boss row of the route, is no pull target, no mark and no plan candidate for a pack row, so the pull

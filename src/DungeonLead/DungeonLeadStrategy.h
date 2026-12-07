@@ -38,7 +38,8 @@ public:
 // releases (a resurrecter in the party may bring it back in place) and walks its ghost from the
 // graveyard to the dungeon's portal. Upstream's own release and corpse run are held off meanwhile;
 // accepting a resurrection and self-resurrection stay untouched. Also in the followers'
-// non-combat engine: their own follow waits while the run back walks them to the leader.
+// non-combat engine: their own follow waits while the run back walks them to the leader, and their
+// "dps assist" does not attack a boss row's unit before the leader has (TankOpensBoss).
 class DungeonLeadRunBackStrategy : public Strategy
 {
 public:

@@ -15,6 +15,7 @@
 #include "MotionMaster.h"
 #include "Creature.h"
 #include "DungeonPartyState.h"
+#include "DungeonPullController.h"
 #include "DungeonRunBack.h"
 #include "DungeonTelemetryV2.h"
 #include "DungeonSimPlayer.h"
@@ -240,6 +241,13 @@ float DungeonLeadRunBackMultiplier::GetValue(Action* action)
     if (!action)
         return 1.0f;
     std::string const name = action->getName();
+    // The tank opens a boss fight: a damage dealer or healer does not attack the boss row's unit before
+    // the leader has engaged it (DungeonPullController::BossOpenHolds)
+    if (name == "dps assist")
+    {
+        Unit* target = action->GetTarget();
+        return target && DungeonPullController::BossOpenHolds(botAI->GetBot(), target) ? 0.0f : 1.0f;
+    }
     bool const release = name == "auto release" || name == "repop";
     bool const corpseRun = name == "find corpse" || name == "spirit healer" || name == "revive from corpse";
     bool const follow = name == "follow";

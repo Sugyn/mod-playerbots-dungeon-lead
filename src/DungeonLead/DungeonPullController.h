@@ -20,7 +20,9 @@
 #ifndef MOD_DUNGEONLEAD_PULLCONTROLLER_H
 #define MOD_DUNGEONLEAD_PULLCONTROLLER_H
 
+class Player;
 class PlayerbotAI;
+class Unit;
 struct DungeonLeadState;
 struct DungeonPartySnapshot;
 
@@ -36,6 +38,13 @@ namespace DungeonPullController
     // of running on until its next pass (2 s is ~14 yd, enough to walk into aggro). Bounded:
     // a stop the controller doesn't pick up within a few seconds lets the walk go on.
     bool StopForPull(PlayerbotAI* botAI, DungeonLeadState& st);
+
+    // The tank opens a boss fight (AiPlayerbot.DungeonLead.TankOpensBoss): for the party member `bot`'s
+    // own AI, asked when its "dps assist" is about to attack `target` - true while the leader has not
+    // engaged the unit yet (docs/architecture.md). Published by Update() for a boss row's pull; false
+    // for the leader, a unit that already has a victim, anything not published and a hold not
+    // refreshed for 5 s, so the party is never held longer than the controller keeps passing.
+    bool BossOpenHolds(Player* bot, Unit const* target);
 }
 
 #endif

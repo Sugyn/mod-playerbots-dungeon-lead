@@ -93,6 +93,8 @@ public:
     bool dungeonLeadRezOrder;
     bool dungeonLeadPartyChat;
     bool dungeonLeadAvoidAoe;
+    // At a boss row the party's damage dealers and healer do not attack the boss before the leader has.
+    bool dungeonLeadTankOpensBoss;
     bool dungeonLeadBossStateFromInstance;
     uint32 dungeonLeadValidationSimPlayer;
     bool dungeonLeadQueueAutoStart;
@@ -184,6 +186,7 @@ private:
         dungeonLeadRezOrder = Bounded("AiPlayerbot.DungeonLead.RezOrder", 1, 0, 1) != 0;
         dungeonLeadPartyChat = Bounded("AiPlayerbot.DungeonLead.PartyChat", 1, 0, 1) != 0;
         dungeonLeadAvoidAoe = Bounded("AiPlayerbot.DungeonLead.AvoidAoe", 1, 0, 1) != 0;
+        dungeonLeadTankOpensBoss = Bounded("AiPlayerbot.DungeonLead.TankOpensBoss", 1, 0, 1) != 0;
         dungeonLeadBossStateFromInstance = Bounded("AiPlayerbot.DungeonLead.BossStateFromInstance", 1, 0, 1) != 0;
         dungeonLeadValidationSimPlayer = Bounded("AiPlayerbot.DungeonLead.ValidationSimPlayer", 0, 0, 2);
         dungeonLeadQueueAutoStart = Bounded("AiPlayerbot.DungeonLead.QueueAutoStart", 0, 0, 1) != 0;
