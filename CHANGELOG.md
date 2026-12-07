@@ -6,6 +6,11 @@ while the module is in alpha.
 
 ## [Unreleased]
 
+### Fixed
+
+- A validation party for a heroic dungeon id (`.dungeonlead validate 188`, `ValidationAutostart`) that is sent in directly (`ValidationQueue` 0) now enters the dungeon on heroic. It used to keep the tank's dungeon difficulty, normally normal, so the party ran a normal instance with the normal route and the run was recorded under the heroic id. The party's group is set to the difficulty of the dungeon finder entry before anyone goes in (also back to normal for a normal id, since a tank that ran a heroic keeps that setting), and the run uses the route of the id it was formed for.
+- A directly formed validation party whose instance runs on another difficulty than the one its dungeon id stands for (the core falls back to a lower one when a map has none of the requested) is no longer run: the session does not start and the run is recorded as failed with the new failure reason `difficulty_mismatch` (domain `infrastructure`; a `difficulty_mismatch` event names the ids and difficulties). The `start` and `party_roster` events carry the difficulty of the instance as `difficulty`.
+
 ## [0.20.0-alpha] - 2026-12-07
 
 ### Added
