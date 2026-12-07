@@ -484,6 +484,8 @@ struct DungeonLeadState
     uint32 walkBlockedReportTs = 0; // last walk_blocked event (0 = none in this episode)
     std::map<uint64, DungeonLeadKernel::StragglerBrought> stragglerBrought;  // times each bot was brought to the leader
     std::map<uint64, DungeonRunBackEntry> runBack;  // party bots on their way back, by guid
+    // The fall watch of each party bot (DungeonLead::RescueFallenMembers), by guid.
+    std::map<uint64, DungeonLeadKernel::FallWatch> fallWatch;
     std::map<uint64, DungeonRejoinDeaths> rejoinDeaths;  // deaths on the way back, by guid
     uint32 partyOutOfCombatSince = 0;               // the party's last fight ended (0 = in a fight)
     uint32 teleportReturnTs = 0;                    // last return of a dead bot by teleport (RunBackOnFoot = 0)

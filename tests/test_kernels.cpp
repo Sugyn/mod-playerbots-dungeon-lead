@@ -2973,7 +2973,7 @@ namespace
                                    "mark_moon", "combat_unit_joined", "mob_fleeing", "cc_outcome", "cc_landed",
                                    "cc_released", "dead_member_state", "strategy_restored", "pull_gate",
                                    "boss_state", "boss_state_conflict", "pickup_hold", "pickup_hold_end",
-                                   "unit_evaded"})
+                                   "unit_evaded", "fall_rescue"})
             Check(LivenessRepeatEvent(repeat) && !LivenessCountsEvent(repeat),
                   (std::string("a repeating wait or flap report is not progress: ") + repeat).c_str());
         for (char const* progress : {"state_transition", "mob_died", "boss_killed", "pull_start", "pull_established",
@@ -4596,6 +4596,165 @@ namespace
         Check(LeaderOffGround(true, false), "no height and off the navmesh: inside the rock");
     }
 
+    void TestFallRescue()
+    {
+        // Looks at a bot every two seconds; the bot stands, then sinks.
+        auto look = [](float x, float y, float z, bool grounded, bool exempt = false, bool combat = false) {
+            FallLook o;
+            o.mapId = 601;
+            o.x = x;
+            o.y = y;
+            o.z = z;
+            o.grounded = grounded;
+            o.exempt = exempt;
+            o.inCombat = combat;
+            return o;
+        };
+
+        // The recorded fall: revived at the entrance (413, 796, 831), then z 831 -> 812 (+10 s) -> 747 (+44 s)
+        // -> 258 (+164 s) at one x/y, with no ground and no navmesh under it.
+        {
+            FallWatch w;
+            uint32_t t = 1000;
+            Check(!ObserveFall(w, look(413.f, 796.f, 831.4f, true), t), "revived on the entrance platform: grounded");
+            Check(w.refValid && w.refZ > 831.f, "the entrance is its last valid position");
+            bool rescued = false;
+            uint32_t at = 0;
+            float z = 831.f;
+            for (int i = 0; i < 90 && !rescued; ++i)
+            {
+                t += 2000;
+                z -= 3.5f;
+                rescued = ObserveFall(w, look(413.f, 796.f, z, false), t);
+                at = t;
+            }
+            Check(rescued, "a bot that sinks through the world is put back");
+            Check(at - 1000 <= 30000, "... within about 30 seconds, not after 160");
+            Check(w.offGround && w.refZ > 831.f, "its last valid position is still the platform");
+            FallRescued(w, at);
+            Check(!w.seen && !w.refValid && w.rescues == 1, "a rescue starts the watch over at the new place");
+        }
+
+        // Not a fall: standing off the ground without descending (a hole in the height lookup), a short
+        // fall that lands, water, a transport, a jump of its own, a fight, a dead bot.
+        {
+            FallWatch w;
+            uint32_t t = 0;
+            ObserveFall(w, look(10.f, 10.f, 100.f, true), t);
+            bool any = false;
+            for (int i = 0; i < 30; ++i)
+                any = ObserveFall(w, look(10.f, 10.f, 100.f, false), t += 2000) || any;
+            Check(!any, "off the ground for a minute but not descending: no rescue");
+        }
+        {
+            FallWatch w;
+            uint32_t t = 0;
+            ObserveFall(w, look(10.f, 10.f, 100.f, true), t);
+            bool any = false;
+            for (float z = 100.f; z > 40.f; z -= 30.f)  // 2 s of free fall, then it lands
+                any = ObserveFall(w, look(10.f, 10.f, z, false), t += 1000) || any;
+            any = ObserveFall(w, look(10.f, 10.f, 40.f, true), t += 1000) || any;
+            Check(!any, "a fall of a few seconds that lands: no rescue");
+            Check(w.refZ == 40.f && !w.offGround, "... and the landing is the last valid position");
+        }
+        {
+            FallWatch w;
+            uint32_t t = 0;
+            ObserveFall(w, look(10.f, 10.f, 100.f, true), t);
+            bool any = false;
+            float z = 100.f;
+            for (int i = 0; i < 30; ++i)
+                any = ObserveFall(w, look(10.f, 10.f, z -= 8.f, false, /*exempt*/ true), t += 2000) || any;
+            Check(!any, "sinking in deep water, on an elevator or in the module's own jump: exempt");
+        }
+        {
+            FallWatch w;
+            uint32_t t = 0;
+            ObserveFall(w, look(10.f, 10.f, 100.f, true), t);
+            bool any = false;
+            float z = 100.f;
+            for (int i = 0; i < 12; ++i)
+                any = ObserveFall(w, look(10.f, 10.f, z -= 8.f, false, false, /*combat*/ true), t += 2000) || any;
+            Check(!any, "in a fight a fall of 90 yards is a knockback or a ledge: no rescue yet");
+            for (int i = 0; i < 12; ++i)
+                any = ObserveFall(w, look(10.f, 10.f, z -= 8.f, false, false, true), t += 2000) || any;
+            Check(any, "... but 170 yards below the last valid position it is a fall through the world");
+        }
+        {
+            FallWatch w;
+            uint32_t t = 0;
+            ObserveFall(w, look(10.f, 10.f, 100.f, true), t);
+            FallLook dead = look(10.f, 10.f, -300.f, false);
+            dead.alive = false;
+            Check(!ObserveFall(w, dead, t += 20000) && !w.refValid, "a dead bot is not rescued and forgets its spot");
+        }
+
+        // A teleport is not a fall, and resets the reference: a bot brought to the leader far below a
+        // spot it stood on earlier is grounded where it was put.
+        {
+            FallWatch w;
+            uint32_t t = 0;
+            ObserveFall(w, look(500.f, 600.f, 777.f, true), t);
+            ObserveFall(w, look(540.f, 540.f, 290.f, true), t += 2000);
+            Check(w.refValid && w.refZ == 290.f, "brought down by the leader: the new spot is its valid one");
+            bool any = false;
+            for (int i = 0; i < 10; ++i)
+                any = ObserveFall(w, look(540.f, 540.f, 290.f, true), t += 2000) || any;
+            Check(!any && !w.offGround, "... no fall measured against the old floor");
+        }
+        {
+            FallWatch w;
+            uint32_t t = 0;
+            ObserveFall(w, look(500.f, 600.f, 777.f, true), t);
+            // placed under the floor by a teleport: never grounded, 200 yards below where it stood
+            Check(!ObserveFall(w, look(500.f, 700.f, 570.f, false), t += 2000), "placed off the ground: the clock starts");
+            bool any = false;
+            for (int i = 0; i < 6; ++i)
+                any = ObserveFall(w, look(500.f, 700.f, 570.f, false), t += 2000) || any;
+            Check(!any, "... nothing known of a floor: no rescue without a descent");
+        }
+        {
+            FallWatch w;
+            uint32_t t = 0;
+            ObserveFall(w, look(500.f, 600.f, 777.f, true), t);
+            bool any = false;
+            for (int i = 0; i < 8; ++i)  // a gap of the guard pass (a paused session) in between
+                any = ObserveFall(w, look(500.f, 600.f, 777.f - 40.f * (i + 1), false), t += (i == 3 ? 30000 : 1000)) || any;
+            Check(!any, "looks far apart do not describe one fall");
+        }
+        {
+            FallWatch w;
+            uint32_t t = 0;
+            ObserveFall(w, look(500.f, 600.f, 777.f, true), t);
+            FallLook below = look(500.f, 600.f, 400.f, false);
+            ObserveFall(w, below, t += 2000);
+            below.z = 399.f;
+            Check(!ObserveFall(w, below, t += 2000), "the clock must run its time first");
+            bool due = false;
+            for (int i = 0; i < 6; ++i)
+                due = ObserveFall(w, below, t += 2000) || due;
+            Check(due, "377 yards below the last valid position and off the ground long enough: rescue");
+        }
+
+        // Where it is put back.
+        Check(DecideFallTarget(false, true, true, true, 0) == FallTarget::Leader, "a member next to the leader on the ground");
+        Check(DecideFallTarget(false, false, true, true, 0) == FallTarget::LastValid, "the leader fell too: its own last spot");
+        Check(DecideFallTarget(true, false, true, true, 0) == FallTarget::LastValid, "the leader to its last valid position");
+        Check(DecideFallTarget(true, false, false, true, 0) == FallTarget::Entrance, "no spot known: the entrance");
+        Check(DecideFallTarget(true, false, true, true, 1) == FallTarget::Entrance, "fell again after a rescue: the entrance");
+        Check(DecideFallTarget(false, true, true, true, 2) == FallTarget::Leader, "a member is still brought to a leader that stands");
+        Check(DecideFallTarget(true, false, true, true, kFallMaxRescues) == FallTarget::GiveUp, "bounded");
+        Check(DecideFallTarget(true, false, false, false, 0) == FallTarget::GiveUp, "nowhere to go");
+        {
+            FallWatch w;
+            FallRescued(w, 1000);
+            FallRescued(w, 2000);
+            FallLook o = look(1.f, 1.f, 1.f, true);
+            ObserveFall(w, o, 2000 + kFallRetryWindowMs + 1);
+            Check(w.rescues == 0, "the count of rescues ends with its window");
+        }
+    }
+
     void TestSpawnSpots()
     {
         Check(NextSpawnSpot(0, 0, 4), "nothing at the first of four points: go on");
@@ -6172,6 +6331,23 @@ void TestTankOpensBoss()
               std::string(ToString(BossOpen::MemberBeaten)) == "member_beaten" && std::string(ToString(BossOpen::LeaderEngaged)) == "leader_engaged",
           "the reasons of a release are named");
     Check(LivenessRepeatEvent("boss_open") && !LivenessCountsEvent("boss_open"), "the record is no progress of the session");
+    {
+        // a pull that is made ends the hold, named by what made it
+        BossOpenFacts e;
+        e.enabled = e.bossRow = e.leaderAlive = true;
+        e.pull = PullState::Established;
+        e.leaderIsVictim = true;
+        Check(DecideBossOpen(e) == BossOpen::LeaderIsVictim, "established with the boss on the leader: leader_victim");
+        e.leaderIsVictim = false;
+        e.msLeaderEngaged = 500;
+        Check(DecideBossOpen(e) == BossOpen::LeaderEngaged, "established with the leader engaged: leader_engaged");
+        e.msLeaderEngaged = 0;
+        e.memberIsVictim = true;
+        Check(DecideBossOpen(e) == BossOpen::MemberBeaten, "established with a member beaten: member_beaten");
+        e.memberIsVictim = false;
+        Check(DecideBossOpen(e) == BossOpen::Off, "established otherwise: pull_ended");
+        Check(DecideBossOpen(e) != BossOpen::Hold, "an established pull never holds");
+    }
 }
 
 void TestBossFightTelemetry()
@@ -7038,6 +7214,7 @@ int main()
     TestMoonRelease();
     TestMasterGate();
     TestLeaderOffGround();
+    TestFallRescue();
     TestPartyTeam();
     TestDpsSpec();
     TestBossOutOfPackScan();

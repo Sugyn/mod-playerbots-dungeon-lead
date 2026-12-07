@@ -651,6 +651,18 @@ class DeadTargetWaitTest(unittest.TestCase):
         self.assertEqual(ts["combat_s"], 19.0)
 
 
+class FallRescueTest(unittest.TestCase):
+    def test_fall_rescue_is_an_alert_and_its_teleport_is_a_member_teleport(self):
+        r = Run()
+        r.ev(0, "start")
+        r.ev(1000, "fall_rescue", {"detail": "Zathis last_valid z=258 depth=573", "who": "Zathis", "target": "last_valid"})
+        r.ev(1001, "member_teleport", {"detail": "Zathis fall_rescue fall_last_valid", "who": "Zathis",
+                                       "context": "fall_rescue", "reason": "fall_last_valid"})
+        m = model.reconstruct(r.events)
+        self.assertEqual([a["kind"] for a in m["alerts"]], ["fall_rescue"])
+        self.assertEqual([(t["kind"], t["reason"]) for t in m["teleports"]], [("member_to_leader", "fall_last_valid")])
+
+
 class TeleportTest(unittest.TestCase):
     def test_kinds_and_leader_warning(self):
         r = Run()

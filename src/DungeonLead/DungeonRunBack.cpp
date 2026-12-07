@@ -670,6 +670,150 @@ bool DungeonLead::TeleportMember(PlayerbotAI* leaderAI, Player* m, uint32_t mapI
     return m->TeleportTo(mapId, x, y, z, o);
 }
 
+namespace
+{
+    // Whether a bot stands on the ground: a floor within a few yards of its feet, or - where the
+    // height lookup has holes, in some tunnels - a navmesh polygon under it. A bot sunk far below the
+    // world has neither. The navmesh probe is only made when the height says no.
+    bool StandsOnGround(Player* m)
+    {
+        float const floorZ = m->GetMapHeight(m->GetPositionX(), m->GetPositionY(), m->GetPositionZ() + 2.0f);
+        if (floorZ > INVALID_HEIGHT + 1.0f && std::fabs(m->GetPositionZ() - floorZ) <= DungeonLeadKernel::kFallGroundYd)
+            return true;
+        return !(ProbeType(m) & (PATHFIND_FARFROMPOLY_START | PATHFIND_NOPATH));
+    }
+
+    // Where a fall is not one: in water, on a transport (a boat, an elevator), on a flight path, flying
+    // or levitating, in the middle of a jump this module ordered (a drop from a ledge).
+    bool FallExempt(DungeonLeadState const& st, Player* leader, Player* m, uint32 now)
+    {
+        if (m->IsInWater() || m->IsUnderWater() || m->GetTransport() || m->IsInFlight() || m->IsFlying() ||
+            m->IsLevitating() || m->IsBeingTeleported() || m->GetVehicle())
+            return true;
+        if (m == leader && st.dropJumping)
+            return true;
+        for (auto const& sent : st.dropMembersSent)
+            if (sent.first == m->GetGUID() && sent.second &&
+                getMSTimeDiff(sent.second, now) < DungeonLeadKernel::kDropJumpMaxMs + 2000)
+                return true;
+        return false;
+    }
+}
+
+void DungeonLead::RescueFallenMembers(PlayerbotAI* leaderAI, DungeonLeadState& st)
+{
+    Player* leader = leaderAI ? leaderAI->GetBot() : nullptr;
+    Group* group = leader ? leader->GetGroup() : nullptr;
+    if (!group || !st.mapId)
+        return;
+    uint32 const now = getMSTime();
+    DungeonRoute const* route = sDungeonRouteMgr.GetByLfgId(st.lfgId);
+    DungeonRouteMgr::Entrance entrance;
+    bool const haveEntrance = route && sDungeonRouteMgr.GetEntrance(*route, entrance);
+
+    // The leader first: the members are put back next to it when it stands on the ground.
+    std::vector<Player*> watched;
+    for (GroupReference* ref = group->GetFirstMember(); ref; ref = ref->next())
+    {
+        Player* m = ref->GetSource();
+        if (!m || !m->IsInWorld() || !IsSessionBot(m))
+            continue;
+        if (m == leader)
+            watched.insert(watched.begin(), m);
+        else
+            watched.push_back(m);
+    }
+
+    for (Player* m : watched)
+    {
+        uint64 const key = m->GetGUID().GetRawValue();
+        DungeonLeadKernel::FallWatch& w = st.fallWatch[key];
+        if (m->GetMapId() != st.mapId)
+        {
+            w = DungeonLeadKernel::FallWatch();  // outside the dungeon: nothing to watch
+            continue;
+        }
+        DungeonLeadKernel::FallLook look;
+        look.mapId = m->GetMapId();
+        look.x = m->GetPositionX();
+        look.y = m->GetPositionY();
+        look.z = m->GetPositionZ();
+        look.alive = m->IsAlive();
+        look.inCombat = m->IsInCombat();
+        look.exempt = look.alive && FallExempt(st, leader, m, now);
+        look.grounded = look.alive && !look.exempt && StandsOnGround(m);
+        if (!DungeonLeadKernel::ObserveFall(w, look, now))
+            continue;
+
+        bool const isLeader = m == leader;
+        auto const lit = st.fallWatch.find(leader->GetGUID().GetRawValue());
+        bool const leaderGrounded = !isLeader && leader->IsAlive() && leader->GetMapId() == m->GetMapId() &&
+                                    lit != st.fallWatch.end() && lit->second.seen && !lit->second.offGround;
+        DungeonLeadKernel::FallTarget const target = DungeonLeadKernel::DecideFallTarget(
+            isLeader, leaderGrounded, w.refValid, haveEntrance, w.rescues);
+        float const depth = w.refValid ? w.refZ - look.z : w.offGroundZ - look.z;
+        DungeonLeadKernel::JsonLine line;
+        line.Str("who", m->GetName())
+            .Str("role", Role(m))
+            .Bool("leader", isLeader)
+            .Str("target", DungeonLeadKernel::ToString(target))
+            .Num("x", look.x)
+            .Num("y", look.y)
+            .Num("z", look.z)
+            .Num("off_ground_ms", getMSTimeDiff(w.offGroundTs, now))
+            .Num("descent", w.offGroundZ - look.z)
+            .Num("depth", depth)
+            .Bool("last_valid", w.refValid)
+            .Num("rescues", uint32_t(w.rescues));
+        if (w.refValid)
+            line.Num("last_valid_x", w.refX).Num("last_valid_y", w.refY).Num("last_valid_z", w.refZ);
+
+        if (target == DungeonLeadKernel::FallTarget::GiveUp)
+        {
+            if (!w.gaveUp)
+            {
+                w.gaveUp = true;  // told once per window
+                DungeonLead::RecordEvent(leaderAI, "fall_rescue", m->GetName() + " give_up", line.Done());
+                LOG_ERROR("playerbots.dungeonlead", "[DungeonLead] {} keeps falling through the world ({:.0f} yd below its last "
+                          "valid position) - not put back again", m->GetName(), depth);
+            }
+            continue;
+        }
+
+        float tx = 0.f, ty = 0.f, tz = 0.f, to = m->GetOrientation();
+        uint32 tmap = m->GetMapId();
+        switch (target)
+        {
+            case DungeonLeadKernel::FallTarget::Leader:
+                tx = leader->GetPositionX();
+                ty = leader->GetPositionY();
+                tz = leader->GetPositionZ();
+                to = leader->GetOrientation();
+                break;
+            case DungeonLeadKernel::FallTarget::LastValid:
+                tx = w.refX;
+                ty = w.refY;
+                tz = w.refZ + 0.5f;
+                break;
+            default:
+                tmap = st.mapId;
+                tx = entrance.x;
+                ty = entrance.y;
+                tz = entrance.z;
+                to = entrance.o;
+                break;
+        }
+        line.Num("to_x", tx).Num("to_y", ty).Num("to_z", tz);
+        DungeonLead::RecordEvent(leaderAI, "fall_rescue",
+                                 m->GetName() + " " + DungeonLeadKernel::ToString(target) + " z=" +
+                                     std::to_string(int(look.z)) + " depth=" + std::to_string(int(depth)),
+                                 line.Done());
+        TeleportMember(leaderAI, m, tmap, tx, ty, tz, to, std::string("fall_") + DungeonLeadKernel::ToString(target),
+                       "fall_rescue");
+        DungeonLeadKernel::FallRescued(w, now);
+    }
+}
+
 DungeonLead::RunBackGate DungeonLead::RunBackGateFor(Player* bot)
 {
     if (!bot)

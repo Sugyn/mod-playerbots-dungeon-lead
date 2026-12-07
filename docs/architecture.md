@@ -315,7 +315,7 @@ it nor the party is in a fight, instead of walked a third time (`member_teleport
 back within that time is a bring as well, also after one. A dead bot that stays dead past all its
 bounds together is no longer waited for. And the fight of a bot walking back after a death
 farther from the leader than the hard range does not hold the party in combat (for up to 5 minutes
-from its first such fight): the party waits for the member in a recovery. Each bot is brought to the leader at most three times on one route step and twelve times in a run
+from its first such fight): the party waits for the member in a recovery. A bot that falls through the world (no floor and no navmesh under it, so every path from it fails) is put back by the guard pass: off the ground for 8 seconds, 25 yards lower than where it left the ground and 40 yards below the last spot it stood on (150 yards in a fight), next to the leader when the leader stands, else on that spot, else at the entrance, with a `fall_rescue` event (`DungeonLeadKernel::ObserveFall`); a bot in water, on a transport or a vehicle, in flight or in its own drop is not watched, and a real player never. Each bot is brought to the leader at most three times on one route step and twelve times in a run
 (route progress starts the step's count over, never the run's); past either the recovery runs its
 course and ends the run as `straggler_limit`, not as a missing player. The leader's
 own death is `WipeRecovery`. The route resumes after the last checkpoint confirmed
