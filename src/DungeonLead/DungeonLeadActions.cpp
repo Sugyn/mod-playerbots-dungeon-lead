@@ -4392,32 +4392,36 @@ bool DungeonLeadNextAction::Execute(Event /*event*/)
     if (step.kind == DungeonRouteKind::Talk)
         return WalkTalkStep(st, dest, step);
 
-    // A boss with several spawn points: go to the one whose spawn is alive in this instance, when
-    // the map has it loaded; otherwise the walk visits the points nearest first (below).
+    // A row with several spawn points: stay on the point the walk is on while it has a living
+    // creature; once it has none, go to the nearest point that has one, when the map has it loaded;
+    // otherwise the walk visits the points nearest first (below).
     bool spawnLive = false;
     if (!step.spawnSpots.empty())
     {
         Map::CreatureBySpawnIdContainer& store = bot->GetMap()->GetCreatureBySpawnIdStore();
+        std::vector<bool> spotLive(step.spawnSpots.size(), false);
+        std::vector<float> spotDist(step.spawnSpots.size(), 0.f);
         for (uint32 i = 0; i < step.spawnSpots.size(); ++i)
         {
             auto const range = store.equal_range(step.spawnSpots[i].spawnId);
-            bool const live = std::any_of(range.first, range.second,
-                                          [](auto const& kv) { return kv.second && kv.second->IsAlive(); });
-            spawnLive = spawnLive || live;
-            if (live && i != st.spotIndex)
-            {
-                st.spotIndex = uint8(i);
-                st.arrivedTold = false;
-                DungeonLead::RecordEventV2(botAI, "spawn_spot",
-                              DungeonLeadKernel::JsonLine()
-                                  .Str("name", step.boss)
-                                  .Num("step", uint32_t(st.stepIndex))
-                                  .Num("spot", uint32_t(i))
-                                  .Num("spots", uint32_t(step.spawnSpots.size()))
-                                  .Str("how", "live")
-                                  .Done());
-                break;
-            }
+            spotLive[i] = std::any_of(range.first, range.second,
+                                      [](auto const& kv) { return kv.second && kv.second->IsAlive(); });
+            spawnLive = spawnLive || spotLive[i];
+            spotDist[i] = bot->GetExactDist(step.spawnSpots[i].x, step.spawnSpots[i].y, step.spawnSpots[i].z);
+        }
+        size_t const chosen = DungeonLeadKernel::ChooseSpawnSpot(st.spotIndex, spotLive, spotDist);
+        if (chosen != st.spotIndex)
+        {
+            st.spotIndex = uint8(chosen);
+            st.arrivedTold = false;
+            DungeonLead::RecordEventV2(botAI, "spawn_spot",
+                          DungeonLeadKernel::JsonLine()
+                              .Str("name", step.boss)
+                              .Num("step", uint32_t(st.stepIndex))
+                              .Num("spot", uint32_t(chosen))
+                              .Num("spots", uint32_t(step.spawnSpots.size()))
+                              .Str("how", "live")
+                              .Done());
         }
     }
     if (st.spotIndex < step.spawnSpots.size())
