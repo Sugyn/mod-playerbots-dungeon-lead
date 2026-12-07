@@ -10,6 +10,10 @@ entry, position and note, in the same order) except
   - `heroic_only` rows, which exist in the heroic route only, and
   - the differences listed in ALLOWED_DIFFERENCES below, each with the reason it is meant.
 
+Two more things fail the check, so that the comparison cannot silently skip a dungeon: a heroic route that
+is not in exactly one pair (the name or the map of one of the two differs), and a heroic dungeon of
+data/lfg_dungeons.tsv (type 5) whose normal dungeon has a route but that has none itself.
+
 `tools/check_route_sql.py` runs the check on data/dungeon_routes.csv; `tools/heroic_sync.py` rewrites a heroic
 route from its normal route.
 """
@@ -19,6 +23,7 @@ from collections import defaultdict
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 CSV = os.path.join(ROOT, "data", "dungeon_routes.csv")
+LFG = os.path.join(ROOT, "data", "lfg_dungeons.tsv")
 
 # (heroic lfg id, "normal" or "heroic", kind, row name) -> why the row exists in one route only.
 # Keep it short; a row that belongs in both routes does not go here.
@@ -43,12 +48,42 @@ def routes(rows):
 
 
 def pairs(rows):
-    """[(normal id, heroic id)]: the ids of one map and dungeon name, difficulty 0 and difficulty 1."""
+    """[(normal id, heroic id)]: the ids of one map and dungeon name, difficulty 0 and difficulty 1,
+    where exactly one id of each difficulty has that map and name."""
+    return _grouped(rows)[0]
+
+
+def _grouped(rows):
     by_name = defaultdict(lambda: ([], []))
+    names = {}
     for lfg, rs in routes(rows).items():
         by_name[(rs[0]["map"], rs[0]["lfg_name"])][int(rs[0]["difficulty"])].append(lfg)
-    return sorted((n, h) for normal, heroic in by_name.values() if len(normal) == len(heroic) == 1
-                  for n, h in [(normal[0], heroic[0])])
+        names[lfg] = (rs[0]["lfg_name"], rs[0]["map"])
+    paired, unpaired = [], []
+    for normal, heroic in by_name.values():
+        if len(normal) == len(heroic) == 1:
+            paired.append((normal[0], heroic[0]))
+        else:
+            unpaired += [(h, names[h]) for h in heroic]
+    return sorted(paired), sorted(unpaired)
+
+
+def lfg_pairs(path=LFG):
+    """[(normal id, heroic id)] of the dungeon list: a heroic dungeon (type 5) and the one normal dungeon
+    (type 1) of the same map and name."""
+    entries = []
+    with open(path) as f:
+        next(f)
+        for line in f:
+            p = line.rstrip("\n").split("\t")
+            entries.append((int(p[0]), p[1], p[4], p[6]))
+    out = []
+    for hid, name, map_id, kind in entries:
+        if kind == "5":
+            normal = [i for i, n, m, k in entries if k == "1" and m == map_id and n == name]
+            if len(normal) == 1:
+                out.append((normal[0], hid))
+    return sorted(out)
 
 
 def _same(r):
@@ -79,10 +114,17 @@ def pair_problems(normal_rows, heroic_rows, heroic_id, allowed=None):
     return problems
 
 
-def parity_problems(rows, allowed=None):
-    """Every problem of every normal/heroic pair of `rows` (the CSV's rows)."""
+def parity_problems(rows, allowed=None, dungeon_list=None):
+    """Every problem of every normal/heroic pair of `rows` (the CSV's rows). `dungeon_list` is the
+    [(normal id, heroic id)] of lfg_pairs(): a heroic id of it without a route, whose normal id has one,
+    is a problem; None leaves that check out."""
     by_id = routes(rows)
-    out = []
-    for n, h in pairs(rows):
+    paired, unpaired = _grouped(rows)
+    out = [f"lfg {h} ({name}, map {m}) is a heroic route without exactly one normal route of the same map and name"
+           for h, (name, m) in unpaired]
+    for n, h in paired:
         out += pair_problems(by_id[n], by_id[h], h, allowed)
+    for n, h in dungeon_list or []:
+        if n in by_id and h not in by_id:
+            out.append(f"lfg {h} has no route, its normal dungeon lfg {n} has one")
     return out

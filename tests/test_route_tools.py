@@ -1,5 +1,7 @@
 """Tests for tools/route_insert.py (routes.tsv notes) and tools/check_route_sql.py (TSV note check)."""
+import contextlib
 import csv
+import io
 import os
 import sys
 import tempfile
@@ -74,7 +76,8 @@ class InsertTool(unittest.TestCase):
             saved = (route_insert.ROOT, sys.argv)
             route_insert.ROOT, sys.argv = root, ["route_insert.py", lfg, "2", rows, "0001_test", "why"]
             try:
-                route_insert.main()
+                with contextlib.redirect_stdout(io.StringIO()):
+                    route_insert.main()
             finally:
                 route_insert.ROOT, sys.argv = saved
             read = lambda *p: open(os.path.join(root, *p)).read()
@@ -183,10 +186,6 @@ class TransactionForm(unittest.TestCase):
         sql = route_sql.with_guard_count(self.update().replace("= 2;", "= 9;"))
         self.assertEqual(route_sql.form_problems(sql, False), [])
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 def crow(lfg, step, kind, boss, entry="1", x="1", y="1", z="1", note="", diff=None, name="Test", map_id="5"):
     return {"lfg_id": str(lfg), "lfg_name": name, "map": map_id, "difficulty": str(diff if diff is not None else int(lfg > 50)),
             "expansion": "1", "wing": "-", "step": str(step), "kind": kind, "boss": boss, "entry": entry, "x": x, "y": y,
@@ -240,10 +239,30 @@ class HeroicParity(unittest.TestCase):
         self.assertEqual(route_parity.pairs(self.NORMAL), [])
         self.assertEqual(route_parity.parity_problems(self.NORMAL), [])
 
+    def test_a_heroic_route_that_is_in_no_pair_is_reported(self):
+        for edit in (lambda r: dict(r, lfg_name="Tset"), lambda r: dict(r, map="6")):  # a typo in the name or the map
+            heroic = [edit(r) for r in self.heroic()]
+            problems = self.problems(heroic)
+            self.assertEqual(len(problems), 1, problems)
+            self.assertIn("lfg 59", problems[0])
+            self.assertIn("without exactly one normal route", problems[0])
+
+    def test_two_normal_routes_of_one_name_leave_the_heroic_route_unpaired(self):
+        twin = [dict(r, lfg_id="10") for r in self.NORMAL]
+        self.assertEqual(len(route_parity.parity_problems(self.NORMAL + twin + self.heroic())), 1)
+
+    def test_a_heroic_route_that_is_gone_is_reported_when_the_dungeon_list_has_it(self):
+        self.assertEqual(route_parity.parity_problems(self.NORMAL, dungeon_list=[(9, 59)]),
+                         ["lfg 59 has no route, its normal dungeon lfg 9 has one"])
+        self.assertEqual(route_parity.parity_problems(self.NORMAL + self.heroic(), dungeon_list=[(9, 59)]), [])
+        self.assertEqual(route_parity.parity_problems([], dungeon_list=[(9, 59)]), [])
+
     def test_every_heroic_route_of_the_repository_equals_its_normal_route(self):
         rows = route_parity.load()
-        self.assertGreaterEqual(len(route_parity.pairs(rows)), 9)
-        self.assertEqual(route_parity.parity_problems(rows), [])
+        listed = route_parity.lfg_pairs()
+        self.assertEqual(len(listed), 32)
+        self.assertEqual(route_parity.pairs(rows), listed)
+        self.assertEqual(route_parity.parity_problems(rows, dungeon_list=listed), [])
 
     def test_the_nexus_commander_has_a_row_for_each_faction_at_his_spawn(self):
         by_id = route_parity.routes(route_parity.load())[226]
@@ -266,6 +285,16 @@ class HeroicSync(unittest.TestCase):
         self.assertEqual([(r["step"], r["boss"]) for r in new],
                          [("1", "First"), ("2", "Anchor"), ("3", "A"), ("4", "Yor"), ("5", "B")])
         self.assertEqual({(r["lfg_id"], r["difficulty"], r["map"]) for r in new}, {("59", "1", "5")})
+
+    def test_a_repeated_predecessor_gets_the_heroic_only_row_once_after_the_right_repeat(self):
+        normal = [crow(9, 1, "optional", "Pack", "20"), crow(9, 2, "boss", "A", "10"), crow(9, 3, "optional", "Pack", "20")]
+        old = self.heroic_old(("optional", "Pack", "20"), ("heroic_only", "X", "30"), ("boss", "A", "10"),
+                              ("optional", "Pack", "20"))
+        new = heroic_sync.sync_route(normal, old, 59)
+        self.assertEqual([r["boss"] for r in new], ["Pack", "X", "A", "Pack"])
+        old = self.heroic_old(("optional", "Pack", "20"), ("boss", "A", "10"), ("optional", "Pack", "20"),
+                              ("heroic_only", "X", "30"))
+        self.assertEqual([r["boss"] for r in heroic_sync.sync_route(normal, old, 59)], ["Pack", "A", "Pack", "X"])
 
     def test_a_row_after_a_heroic_only_row_that_the_normal_route_lacks_stops_the_tool(self):
         old = self.heroic_old(("boss", "Gone", "99"), ("heroic_only", "Yor", ""))
@@ -297,3 +326,25 @@ class HeroicSync(unittest.TestCase):
             self.assertEqual(len(route_sql.parse_values(update)), 4)
             self.assertEqual(len(route_sql.parse_values(rollback)), 3)
             self.assertIn("`lfg_id`=59 AND", update)
+
+    def test_a_base_sql_that_cannot_be_rewritten_leaves_every_file_as_it_was(self):
+        header = "lfg_id,lfg_name,map,difficulty,expansion,wing,step,kind,boss,entry,x,y,z,source,note"
+        old = self.heroic_old(("boss", "A", "10"), ("boss", "B", "11", "2", "2", "2", "first=7"))
+        csv_lines = [header] + [",".join(r[c] for c in header.split(",")) for r in self.NORMAL + old]
+        values = [heroic_sync.value_line(r) for r in self.NORMAL + old]
+        values.insert(4, values[0].replace("(9,", "(8,"))  # another id between the heroic rows
+        with tempfile.TemporaryDirectory() as root:
+            for d in ("data", "sql/updates"):
+                os.makedirs(os.path.join(root, d))
+            paths = [os.path.join(root, "data", "dungeon_routes.csv"), os.path.join(root, "sql", "playerbots_dungeon_route.sql")]
+            texts = ["\n".join(csv_lines) + "\n", "CREATE TABLE x;\nINSERT INTO t VALUES\n" + ",\n".join(values) + ";\n"]
+            for path, text in zip(paths, texts):
+                open(path, "w").write(text)
+            with self.assertRaises(SystemExit):
+                heroic_sync.main(["0001_test", "why", "9:59"], root)
+            self.assertEqual([open(p).read() for p in paths], texts)
+            self.assertEqual(os.listdir(os.path.join(root, "sql", "updates")), [])
+
+
+if __name__ == "__main__":
+    unittest.main()

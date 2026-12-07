@@ -30,25 +30,37 @@ q = route_sql.q
 
 def sync_route(normal_rows, heroic_rows, heroic_id):
     """The heroic route (CSV rows, steps 1..N) for `heroic_id`: `normal_rows` relabelled, with the
-    `heroic_only` rows of `heroic_rows` kept after the row they follow."""
+    `heroic_only` rows of `heroic_rows` kept after the row they follow. A row is found by its kind, name
+    and entry and, when the route repeats that, by which of the repeats it is (the 2nd "Pack" row)."""
     head = heroic_rows[0]
-    after, before, previous = {}, [], None
     ident = lambda r: (r["kind"], r["boss"], r["entry"])
-    normal = [r for r in normal_rows if r["kind"] != "heroic_only"]
-    known = {ident(r) for r in normal}
+
+    def keyed(rows):
+        seen, out = {}, []
+        for r in rows:
+            seen[ident(r)] = seen.get(ident(r), 0) + 1
+            out.append(((ident(r), seen[ident(r)]), r))
+        return out
+
+    normal = keyed([r for r in normal_rows if r["kind"] != "heroic_only"])
+    known = {k for k, _ in normal}
+    after, before, previous = {}, [], None
+    seen = {}
     for r in heroic_rows:
         if r["kind"] != "heroic_only":
-            previous = ident(r) if ident(r) in known else sys.exit(
-                f"lfg {heroic_id}: the heroic row {r['boss']!r} is not in the normal route, so a heroic_only row "
-                f"cannot be placed after it")
+            seen[ident(r)] = seen.get(ident(r), 0) + 1
+            previous = (ident(r), seen[ident(r)])
+            if previous not in known:
+                sys.exit(f"lfg {heroic_id}: the heroic row {r['boss']!r} is not in the normal route, so a heroic_only "
+                         f"row cannot be placed after it")
         elif previous is None:
             before.append(r)
         else:
             after.setdefault(previous, []).append(r)
     out = list(before)
-    for r in normal:
+    for k, r in normal:
         out.append(r)
-        out += after.get(ident(r), [])
+        out += after.get(k, [])
     result = []
     for step, r in enumerate(out, 1):
         n = dict(r)
@@ -104,6 +116,18 @@ def main(argv=None, root=ROOT):
     heroic_ids = [h for _, h in pairs]
     lines = {h: [value_line(r) for r in new[h]] for h in heroic_ids}
 
+    # base SQL: each heroic route replaced line by line (checked first, so a failure leaves nothing written)
+    sql_lines = sql_text.split("\n")
+    for h in heroic_ids:
+        idx = [i for i, l in enumerate(sql_lines) if l.startswith(f"({h},")]
+        if idx[-1] - idx[0] + 1 != len(idx):
+            sys.exit(f"lfg {h}: its rows are not contiguous in the base SQL")
+        end = sql_lines[idx[-1]][-1]
+        newl = [v + "," for v in lines[h]]
+        newl[-1] = newl[-1][:-1] + end
+        sql_lines[idx[0]:idx[-1] + 1] = newl
+    new_sql = route_sql.with_guard_count("\n".join(sql_lines))
+
     # CSV: untouched rows stay as they are; each heroic route is replaced in the place of its first row
     def csv_line(r):
         buf = io.StringIO()
@@ -120,18 +144,7 @@ def main(argv=None, root=ROOT):
             out += [csv_line(n) for n in new[h]]
     with open(csv_path, "w") as f:
         f.write("\n".join(out) + "\n")
-
-    # base SQL: the same, line by line
-    sql_lines = sql_text.split("\n")
-    for h in heroic_ids:
-        idx = [i for i, l in enumerate(sql_lines) if l.startswith(f"({h},")]
-        end = sql_lines[idx[-1]][-1]
-        newl = [v + "," for v in lines[h]]
-        newl[-1] = newl[-1][:-1] + end
-        if idx[-1] - idx[0] + 1 != len(idx):
-            sys.exit(f"lfg {h}: its rows are not contiguous in the base SQL")
-        sql_lines[idx[0]:idx[-1] + 1] = newl
-    open(sql_path, "w").write(route_sql.with_guard_count("\n".join(sql_lines)))
+    open(sql_path, "w").write(new_sql)
 
     label = ", ".join(sorted({names[h] for h in heroic_ids}))
     updates = os.path.join(root, "sql", "updates")
@@ -141,9 +154,8 @@ def main(argv=None, root=ROOT):
     with open(os.path.join(updates, update + ".rollback.sql"), "w") as f:
         f.write(f"-- Rollback of {update}: puts the previous heroic routes of {label} back.\n" +
                 script(heroic_ids, previous))
-    for h in heroic_ids:
-        print(f"lfg {h}: {len(previous[h])} rows before, {len(new[h])} after")
+    return [f"lfg {h}: {len(previous[h])} rows before, {len(new[h])} after" for h in heroic_ids]
 
 
 if __name__ == "__main__":
-    main()
+    print("\n".join(main()))

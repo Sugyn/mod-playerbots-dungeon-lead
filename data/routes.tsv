@@ -436,7 +436,7 @@
 203	-	2	event	Gortok Palehoof	animal gauntlet
 203	-	3	event	Skadi the Ruthless	gauntlet + harpoons
 203	-	4	boss	King Ymiron
-225	-	1	heroic_only	Commander Stoutbeard	heroic only; a Horde party meets Commander Stoutbeard, an Alliance party Commander Kolurg (26798) in his place; the heroic route has a row for each
+225	-	1	heroic_only	Commander Stoutbeard	heroic only; the Commander of the first hall as a Horde party meets him (an Alliance party meets Commander Kolurg (26798) in his place; the heroic route 226 in the CSV has a row with the position for each)
 225	-	2	optional	Mage Hunter Ascendant	patrol of 3 at the west end of the Commander hall
 225	-	3	optional	Mage Hunter Ascendant	patrol of 3 at the east end of the Commander hall
 225	-	4	optional	Mage Hunter Ascendant	group of 3 before Telestra

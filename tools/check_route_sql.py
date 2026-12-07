@@ -153,7 +153,7 @@ def main():
     for lfg, step, boss, tsv_note, csv_note in bad[:20]:
         print(f"  routes.tsv note differs from the CSV: lfg {lfg} step {step} {boss}: {tsv_note!r} != {csv_note!r}")
     ok = ok and not bad
-    parity = route_parity.parity_problems(route_parity.load(CSV))
+    parity = route_parity.parity_problems(route_parity.load(CSV), dungeon_list=route_parity.lfg_pairs())
     for problem in parity[:20]:
         print(f"  heroic route differs from its normal route: {problem}")
     print(f"{len(route_parity.pairs(route_parity.load(CSV)))} normal/heroic pairs, {len(parity)} difference(s)")
