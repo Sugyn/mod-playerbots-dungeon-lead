@@ -6570,11 +6570,13 @@ void TestConeDodge()
     Check(DecideConeStep(f) == ConeStep::Nothing, "far from the caster: nothing of it is the dodge's");
 
     // a member given up on is the class AI's again
-    Check(!ConeGivenUp(0, 0, 0) && !ConeGivenUp(1, 100, 1) && !ConeGivenUp(2, 5000, 1),
+    Check(!ConeGivenUp(0, 0, 0, false) && !ConeGivenUp(1, 100, 1, false) && !ConeGivenUp(2, 5000, 1, false),
           "a member is not given up on while it has orders or searches left");
-    Check(ConeGivenUp(0, 0, kConeMaxSearches), "no open spot found twice: given up");
-    Check(!ConeGivenUp(kConeMaxMoves, kConeMoveRepeatMs - 1, 0) && ConeGivenUp(kConeMaxMoves, kConeMoveRepeatMs, 0),
+    Check(ConeGivenUp(0, 0, kConeMaxSearches, false), "no open spot found twice: given up");
+    Check(!ConeGivenUp(kConeMaxMoves, kConeMoveRepeatMs - 1, 0, false) && ConeGivenUp(kConeMaxMoves, kConeMoveRepeatMs, 0, false),
           "the walk orders used up: given up once the last one has had its time");
+    Check(!ConeGivenUp(kConeMaxMoves, 5000, 0, true), "... but not while it is still walking out");
+    Check(ConeGivenUp(0, 0, kConeMaxSearches, true), "no open spot: given up, moving or not");
     ConeFacts g;
     g.applies = g.alive = g.canMove = g.inZone = true;
     g.distToCaster = 5.0f;

@@ -199,7 +199,7 @@ vehicle, jumping, knocked back or charging) walks to the nearest open spot outsi
 (`DungeonLeadKernel::DecideConeAct`, `ConeDodgeCandidates`): the spot has ground, the navmesh way to it is not
 much longer than the straight line. A channel is ended first, because a walk order given to a channelling bot
 is held up and would count as sent. While the cast runs a multiplier keeps every other movement, a jump or
-charge to the target (by action name) and every spell with a cast time away from the member, so nothing brings it
+charge to the target (by action name) and, while it is in the zone or walking, every spell with a cast time away from the member, so nothing brings it
 back into the zone or stops the walk; it also sets aside mod-playerbots' Ingvar tank dodge by action name. A
 member that no open spot was found for twice, or that is still in the zone after three walk orders, is given up on
 (`ConeGivenUp`): nothing is kept from it any more. When the cast ends the bot's other actions and the formation

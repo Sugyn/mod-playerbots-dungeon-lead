@@ -2446,7 +2446,7 @@ namespace DungeonLeadKernel
         }
     }
 
-    constexpr float kConeLeewayYd = 3.0f;      // the core adds 2 yd for a moving or falling target; 1 yd of margin
+    constexpr float kConeLeewayYd = 3.0f;      // margin around the spell's radius
     constexpr float kConeRingYd = 3.0f;        // a target within 2 yd of the caster is hit at any angle; 1 yd of margin
     constexpr float kConeMarginDeg = 30.0f;    // added to the half angle
     constexpr float kConeMinHalfDeg = 60.0f;   // the telemetry's `front` sector
@@ -2550,14 +2550,15 @@ namespace DungeonLeadKernel
     };
 
     // A member that was sent and is still in the zone, or that no open way out was found for, is
-    // given up: from then on the dodge neither moves it nor holds it (it is the class AI's again).
+    // given up: from then on the dodge neither moves it nor holds it (it is the class AI's again). A
+    // member still walking after its last order (slowed, or with a long way) is not.
     constexpr uint8_t kConeMaxMoves = 3;       // walk orders per member and cast
     constexpr uint32_t kConeMoveRepeatMs = 600;  // a walk order is repeated no sooner than this
     constexpr uint8_t kConeMaxSearches = 2;    // searches for an open spot that found none
 
-    inline bool ConeGivenUp(uint8_t moves, uint32_t msSinceMove, uint8_t failedSearches)
+    inline bool ConeGivenUp(uint8_t moves, uint32_t msSinceMove, uint8_t failedSearches, bool moving)
     {
-        return failedSearches >= kConeMaxSearches || (moves >= kConeMaxMoves && msSinceMove >= kConeMoveRepeatMs);
+        return failedSearches >= kConeMaxSearches || (moves >= kConeMaxMoves && msSinceMove >= kConeMoveRepeatMs && !moving);
     }
 
     struct ConeFacts
@@ -2623,7 +2624,8 @@ namespace DungeonLeadKernel
     inline bool IsGapCloserAction(std::string const& name)
     {
         return name == "charge" || name == "intercept" || name == "feral charge" || name == "feral charge - bear" ||
-               name == "feral charge - cat" || name == "demon charge" || name == "shadowstep" || name == "heroic leap";
+               name == "feral charge - cat" || name == "demon charge" || name == "shadowstep" || name == "killing spree" ||
+               name == "heroic leap";
     }
 
     // mod-playerbots' own Utgarde Keep tank dodge, which ends 2 yd behind the boss, on the ring's edge.

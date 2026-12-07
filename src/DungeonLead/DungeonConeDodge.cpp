@@ -144,9 +144,10 @@ namespace
 
     // Whether the dodge has given up on a member: no open way out found, or its walk orders used up.
     // Caller holds g_dodgeMtx.
-    bool GivenUpLocked(Dodge const& d, uint32 now)
+    bool GivenUpLocked(Player* bot, Dodge const& d, uint32 now)
     {
-        return DungeonLeadKernel::ConeGivenUp(d.moves, d.moves ? getMSTimeDiff(d.lastMoveMs, now) : 0, d.failedSearches);
+        return DungeonLeadKernel::ConeGivenUp(d.moves, d.moves ? getMSTimeDiff(d.lastMoveMs, now) : 0, d.failedSearches,
+                                              bot->isMoving());
     }
 
     bool CanWalk(Player* bot)
@@ -169,7 +170,7 @@ namespace
         {
             std::lock_guard<std::mutex> lock(g_dodgeMtx);
             auto const it = g_dodges.find(bot->GetGUID().GetRawValue());
-            f.givenUp = it != g_dodges.end() && GivenUpLocked(it->second, getMSTime());
+            f.givenUp = it != g_dodges.end() && GivenUpLocked(bot, it->second, getMSTime());
         }
         return f;
     }

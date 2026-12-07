@@ -399,7 +399,8 @@ AiPlayerbot.DungeonLead.HeroicRestSeconds = 20
 #                      normal and heroic). 1 = a party member in the cone, or in the ring of about
 #                      3 yd around the boss, walks to the nearest open spot outside it as soon as the
 #                      cast is seen (ending a channel first), and nothing moves it back, jumps or
-#                      charges it to the boss or starts a spell with a cast time until the cast ends;
+#                      charges it to the boss until the cast ends (nor starts a spell with a cast
+#                      time while it is in the zone or walking);
 #                      a member no open spot is found for, or that is still in the zone after three
 #                      walk orders, is left to the class AI again. This sets aside mod-playerbots'
 #                      own Utgarde Keep tank dodge, which ends 2 yd behind the boss, inside the ring.
