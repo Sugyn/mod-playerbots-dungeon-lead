@@ -385,6 +385,10 @@ struct DungeonLeadState
     uint32 bossOpenOrderTs = 0;
     uint32 bossOpenLeaderSince = 0;
     uint32 bossOpenHeldSince = 0;
+    // The pause after a fight held for a hurt member (a heroic dungeon, DungeonLeadKernel::
+    // PostCombatPauseMs): since when (0 = no hold), and the lowest health % the party began it with.
+    uint32 restHeldSince = 0;
+    float restStartHealthPct = 100.f;
     // Combat anchor: where the current fight began (set by DungeonLeadBrain at the start of every
     // fight, cleared once the session walks on). The tank does not chase a target beyond the leash
     // radius of it, nor a mob beating a party member beyond PickupRadius (DungeonLeadKernel::ChaseAllowed).

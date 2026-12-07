@@ -143,6 +143,25 @@ the step), and a hold the controller does not refresh for 5 seconds is no hold. 
 ends. The class AI of the held members does everything else as before (heals, buffs, follows, fights what attacks them); only
 the attack on the row's own units waits. `TankOpensBoss = 0` leaves the party as it was.
 
+The same hold covers the pull of a trash pack row, the rows that are no boss rows (`AiPlayerbot.DungeonLead.TankOpensPack`: 0 = never,
+1 = in heroic dungeons, the default, 2 = in every dungeon). A heroic pack of elites kills a damage dealer or healer that opened
+the fight, and so drew the pack, within seconds; the tank takes the same hits for much longer. Only a row's own creatures are
+held (the pull target, the pack's lead and its members), through the same published hold, the same releases and the same 6 second
+bound after the pull order: a creature the leader meets on the way and that no row names is not, nor is a creature that already
+has a victim. With 1 a normal dungeon is decided exactly as before (the hold of a pack row is off there), and a boss row follows
+`TankOpensBoss` alone, whatever `TankOpensPack` says. The `boss_open` event names the kind of row (`row`: `boss` or `pack`).
+
+In a heroic dungeon the pause after a fight is held longer while a member is hurt (`HeroicRestHealthPct`, 85 by default, for
+`HeroicRestSeconds`, 20 by default, at most). Between two fights the leader waits only for the pause every fight gets
+(`PostCombatMinSeconds`) and for readiness, whose health limit is `PostCombatMinHealthPct` (50): a normal pack does not punish a
+party that starts it a little hurt, a heroic one does. The rest counts the leader and every living member on the leader's map that
+is not in a fight (a bot walking back from far away is judged by its distance alone), is re-read on every pass, so it ends the
+pass the party is back up, and is bounded counted from the end of the fight; a party that is not rested by then walks on. The
+healer heals a member below mod-playerbots' `AlmostFullHealth` (85), so a limit at or below that waits for a heal, not for natural
+regeneration. It is a pause of the `PostCombat` state, not a recovery: it cannot end a run, and a normal dungeon is not affected. A
+`rest_hold` event records each rest that went beyond the ordinary pause (how long, why it ended: `rested`, `limit` or `fight`, the
+party's lowest health when it began and when it ended).
+
 Before a pull the target plan takes every hostile within 20 yards of the row's lead, and a boss ranks first. A boss that
 stands near a pack is therefore left out of the scan of every row that is not a boss row: a creature the module ranks as a
 boss, or the entry of a boss row of the route, is no pull target, no mark and no plan candidate for a pack row, so the pull

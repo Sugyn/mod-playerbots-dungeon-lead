@@ -2973,7 +2973,7 @@ namespace
                                    "mark_moon", "combat_unit_joined", "mob_fleeing", "cc_outcome", "cc_landed",
                                    "cc_released", "dead_member_state", "strategy_restored", "pull_gate",
                                    "boss_state", "boss_state_conflict", "pickup_hold", "pickup_hold_end",
-                                   "unit_evaded", "fall_rescue"})
+                                   "unit_evaded", "fall_rescue", "rest_hold"})
             Check(LivenessRepeatEvent(repeat) && !LivenessCountsEvent(repeat),
                   (std::string("a repeating wait or flap report is not progress: ") + repeat).c_str());
         for (char const* progress : {"state_transition", "mob_died", "boss_killed", "pull_start", "pull_established",
@@ -6265,7 +6265,7 @@ void TestTankOpensBoss()
 {
     BossOpenFacts f;
     f.enabled = true;
-    f.bossRow = true;
+    f.row = true;
     f.leaderAlive = true;
     f.pull = PullState::Marking;
     Check(DecideBossOpen(f) == BossOpen::Hold, "a boss row's pull before the order: the party is held");
@@ -6286,9 +6286,9 @@ void TestTankOpensBoss()
     f.enabled = false;
     Check(DecideBossOpen(f) == BossOpen::Off, "TankOpensBoss 0: nobody is held");
     f.enabled = true;
-    f.bossRow = false;
+    f.row = false;
     Check(DecideBossOpen(f) == BossOpen::Off, "a pack that is no boss row: nobody is held");
-    f.bossRow = true;
+    f.row = true;
     f.leaderAlive = false;
     Check(DecideBossOpen(f) == BossOpen::Off, "a dead leader opens nothing: the party is not held for it");
     f.leaderAlive = true;
@@ -6334,7 +6334,7 @@ void TestTankOpensBoss()
     {
         // a pull that is made ends the hold, named by what made it
         BossOpenFacts e;
-        e.enabled = e.bossRow = e.leaderAlive = true;
+        e.enabled = e.row = e.leaderAlive = true;
         e.pull = PullState::Established;
         e.leaderIsVictim = true;
         Check(DecideBossOpen(e) == BossOpen::LeaderIsVictim, "established with the boss on the leader: leader_victim");
@@ -6348,6 +6348,94 @@ void TestTankOpensBoss()
         Check(DecideBossOpen(e) == BossOpen::Off, "established otherwise: pull_ended");
         Check(DecideBossOpen(e) != BossOpen::Hold, "an established pull never holds");
     }
+}
+
+void TestTankOpensPack()
+{
+    // which rows the hold covers: a boss row follows TankOpensBoss alone, any other row TankOpensPack
+    for (uint32_t pack : {kTankOpensPackOff, kTankOpensPackHeroic, kTankOpensPackAll})
+        for (bool heroic : {false, true})
+        {
+            Check(OpenHoldCovers(true, true, pack, heroic), "a boss row is held with TankOpensBoss, whatever TankOpensPack says");
+            Check(!OpenHoldCovers(true, false, pack, heroic), "TankOpensBoss 0: no boss row is held, whatever TankOpensPack says");
+        }
+    Check(!OpenHoldCovers(false, true, kTankOpensPackOff, true) && !OpenHoldCovers(false, true, kTankOpensPackOff, false),
+          "TankOpensPack 0: no pack row is held, heroic or not");
+    Check(OpenHoldCovers(false, false, kTankOpensPackHeroic, true), "TankOpensPack 1: a pack row of a heroic dungeon is held");
+    Check(!OpenHoldCovers(false, true, kTankOpensPackHeroic, false),
+          "TankOpensPack 1: a pack row of a normal dungeon is not held (as before), whatever TankOpensBoss says");
+    Check(OpenHoldCovers(false, false, kTankOpensPackAll, false) && OpenHoldCovers(false, false, kTankOpensPackAll, true),
+          "TankOpensPack 2: a pack row is held in every dungeon");
+
+    // the verdict for a held pack row is the boss row's: the same releases, the same bound
+    BossOpenFacts f;
+    f.enabled = OpenHoldCovers(false, false, kTankOpensPackHeroic, true);
+    f.row = true;
+    f.leaderAlive = true;
+    f.pull = PullState::Approaching;
+    Check(DecideBossOpen(f) == BossOpen::Hold, "a heroic pack row's pull under way: the party is held");
+    f.leaderIsVictim = true;
+    Check(DecideBossOpen(f) == BossOpen::LeaderIsVictim, "the pack attacks the leader: released at once");
+    f.leaderIsVictim = false;
+    f.orderGiven = true;
+    f.msSinceOrder = kBossOpenMaxAfterOrderMs;
+    f.pull = PullState::Establishing;
+    Check(DecideBossOpen(f) == BossOpen::TimedOut, "6 s after the order: released, a fight never waits longer");
+    f.enabled = OpenHoldCovers(false, true, kTankOpensPackHeroic, false);
+    Check(DecideBossOpen(f) == BossOpen::Off, "the same row in a normal dungeon: nobody is held, as before");
+}
+
+void TestHeroicRest()
+{
+    PartyFacts f = Party();
+    Check(LowestRestHealthPct(f) == 100.0f && !NeedsRest(f, 85.0f), "a rested party needs no rest");
+    f.members[3].healthPct = 70.0f;
+    Check(LowestRestHealthPct(f) == 70.0f && NeedsRest(f, 85.0f), "a member at 70% needs rest below 85%");
+    Check(!NeedsRest(f, 70.0f) && !NeedsRest(f, 50.0f), "not at or below the limit itself");
+    Check(!NeedsRest(f, 0.0f), "a limit of 0 asks for no rest");
+
+    // who is not waited for
+    f.members[3].alive = false;
+    Check(!NeedsRest(f, 85.0f), "a dead member is the run back's, not the rest's");
+    f.members[3].alive = true;
+    f.members[3].sameMap = false;
+    Check(!NeedsRest(f, 85.0f), "a member on another map is not waited for");
+    f.members[3].sameMap = true;
+    f.members[3].returningFar = true;
+    Check(!NeedsRest(f, 85.0f), "a bot walking back from far away is judged by its distance alone");
+    f.members[3].returningFar = false;
+    f.members[3].inCombat = true;
+    Check(!NeedsRest(f, 85.0f), "a member in a fight is no rest");
+    f.members[3].inCombat = false;
+    f.members[0].healthPct = 60.0f;  // the leader itself counts
+    Check(LowestRestHealthPct(f) == 60.0f && NeedsRest(f, 85.0f), "the leader's own health counts");
+
+    // the pause: as always in a normal dungeon, longer only in a heroic one that has a member to wait for
+    constexpr uint32_t kBase = 3000, kRest = 20000;
+    Check(PostCombatPauseMs(kBase, false, true, kRest) == kBase, "a normal dungeon: the pause is the one every fight gets");
+    Check(PostCombatPauseMs(kBase, true, false, kRest) == kBase, "a heroic dungeon with a rested party: the same");
+    Check(PostCombatPauseMs(kBase, true, true, kRest) == kRest, "a heroic dungeon with a hurt member: the rest bound");
+    Check(PostCombatPauseMs(kBase, true, true, 0) == kBase, "HeroicRestSeconds 0 asks for no rest");
+    Check(PostCombatPauseMs(kBase, true, true, kBase) == kBase && PostCombatPauseMs(30000, true, true, 10000) == 30000,
+          "the rest never shortens the pause");
+
+    // in the state machine: the party stays in PostCombat for the rest bound, then the readiness decides
+    ActiveFacts a;
+    a.current = LeadState::PostCombat;
+    a.walkReady = true;
+    a.postCombatMinMs = PostCombatPauseMs(kBase, true, true, kRest);
+    a.msInState = kBase + 1000;
+    Check(DecideActive(a).next == LeadState::PostCombat, "a hurt heroic party is still held after the ordinary pause");
+    a.msInState = kRest - 1;
+    Check(DecideActive(a).next == LeadState::PostCombat, "... until the bound");
+    a.msInState = kRest;
+    Check(DecideActive(a).next == LeadState::Travelling, "... and walks on at the bound, hurt or not");
+    a.postCombatMinMs = PostCombatPauseMs(kBase, true, false, kRest);
+    a.msInState = kBase + 1000;
+    Check(DecideActive(a).next == LeadState::Travelling, "the pass that finds the party rested ends the pause");
+    a.postCombatMinMs = PostCombatPauseMs(kBase, false, true, kRest);
+    Check(DecideActive(a).next == LeadState::Travelling, "a normal dungeon walks on after the ordinary pause as before");
+    Check(LivenessRepeatEvent("rest_hold") && !LivenessCountsEvent("rest_hold"), "the record is no progress of the session");
 }
 
 void TestBossFightTelemetry()
@@ -7242,6 +7330,8 @@ int main()
     TestFirstHit();
     TestStandMarkHold();
     TestTankOpensBoss();
+    TestTankOpensPack();
+    TestHeroicRest();
     TestBossFightTelemetry();
     TestEvadingUnits();
     TestLivenessMove();

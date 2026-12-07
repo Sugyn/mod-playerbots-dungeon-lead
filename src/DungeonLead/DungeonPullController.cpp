@@ -21,6 +21,7 @@
 #include "GridNotifiersImpl.h"
 #include "Group.h"
 #include "Log.h"
+#include "Map.h"
 #include "MotionMaster.h"
 #include "Player.h"
 #include "Playerbots.h"
@@ -134,8 +135,10 @@ namespace
             add(botAI->GetCreature(guid));
 
         DungeonLeadKernel::BossOpenFacts f;
-        f.enabled = sDungeonLeadConfig.dungeonLeadTankOpensBoss;
-        f.bossRow = pack.bossPack && !units.empty();
+        f.enabled = DungeonLeadKernel::OpenHoldCovers(pack.bossPack, sDungeonLeadConfig.dungeonLeadTankOpensBoss,
+                                                      sDungeonLeadConfig.dungeonLeadTankOpensPack,
+                                                      bot->GetMap() && bot->GetMap()->IsHeroic());
+        f.row = !units.empty();
         f.leaderAlive = bot->IsAlive();
         f.pull = pull;
         f.orderGiven = st.bossOpenOrderTs != 0;
@@ -175,6 +178,7 @@ namespace
         DungeonLead::RecordEventV2(botAI, "boss_open",
                                    DungeonLeadKernel::JsonLine()
                                        .Str("name", pack.name)
+                                       .Str("row", pack.bossPack ? "boss" : "pack")
                                        .Str("why", verdict == DungeonLeadKernel::BossOpen::Off
                                                        ? "pull_ended"
                                                        : DungeonLeadKernel::ToString(verdict))
