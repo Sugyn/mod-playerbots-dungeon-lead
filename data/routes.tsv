@@ -348,19 +348,41 @@
 148	-	3	optional	Ethereal Sorcerer	pack that joins Pandemonius as adds
 148	-	4	optional	Ethereal Sorcerer	pack of 7 next to Pandemonius; joins him as adds
 148	-	5	boss	Pandemonius
-148	-	6	optional	Mana Leech	pack on the way to Tavarok
-148	-	7	optional	Ethereal Priest	pack on the way to Tavarok
-148	-	8	optional	Ethereal Priest	pack on the way to Tavarok
-148	-	9	optional	Ethereal Sorcerer	pack on the way to Tavarok
-148	-	10	optional	Nexus Terror	pack on the way to Tavarok
-148	-	11	optional	Ethereal Darkcaster	pack on the way to Tavarok
-148	-	12	optional	Ethereal Sorcerer	pack on the way to Tavarok
-148	-	13	boss	Tavarok
-148	-	15	optional	Ethereal Spellbinder	pack on the way to Shaffar
-148	-	16	optional	Nexus Stalker	pack on the way to Shaffar
-148	-	17	optional	Ethereal Spellbinder	pack on the way to Shaffar
-148	-	18	optional	Ethereal Spellbinder	pack on the way to Shaffar
-148	-	19	boss	Nexus-Prince Shaffar
+148	-	6	optional	Ethereal Crypt Raider	pack of 2 south of Pandemonius
+148	-	7	optional	Ethereal Priest	pack of 4 on the way to the corridor
+148	-	8	optional	Ethereal Sorcerer	pack of 3 next to the Mana Leech pack
+148	-	9	optional	Mana Leech	pack on the way to Tavarok
+148	-	10	optional	Ethereal Priest	pack on the way to Tavarok
+148	-	11	optional	Ethereal Sorcerer	pack of 3 below the corridor
+148	-	12	optional	Ethereal Priest	pack on the way to Tavarok
+148	-	13	optional	Ethereal Sorcerer	pack on the way to Tavarok
+148	-	14	optional	Ethereal Sorcerer	pack of 3 in the corridor
+148	-	15	optional	Ethereal Darkcaster	pack of 4 in the corridor
+148	-	16	optional	Nexus Terror	pack on the way to Tavarok
+148	-	17	optional	Ethereal Darkcaster	pack on the way to Tavarok
+148	-	18	optional	Ethereal Sorcerer	pack on the way to Tavarok
+148	-	19	optional	Ethereal Darkcaster	pack of 5 on the way to Tavarok
+148	-	20	optional	Ethereal Sorcerer	pack of 4 with a patrolling Nexus Terror - on the way to Tavarok
+148	-	21	optional	Ethereal Darkcaster	pair of Darkcasters 30 yd from Tavarok
+148	-	22	boss	Tavarok
+148	-	24	optional	Mana Leech	pack of 3 at the start of the west corridor
+148	-	25	optional	Nexus Stalker	pack of 3 in the west corridor
+148	-	26	optional	Ethereal Darkcaster	pair beside the west corridor
+148	-	27	optional	Ethereal Sorcerer	group of 4 in the west corridor - one of them patrols
+148	-	28	optional	Nexus Terror	single patrolling Nexus Terror
+148	-	29	optional	Nexus Stalker	pack of 3 in the west corridor
+148	-	30	optional	Ethereal Spellbinder	pair of Spellbinders in the west corridor
+148	-	31	optional	Nexus Terror	single Nexus Terror in the west corridor
+148	-	32	optional	Ethereal Spellbinder	pack on the way to Shaffar
+148	-	33	optional	Nexus Stalker	pack on the way to Shaffar
+148	-	34	optional	Ethereal Spellbinder	pack on the way to Shaffar
+148	-	35	optional	Nexus Terror	single Nexus Terror at the top of the ramp
+148	-	36	optional	Ethereal Spellbinder	single Spellbinder at the west end of the antechamber
+148	-	37	optional	Nexus Terror	patrol of 4 in the antechamber
+148	-	38	optional	Ethereal Spellbinder	pack on the way to Shaffar
+148	-	39	optional	Mana Leech	pack of 5 south of the way to Shaffar
+148	-	40	optional	Mana Leech	pack of 5 north of the way to Shaffar
+148	-	41	boss	Nexus-Prince Shaffar
 149	-	1	boss	Shirrak the Dead Watcher
 149	-	2	boss	Exarch Maladaar
 150	-	1	boss	Darkweaver Syth
@@ -393,22 +415,46 @@
 198	-	3	boss	Priestess Delrissa	council
 198	-	4	boss	Kael'thas Sunstrider
 # ===================== WOTLK (normal ids; heroics derived by map) =====================
-202	-	1	boss	Prince Keleseth
-202	-	2	boss	Skarvald the Constructor	with Dalronn the Controller
-202	-	3	boss	Dalronn the Controller	stands next to Skarvald and fights with him; the encounter is done only when both are dead
-202	-	4	boss	Ingvar the Plunderer
+202	-	1	required	Dragonflayer Forge Master	forge master 1 of 3: kill the three in order 1-2-3 - a later one evades until the one before it is engaged
+202	-	2	required	Dragonflayer Forge Master	forge master 2 of 3: engage only after forge master 1; it evades when pulled earlier
+202	-	3	required	Dragonflayer Forge Master	forge master 3 of 3: engage only after forge master 2; it evades when pulled earlier
+202	-	4	optional	Utgarde Keep path to Keleseth 1	path anchor; navmesh route from forge master 3 to Keleseth is 58 polygons long (offline A* on mmtile polygons)
+202	-	5	optional	Utgarde Keep path to Keleseth 2	path anchor; navmesh route from forge master 3 to Keleseth is 58 polygons long (offline A* on mmtile polygons)
+202	-	6	boss	Prince Keleseth
+202	-	7	optional	Utgarde Keep path to Skarvald 1	path anchor; navmesh route from Keleseth to Skarvald is 76 polygons long (offline A* on mmtile polygons)
+202	-	8	optional	Utgarde Keep path to Skarvald 2	path anchor; navmesh route from Keleseth to Skarvald is 76 polygons long (offline A* on mmtile polygons)
+202	-	9	optional	Utgarde Keep path to Skarvald 3	path anchor; navmesh route from Keleseth to Skarvald is 76 polygons long (offline A* on mmtile polygons)
+202	-	10	boss	Skarvald the Constructor	with Dalronn the Controller
+202	-	11	boss	Dalronn the Controller	stands next to Skarvald and fights with him; the encounter is done only when both are dead
+202	-	12	optional	Utgarde Keep path to Ingvar 1	path anchor; navmesh route from Dalronn to Ingvar is 79 polygons long (offline A* on mmtile polygons)
+202	-	13	optional	Utgarde Keep path to Ingvar 2	path anchor; navmesh route from Dalronn to Ingvar is 79 polygons long (offline A* on mmtile polygons)
+202	-	14	optional	Utgarde Keep path to Ingvar 3	path anchor; navmesh route from Dalronn to Ingvar is 79 polygons long (offline A* on mmtile polygons)
+202	-	15	optional	Utgarde Keep path to Ingvar 4	path anchor; navmesh route from Dalronn to Ingvar is 79 polygons long (offline A* on mmtile polygons)
+202	-	16	optional	Utgarde Keep path to Ingvar 5	path anchor; navmesh route from Dalronn to Ingvar is 79 polygons long (offline A* on mmtile polygons)
+202	-	17	boss	Ingvar the Plunderer
 203	-	1	event	Svala Sorrowgrave	ritual (script-spawned)
 203	-	2	event	Gortok Palehoof	animal gauntlet
 203	-	3	event	Skadi the Ruthless	gauntlet + harpoons
 203	-	4	boss	King Ymiron
 225	-	1	heroic_only	Commander Kolurg	Horde sees Kolurg / Alliance sees Commander Stoutbeard
-225	-	2	boss	Grand Magus Telestra
-225	-	3	boss	Anomalus
-225	-	4	boss	Ormorok the Tree-Shaper
-225	-	5	use	Telestra's Containment Sphere	selectable once Telestra is dead; frees Keristrasza together with the other two spheres; confirm=state
-225	-	6	use	Ormorok's Containment Sphere	selectable once Ormorok is dead; frees Keristrasza together with the other two spheres; confirm=state
-225	-	7	use	Anomalus' Containment Sphere	selectable once Anomalus is dead; the last of the three that frees Keristrasza; confirm=state
-225	-	8	boss	Keristrasza	attackable only after the three spheres are used
+225	-	2	optional	Mage Hunter Ascendant	patrol of 3 at the west end of the Commander hall
+225	-	3	optional	Mage Hunter Ascendant	patrol of 3 at the east end of the Commander hall
+225	-	4	optional	Mage Hunter Ascendant	group of 3 before Telestra
+225	-	5	optional	Mage Hunter Ascendant	group of 4 next to Telestra
+225	-	6	boss	Grand Magus Telestra
+225	-	7	optional	Path Telestra to Anomalus 1	path anchor on the lower ramp; navmesh route from Telestra to Anomalus is 74 polygons long (offline A* on mmtile polygons)
+225	-	8	optional	Path Telestra to Anomalus 2	path anchor on the lower ramp; navmesh route from Telestra to Anomalus is 74 polygons long (offline A* on mmtile polygons)
+225	-	9	optional	Azure Enforcer	group of 8 in the central hall
+225	-	10	boss	Anomalus
+225	-	11	optional	Path Anomalus to Ormorok 1	path anchor; navmesh route from Anomalus to Ormorok is 88 polygons long (offline A* on mmtile polygons)
+225	-	12	optional	Path Anomalus to Ormorok 2	path anchor; navmesh route from Anomalus to Ormorok is 88 polygons long (offline A* on mmtile polygons)
+225	-	13	optional	Path Anomalus to Ormorok 3	path anchor; navmesh route from Anomalus to Ormorok is 88 polygons long (offline A* on mmtile polygons)
+225	-	14	optional	Path Anomalus to Ormorok 4	path anchor; navmesh route from Anomalus to Ormorok is 88 polygons long (offline A* on mmtile polygons)
+225	-	15	boss	Ormorok the Tree-Shaper
+225	-	16	use	Telestra's Containment Sphere	selectable once Telestra is dead; frees Keristrasza together with the other two spheres; confirm=state
+225	-	17	use	Ormorok's Containment Sphere	selectable once Ormorok is dead; frees Keristrasza together with the other two spheres; confirm=state
+225	-	18	use	Anomalus' Containment Sphere	selectable once Anomalus is dead; the last of the three that frees Keristrasza; confirm=state
+225	-	19	boss	Keristrasza	attackable only after the three spheres are used
 206	-	1	boss	Drakos the Interrogator
 206	-	2	skip	The Oculus	vehicle dungeon after Drakos: Varos Cloudstrider -> Mage-Lord Urom -> Ley-Guardian Eregos on drakes
 209	-	1	skip	The Culling of Stratholme	event dungeon: Arthas escort, Meathook -> Salramm -> Chrono-Lord Epoch -> (Infinite Corruptor H) -> Mal'Ganis
@@ -416,13 +462,35 @@
 208	-	2	boss	Maiden of Grief
 208	-	3	event	Brann Bronzebeard	Tribunal of Ages escort, opens Sjonnir door
 208	-	4	boss	Sjonnir The Ironshaper
-214	-	1	boss	Trollgore
-214	-	2	event	Novos the Summoner	waves
-214	-	3	boss	King Dred
-214	-	4	boss	The Prophet Tharon'ja
-204	-	1	boss	Krik'thir the Gatewatcher	watchers Gashra/Narjil/Silthik first
-204	-	2	optional	Hadronox	web climb
-204	-	3	boss	Anub'arak
+214	-	1	optional	Drak'Tharon Keep path to den	path anchor on the walk to Trollgore and 37 yd from the near den group; the den pull starts from here
+214	-	2	required	Ghoul Tormentor	den near group: Ghoul Tormentors with a Ghoul and a patrolling Belcher; pulled from range at the corridor mouth
+214	-	3	required	Ghoul Tormentor	den far group: Tormentors with a Ghoul/Soulmage/Warrior and a patrolling Belcher; pulled after the near group
+214	-	4	optional	Ghoul Tormentor	den east group of 3, 18 yd from the path to Trollgore
+214	-	5	boss	Trollgore
+214	-	6	event	Novos the Summoner	waves
+214	-	7	boss	King Dred
+214	-	8	optional	Drak'Tharon Keep path Dred to Tharon'ja 1	path anchor; navmesh route from King Dred to Tharon'ja is 722 yd and 68 polygons long (offline A* on mmtile polygons)
+214	-	9	optional	Drak'Tharon Keep path Dred to Tharon'ja 2	path anchor; navmesh route from King Dred to Tharon'ja is 722 yd and 68 polygons long (offline A* on mmtile polygons)
+214	-	10	optional	Drak'Tharon Keep path Dred to Tharon'ja 3	path anchor; navmesh route from King Dred to Tharon'ja is 722 yd and 68 polygons long (offline A* on mmtile polygons)
+214	-	11	optional	Drak'Tharon Keep path Dred to Tharon'ja 4	path anchor; navmesh route from King Dred to Tharon'ja is 722 yd and 68 polygons long (offline A* on mmtile polygons)
+214	-	12	optional	Drak'Tharon Keep path Dred to Tharon'ja 5	path anchor; navmesh route from King Dred to Tharon'ja is 722 yd and 68 polygons long (offline A* on mmtile polygons)
+214	-	13	optional	Drak'Tharon Keep path Dred to Tharon'ja 6	path anchor; navmesh route from King Dred to Tharon'ja is 722 yd and 68 polygons long (offline A* on mmtile polygons)
+214	-	14	optional	Drak'Tharon Keep path Dred to Tharon'ja 7	path anchor; navmesh route from King Dred to Tharon'ja is 722 yd and 68 polygons long (offline A* on mmtile polygons)
+214	-	15	optional	Drak'Tharon Keep path Dred to Tharon'ja 8	path anchor; navmesh route from King Dred to Tharon'ja is 722 yd and 68 polygons long (offline A* on mmtile polygons)
+214	-	16	boss	The Prophet Tharon'ja
+204	-	1	required	Anub'ar Warrior	corridor group of 3 (Warrior/Skirmisher/Webspinner) north of the Krik'thir room
+204	-	2	required	Watcher Silthik	group of 3 with a Skirmisher and a Shadowcaster; first of the three watcher groups before Krik'thir
+204	-	3	required	Watcher Gashra	group of 3 with a Skirmisher and a Warrior; second of the three watcher groups before Krik'thir
+204	-	4	required	Watcher Narjil	group of 3 with a Shadowcaster and a Warrior; third of the three watcher groups before Krik'thir
+204	-	5	boss	Krik'thir the Gatewatcher	watchers Gashra/Narjil/Silthik first
+204	-	6	optional	Azjol-Nerub path Krik'thir to Hadronox 1	path anchor; navmesh route from Krik'thir to Hadronox is 592 yd and 59 polygons long (offline A* on mmtile polygons)
+204	-	7	optional	Azjol-Nerub path Krik'thir to Hadronox 2	path anchor; navmesh route from Krik'thir to Hadronox is 592 yd and 59 polygons long (offline A* on mmtile polygons)
+204	-	8	optional	Azjol-Nerub path Krik'thir to Hadronox 3	path anchor; navmesh route from Krik'thir to Hadronox is 592 yd and 59 polygons long (offline A* on mmtile polygons)
+204	-	9	optional	Azjol-Nerub path Krik'thir to Hadronox 4	path anchor; navmesh route from Krik'thir to Hadronox is 592 yd and 59 polygons long (offline A* on mmtile polygons)
+204	-	10	optional	Azjol-Nerub path Krik'thir to Hadronox 5	path anchor; navmesh route from Krik'thir to Hadronox is 592 yd and 59 polygons long (offline A* on mmtile polygons)
+204	-	11	optional	Azjol-Nerub path Krik'thir to Hadronox 6	path anchor; navmesh route from Krik'thir to Hadronox is 592 yd and 59 polygons long (offline A* on mmtile polygons)
+204	-	12	optional	Hadronox	web climb
+204	-	13	boss	Anub'arak
 207	-	1	boss	General Bjarngrim	patrols
 207	-	2	boss	Volkhan
 207	-	3	boss	Ionar

@@ -405,19 +405,41 @@ Legend: `spawn` = static spawn in `creature` table (entry + x/y/z resolved), `sc
 3. **Ethereal Sorcerer** *(optional)* — entry 18313 @ (-67.7, -67.3, -0.8) — pack that joins Pandemonius as adds
 4. **Ethereal Sorcerer** *(optional)* — entry 18313 @ (-46.7, -97.8, -0.9) — pack of 7 next to Pandemonius; joins him as adds
 5. **Pandemonius** — entry 18341 @ (-68, -118.9, -1.2)
-6. **Mana Leech** *(optional)* — entry 19306 @ (-8.8, -227.2, 1.9) — pack on the way to Tavarok
-7. **Ethereal Priest** *(optional)* — entry 18317 @ (-32.8, -223.6, -0.2) — pack on the way to Tavarok
-8. **Ethereal Priest** *(optional)* — entry 18317 @ (-111.2, -219.3, -0.2) — pack on the way to Tavarok
-9. **Ethereal Sorcerer** *(optional)* — entry 18313 @ (-115.3, -199.5, -1.3) — pack on the way to Tavarok
-10. **Nexus Terror** *(optional)* — entry 19307 @ (-207.6, -258.5, -1.0) — pack on the way to Tavarok
-11. **Ethereal Darkcaster** *(optional)* — entry 18331 @ (-209.6, -245.2, -1.0) — pack on the way to Tavarok
-12. **Ethereal Sorcerer** *(optional)* — entry 18313 @ (-215.4, -223.4, -0.9) — pack on the way to Tavarok
-13. **Tavarok** — entry 18343 @ (-321.7, -222.2, -0.8)
-15. **Ethereal Spellbinder** *(optional)* — entry 18312 @ (-353.0, -70.3, -1.0) — pack on the way to Shaffar
-16. **Nexus Stalker** *(optional)* — entry 18314 @ (-389.2, -73.2, -0.9) — pack on the way to Shaffar
-17. **Ethereal Spellbinder** *(optional)* — entry 18312 @ (-375.6, -37.7, -0.9) — pack on the way to Shaffar
-18. **Ethereal Spellbinder** *(optional)* — entry 18312 @ (-261.0, 7.9, 16.8) — pack on the way to Shaffar
-19. **Nexus-Prince Shaffar** — entry 18344 @ (-184.4, 9.3, 16.8)
+6. **Ethereal Crypt Raider** *(optional)* — entry 18311 @ (-62.6, -171.1, -0.9) — pack of 2 south of Pandemonius
+7. **Ethereal Priest** *(optional)* — entry 18317 @ (-64.8, -193.2, -1.8) — pack of 4 on the way to the corridor
+8. **Ethereal Sorcerer** *(optional)* — entry 18313 @ (-33.0, -197.8, -0.3) — pack of 3 next to the Mana Leech pack
+9. **Mana Leech** *(optional)* — entry 19306 @ (-8.8, -227.2, 1.9) — pack on the way to Tavarok
+10. **Ethereal Priest** *(optional)* — entry 18317 @ (-32.8, -223.6, -0.2) — pack on the way to Tavarok
+11. **Ethereal Sorcerer** *(optional)* — entry 18313 @ (-95.5, -239.6, 0.1) — pack of 3 below the corridor
+12. **Ethereal Priest** *(optional)* — entry 18317 @ (-111.2, -219.3, -0.2) — pack on the way to Tavarok
+13. **Ethereal Sorcerer** *(optional)* — entry 18313 @ (-115.3, -199.5, -1.3) — pack on the way to Tavarok
+14. **Ethereal Sorcerer** *(optional)* — entry 18313 @ (-149.4, -216.7, -0.7) — pack of 3 in the corridor
+15. **Ethereal Darkcaster** *(optional)* — entry 18331 @ (-181.6, -217.7, -0.9) — pack of 4 in the corridor
+16. **Nexus Terror** *(optional)* — entry 19307 @ (-207.6, -258.5, -1.0) — pack on the way to Tavarok
+17. **Ethereal Darkcaster** *(optional)* — entry 18331 @ (-209.6, -245.2, -1.0) — pack on the way to Tavarok
+18. **Ethereal Sorcerer** *(optional)* — entry 18313 @ (-215.4, -223.4, -0.9) — pack on the way to Tavarok
+19. **Ethereal Darkcaster** *(optional)* — entry 18331 @ (-220.1, -177.7, -1.0) — pack of 5 on the way to Tavarok
+20. **Ethereal Sorcerer** *(optional)* — entry 18313 @ (-255.7, -184.4, -0.9) — pack of 4 with a patrolling Nexus Terror - on the way to Tavarok
+21. **Ethereal Darkcaster** *(optional)* — entry 18331 @ (-299.2, -205.6, -1.4) — pair of Darkcasters 30 yd from Tavarok
+22. **Tavarok** — entry 18343 @ (-321.7, -222.2, -0.8)
+24. **Mana Leech** *(optional)* — entry 19306 @ (-379.8, -215.4, -1.0) — pack of 3 at the start of the west corridor
+25. **Nexus Stalker** *(optional)* — entry 18314 @ (-370.8, -197.5, -1.0) — pack of 3 in the west corridor
+26. **Ethereal Darkcaster** *(optional)* — entry 18331 @ (-351.8, -168.8, -0.9) — pair beside the west corridor
+27. **Ethereal Sorcerer** *(optional)* — entry 18313 @ (-395.8, -168.4, -0.9) — group of 4 in the west corridor - one of them patrols
+28. **Nexus Terror** *(optional)* — entry 19307 @ (-372.7, -147.5, -1.0) — single patrolling Nexus Terror
+29. **Nexus Stalker** *(optional)* — entry 18314 @ (-370.2, -132.9, -0.9) — pack of 3 in the west corridor
+30. **Ethereal Spellbinder** *(optional)* — entry 18312 @ (-370.6, -111.7, -0.9) — pair of Spellbinders in the west corridor
+31. **Nexus Terror** *(optional)* — entry 19307 @ (-370.5, -91.9, -1.0) — single Nexus Terror in the west corridor
+32. **Ethereal Spellbinder** *(optional)* — entry 18312 @ (-353.0, -70.3, -1.0) — pack on the way to Shaffar
+33. **Nexus Stalker** *(optional)* — entry 18314 @ (-389.2, -73.2, -0.9) — pack on the way to Shaffar
+34. **Ethereal Spellbinder** *(optional)* — entry 18312 @ (-375.6, -37.7, -0.9) — pack on the way to Shaffar
+35. **Nexus Terror** *(optional)* — entry 19307 @ (-372.2, 6.1, 7.9) — single Nexus Terror at the top of the ramp
+36. **Ethereal Spellbinder** *(optional)* — entry 18312 @ (-306.7, 8.0, 16.8) — single Spellbinder at the west end of the antechamber
+37. **Nexus Terror** *(optional)* — entry 19307 @ (-283.2, -4.0, 16.7) — patrol of 4 in the antechamber
+38. **Ethereal Spellbinder** *(optional)* — entry 18312 @ (-261.0, 7.9, 16.8) — pack on the way to Shaffar
+39. **Mana Leech** *(optional)* — entry 19306 @ (-227.7, -7.8, 17.0) — pack of 5 south of the way to Shaffar
+40. **Mana Leech** *(optional)* — entry 19306 @ (-228.3, 27.7, 17.5) — pack of 5 north of the way to Shaffar
+41. **Nexus-Prince Shaffar** — entry 18344 @ (-184.4, 9.3, 16.8)
 ### Auchenai Crypts (LFD 149, map 558, heroic LFD 178)
 
 1. **Shirrak the Dead Watcher** — entry 18371 @ (-50.9, -163.1, 26.4)
@@ -470,10 +492,23 @@ Legend: `spawn` = static spawn in `creature` table (entry + x/y/z resolved), `sc
 
 ### Utgarde Keep (LFD 202, map 574, heroic LFD 242)
 
-1. **Prince Keleseth** — entry 23953 @ (193.1, 197.5, 40.8)
-2. **Skarvald the Constructor** — entry 24200 @ (109.5, -33.7, 118.9) — with Dalronn the Controller
-3. **Dalronn the Controller** — entry 24201 @ (112.023, -40.2865, 118.861) — stands next to Skarvald and fights with him; the encounter is done only when both are dead
-4. **Ingvar the Plunderer** — entry 23954 @ (242.7, -333.6, 180.6)
+1. **Dragonflayer Forge Master** — entry 24079 @ (349.6, -39.3, 24.8) — forge master 1 of 3: kill the three in order 1-2-3 - a later one evades until the one before it is engaged
+2. **Dragonflayer Forge Master** — entry 24079 @ (385.8, -16.2, 24.8) — forge master 2 of 3: engage only after forge master 1; it evades when pulled earlier
+3. **Dragonflayer Forge Master** — entry 24079 @ (347.6, 4.6, 24.7) — forge master 3 of 3: engage only after forge master 2; it evades when pulled earlier
+4. **Utgarde Keep path to Keleseth 1** *(optional)* — entry 1 @ (376.0, 97.7, 31.0) — path anchor; navmesh route from forge master 3 to Keleseth is 58 polygons long (offline A* on mmtile polygons)
+5. **Utgarde Keep path to Keleseth 2** *(optional)* — entry 1 @ (319.0, 233.0, 31.0) — path anchor; navmesh route from forge master 3 to Keleseth is 58 polygons long (offline A* on mmtile polygons)
+6. **Prince Keleseth** — entry 23953 @ (193.1, 197.5, 40.8)
+7. **Utgarde Keep path to Skarvald 1** *(optional)* — entry 1 @ (97.0, 214.2, 49.5) — path anchor; navmesh route from Keleseth to Skarvald is 76 polygons long (offline A* on mmtile polygons)
+8. **Utgarde Keep path to Skarvald 2** *(optional)* — entry 1 @ (102.1, 104.5, 65.5) — path anchor; navmesh route from Keleseth to Skarvald is 76 polygons long (offline A* on mmtile polygons)
+9. **Utgarde Keep path to Skarvald 3** *(optional)* — entry 1 @ (92.0, 47.3, 109.5) — path anchor; navmesh route from Keleseth to Skarvald is 76 polygons long (offline A* on mmtile polygons)
+10. **Skarvald the Constructor** — entry 24200 @ (109.5, -33.7, 118.9) — with Dalronn the Controller
+11. **Dalronn the Controller** — entry 24201 @ (112.023, -40.2865, 118.861) — stands next to Skarvald and fights with him; the encounter is done only when both are dead
+12. **Utgarde Keep path to Ingvar 1** *(optional)* — entry 1 @ (240.8, -17.5, 178.5) — path anchor; navmesh route from Dalronn to Ingvar is 79 polygons long (offline A* on mmtile polygons)
+13. **Utgarde Keep path to Ingvar 2** *(optional)* — entry 1 @ (260.0, -65.0, 190.5) — path anchor; navmesh route from Dalronn to Ingvar is 79 polygons long (offline A* on mmtile polygons)
+14. **Utgarde Keep path to Ingvar 3** *(optional)* — entry 1 @ (251.7, -147.0, 190.5) — path anchor; navmesh route from Dalronn to Ingvar is 79 polygons long (offline A* on mmtile polygons)
+15. **Utgarde Keep path to Ingvar 4** *(optional)* — entry 1 @ (161.9, -181.2, 180.5) — path anchor; navmesh route from Dalronn to Ingvar is 79 polygons long (offline A* on mmtile polygons)
+16. **Utgarde Keep path to Ingvar 5** *(optional)* — entry 1 @ (195.5, -242.4, 180.5) — path anchor; navmesh route from Dalronn to Ingvar is 79 polygons long (offline A* on mmtile polygons)
+17. **Ingvar the Plunderer** — entry 23954 @ (242.7, -333.6, 180.6)
 ### Utgarde Pinnacle (LFD 203, map 575, heroic LFD 205)
 
 1. **Svala Sorrowgrave** **[event]** `script` — entry 26668 (no static spawn) — ritual (script-spawned)
@@ -482,13 +517,24 @@ Legend: `spawn` = static spawn in `creature` table (entry + x/y/z resolved), `sc
 4. **King Ymiron** — entry 26861 @ (392.8, -286.8, 109.3)
 ### The Nexus (LFD 225, map 576, heroic LFD 226)
 
-2. **Grand Magus Telestra** — entry 26731 @ (494.7, 89.1, -16)
-3. **Anomalus** — entry 26763 @ (637.7, -289.1, -9.1)
-4. **Ormorok the Tree-Shaper** — entry 26794 @ (265, -225.4, -9)
-5. **Telestra's Containment Sphere** `gameobject` — entry 188526 @ (281.923, -25.4521, -16.9398) — selectable once Telestra is dead; frees Keristrasza together with the other two spheres; confirm=state
-6. **Ormorok's Containment Sphere** `gameobject` — entry 188528 @ (281.783, 15.2074, -16.621) — selectable once Ormorok is dead; frees Keristrasza together with the other two spheres; confirm=state
-7. **Anomalus' Containment Sphere** `gameobject` — entry 188527 @ (322.153, 14.6832, -16.8019) — selectable once Anomalus is dead; the last of the three that frees Keristrasza; confirm=state
-8. **Keristrasza** — entry 26723 @ (301.5, -5.5, -15.5) — attackable only after the three spheres are used
+2. **Mage Hunter Ascendant** *(optional)* — entry 26727 @ (365.0, 151.3, -34.6) — patrol of 3 at the west end of the Commander hall
+3. **Mage Hunter Ascendant** *(optional)* — entry 26727 @ (483.9, 151.6, -34.4) — patrol of 3 at the east end of the Commander hall
+4. **Mage Hunter Ascendant** *(optional)* — entry 26727 @ (554.1, 116.7, -16.6) — group of 3 before Telestra
+5. **Mage Hunter Ascendant** *(optional)* — entry 26727 @ (520.8, 84.9, -16.0) — group of 4 next to Telestra
+6. **Grand Magus Telestra** — entry 26731 @ (494.7, 89.1, -16)
+7. **Path Telestra to Anomalus 1** *(optional)* — entry 1 @ (522.9, 48.6, -50.5) — path anchor on the lower ramp; navmesh route from Telestra to Anomalus is 74 polygons long (offline A* on mmtile polygons)
+8. **Path Telestra to Anomalus 2** *(optional)* — entry 1 @ (512.0, 34.7, -50.6) — path anchor on the lower ramp; navmesh route from Telestra to Anomalus is 74 polygons long (offline A* on mmtile polygons)
+9. **Azure Enforcer** *(optional)* — entry 26734 @ (632.9, -24.3, -5.9) — group of 8 in the central hall
+10. **Anomalus** — entry 26763 @ (637.7, -289.1, -9.1)
+11. **Path Anomalus to Ormorok 1** *(optional)* — entry 1 @ (652.1, -215.5, -15.0) — path anchor; navmesh route from Anomalus to Ormorok is 88 polygons long (offline A* on mmtile polygons)
+12. **Path Anomalus to Ormorok 2** *(optional)* — entry 1 @ (543.2, -202.2, -21.0) — path anchor; navmesh route from Anomalus to Ormorok is 88 polygons long (offline A* on mmtile polygons)
+13. **Path Anomalus to Ormorok 3** *(optional)* — entry 1 @ (429.0, -219.8, -14.0) — path anchor; navmesh route from Anomalus to Ormorok is 88 polygons long (offline A* on mmtile polygons)
+14. **Path Anomalus to Ormorok 4** *(optional)* — entry 1 @ (332.6, -267.5, -14.4) — path anchor; navmesh route from Anomalus to Ormorok is 88 polygons long (offline A* on mmtile polygons)
+15. **Ormorok the Tree-Shaper** — entry 26794 @ (265, -225.4, -9)
+16. **Telestra's Containment Sphere** `gameobject` — entry 188526 @ (281.923, -25.4521, -16.9398) — selectable once Telestra is dead; frees Keristrasza together with the other two spheres; confirm=state
+17. **Ormorok's Containment Sphere** `gameobject` — entry 188528 @ (281.783, 15.2074, -16.621) — selectable once Ormorok is dead; frees Keristrasza together with the other two spheres; confirm=state
+18. **Anomalus' Containment Sphere** `gameobject` — entry 188527 @ (322.153, 14.6832, -16.8019) — selectable once Anomalus is dead; the last of the three that frees Keristrasza; confirm=state
+19. **Keristrasza** — entry 26723 @ (301.5, -5.5, -15.5) — attackable only after the three spheres are used
 ### The Oculus (LFD 206, map 578, heroic LFD 211)
 
 1. **Drakos the Interrogator** — entry 27654 @ (947.8, 1045.8, 360.1)
@@ -504,15 +550,37 @@ Legend: `spawn` = static spawn in `creature` table (entry + x/y/z resolved), `sc
 4. **Sjonnir The Ironshaper** — entry 27978 @ (1295.2, 667.2, 189.7)
 ### Drak'Tharon Keep (LFD 214, map 600, heroic LFD 215)
 
-1. **Trollgore** — entry 26630 @ (-266.2, -660.1, 26.5)
-2. **Novos the Summoner** **[event]** — entry 26631 @ (-379.3, -737.7, 27.3) — waves
-3. **King Dred** — entry 27483 @ (-544.9, -697, 30.3)
-4. **The Prophet Tharon'ja** — entry 26632 @ (-236.8, -675.4, 131.9)
+1. **Drak'Tharon Keep path to den** *(optional)* — entry 1 @ (-350.0, -623.0, 11.0) — path anchor on the walk to Trollgore and 37 yd from the near den group; the den pull starts from here
+2. **Ghoul Tormentor** — entry 26621 @ (-322.7, -647.6, 11.0) — den near group: Ghoul Tormentors with a Ghoul and a patrolling Belcher; pulled from range at the corridor mouth
+3. **Ghoul Tormentor** — entry 26621 @ (-329.3, -658.4, 11.0) — den far group: Tormentors with a Ghoul/Soulmage/Warrior and a patrolling Belcher; pulled after the near group
+4. **Ghoul Tormentor** *(optional)* — entry 26621 @ (-307.0, -667.6, 10.5) — den east group of 3, 18 yd from the path to Trollgore
+5. **Trollgore** — entry 26630 @ (-266.2, -660.1, 26.5)
+6. **Novos the Summoner** **[event]** — entry 26631 @ (-379.3, -737.7, 27.3) — waves
+7. **King Dred** — entry 27483 @ (-544.9, -697, 30.3)
+8. **Drak'Tharon Keep path Dred to Tharon'ja 1** *(optional)* — entry 1 @ (-511.0, -720.0, 30.0) — path anchor; navmesh route from King Dred to Tharon'ja is 722 yd and 68 polygons long (offline A* on mmtile polygons)
+9. **Drak'Tharon Keep path Dred to Tharon'ja 2** *(optional)* — entry 1 @ (-479.0, -666.0, 55.0) — path anchor; navmesh route from King Dred to Tharon'ja is 722 yd and 68 polygons long (offline A* on mmtile polygons)
+10. **Drak'Tharon Keep path Dred to Tharon'ja 3** *(optional)* — entry 1 @ (-475.0, -616.0, 73.0) — path anchor; navmesh route from King Dred to Tharon'ja is 722 yd and 68 polygons long (offline A* on mmtile polygons)
+11. **Drak'Tharon Keep path Dred to Tharon'ja 4** *(optional)* — entry 1 @ (-404.0, -606.0, 72.0) — path anchor; navmesh route from King Dred to Tharon'ja is 722 yd and 68 polygons long (offline A* on mmtile polygons)
+12. **Drak'Tharon Keep path Dred to Tharon'ja 5** *(optional)* — entry 1 @ (-306.0, -622.0, 72.0) — path anchor; navmesh route from King Dred to Tharon'ja is 722 yd and 68 polygons long (offline A* on mmtile polygons)
+13. **Drak'Tharon Keep path Dred to Tharon'ja 6** *(optional)* — entry 1 @ (-298.0, -671.0, 98.0) — path anchor; navmesh route from King Dred to Tharon'ja is 722 yd and 68 polygons long (offline A* on mmtile polygons)
+14. **Drak'Tharon Keep path Dred to Tharon'ja 7** *(optional)* — entry 1 @ (-276.0, -714.0, 102.0) — path anchor; navmesh route from King Dred to Tharon'ja is 722 yd and 68 polygons long (offline A* on mmtile polygons)
+15. **Drak'Tharon Keep path Dred to Tharon'ja 8** *(optional)* — entry 1 @ (-247.0, -736.0, 116.0) — path anchor; navmesh route from King Dred to Tharon'ja is 722 yd and 68 polygons long (offline A* on mmtile polygons)
+16. **The Prophet Tharon'ja** — entry 26632 @ (-236.8, -675.4, 131.9)
 ### Azjol-Nerub (LFD 204, map 601, heroic LFD 241)
 
-1. **Krik'thir the Gatewatcher** — entry 28684 @ (529.6, 646.2, 777.4) — watchers Gashra/Narjil/Silthik first
-2. **Hadronox** *(optional)* — entry 28921 @ (522.5, 544.9, 674.7) — web climb
-3. **Anub'arak** — entry 29120 @ (551, 248.3, 224)
+1. **Anub'ar Warrior** — entry 28732 @ (541.3, 701.8, 776.9) — corridor group of 3 (Warrior/Skirmisher/Webspinner) north of the Krik'thir room
+2. **Watcher Silthik** — entry 28731 @ (543.8, 665.1, 776.2) — group of 3 with a Skirmisher and a Shadowcaster; first of the three watcher groups before Krik'thir
+3. **Watcher Gashra** — entry 28730 @ (526.7, 663.6, 775.8) — group of 3 with a Skirmisher and a Warrior; second of the three watcher groups before Krik'thir
+4. **Watcher Narjil** — entry 28729 @ (511.8, 666.5, 776.3) — group of 3 with a Shadowcaster and a Warrior; third of the three watcher groups before Krik'thir
+5. **Krik'thir the Gatewatcher** — entry 28684 @ (529.6, 646.2, 777.4) — watchers Gashra/Narjil/Silthik first
+6. **Azjol-Nerub path Krik'thir to Hadronox 1** *(optional)* — entry 1 @ (529.0, 611.0, 778.0) — path anchor; navmesh route from Krik'thir to Hadronox is 592 yd and 59 polygons long (offline A* on mmtile polygons)
+7. **Azjol-Nerub path Krik'thir to Hadronox 2** *(optional)* — entry 1 @ (531.0, 551.0, 770.0) — path anchor; navmesh route from Krik'thir to Hadronox is 592 yd and 59 polygons long (offline A* on mmtile polygons)
+8. **Azjol-Nerub path Krik'thir to Hadronox 3** *(optional)* — entry 1 @ (542.0, 500.0, 754.0) — path anchor; navmesh route from Krik'thir to Hadronox is 592 yd and 59 polygons long (offline A* on mmtile polygons)
+9. **Azjol-Nerub path Krik'thir to Hadronox 4** *(optional)* — entry 1 @ (587.0, 573.0, 726.0) — path anchor; navmesh route from Krik'thir to Hadronox is 592 yd and 59 polygons long (offline A* on mmtile polygons)
+10. **Azjol-Nerub path Krik'thir to Hadronox 5** *(optional)* — entry 1 @ (612.0, 532.0, 704.0) — path anchor; navmesh route from Krik'thir to Hadronox is 592 yd and 59 polygons long (offline A* on mmtile polygons)
+11. **Azjol-Nerub path Krik'thir to Hadronox 6** *(optional)* — entry 1 @ (561.0, 543.0, 686.0) — path anchor; navmesh route from Krik'thir to Hadronox is 592 yd and 59 polygons long (offline A* on mmtile polygons)
+12. **Hadronox** *(optional)* — entry 28921 @ (522.5, 544.9, 674.7) — web climb
+13. **Anub'arak** — entry 29120 @ (551, 248.3, 224)
 ### Halls of Lightning (LFD 207, map 602, heroic LFD 212)
 
 1. **General Bjarngrim** — entry 28586 @ (1262, -26.9, 33.5) — patrols
