@@ -1072,8 +1072,8 @@ namespace
                        .Bool("unreachable", c && c->CanNotReachTarget())
                        .Bool("crowd_controlled",
                              u->HasBreakableByDamageCrowdControlAura() ||
-                                 u->HasUnitState(UNIT_STATE_STUNNED | UNIT_STATE_ROOT | UNIT_STATE_CONFUSED |
-                                                 UNIT_STATE_FLEEING))
+                                 u->HasUnitState(UNIT_STATE_STUNNED | UNIT_STATE_CONFUSED | UNIT_STATE_FLEEING) ||
+                                 (u->HasUnitState(UNIT_STATE_ROOT) && !u->GetVehicle()))
                        .Bool("immune", u->HasUnitFlag(UNIT_FLAG_IMMUNE_TO_PC) || u->HasUnitFlag(UNIT_FLAG_NON_ATTACKABLE))
                        .Bool("in_combat", u->IsInCombat())
                        .Str("target", victim ? victim->GetName() : "")
