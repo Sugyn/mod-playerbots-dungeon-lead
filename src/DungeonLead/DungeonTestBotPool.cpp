@@ -148,17 +148,25 @@ namespace
     }
 
     // What PlayerbotFactory::Randomize() does after it has chosen a spec, once more for a spec set
-    // afterwards, in the same order: the trainer ranks of the spec's own spells, gear for the spec,
-    // and the enchants, gems and glyphs on it. New gear comes without enchants and gems, so equipment
-    // alone would leave the bot weaker than any other bot of its level.
+    // afterwards, in the same order. The strategies come first: the factory scores gear, enchants
+    // and gems for the role the bot's strategies name (IsTank/IsHeal without bySpec), and until the
+    // reset those are the ones of the spec it was rolled with. Then the trainer ranks of the spec's
+    // own spells, gear for the spec, the enchants and gems on it (new gear comes without them), and
+    // the consumables and glyphs that depend on the spec.
     void FitOutForSpec(PlayerbotFactory& factory, Player* bot)
     {
+        if (PlayerbotAI* botAI = GET_PLAYERBOT_AI(bot))
+        {
+            PlayerbotRepository::instance().Reset(botAI);
+            botAI->ResetStrategies(false);
+        }
         factory.InitAvailableSpells();
         factory.InitSpecialSpells();
         factory.InitEquipment(false, false);
         factory.InitAmmo();
         if (bot->GetLevel() >= sPlayerbotAIConfig.MinEnchantingBotLevel)
             factory.ApplyEnchantAndGemsNew();
+        factory.InitConsumables();
         factory.InitGlyphs();
     }
 
