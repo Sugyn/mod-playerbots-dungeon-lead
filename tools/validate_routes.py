@@ -17,7 +17,7 @@ Checks:
     This is the single most valuable check here.
   - x/y/z parse as finite numbers
   - a `stand=<x>/<y>/<z>` note token (the spot where the party holds a fight, DungeonLeadKernel::ParseStandNote)
-    is on a boss, required or event row only, is three numbers, and puts the spot in the world, on the
+    is on a boss, required, event or heroic_only row only, is three numbers, and puts the spot in the world, on the
     row's floor and within a pull (60 yd; a warning beyond the default PullRange of 30)
   - a `first=<entry>[/<entry>...]` note token (creatures the party kills before the row's own unit,
     DungeonLeadKernel::ParseFirstNote) is on a boss, required or event row only, is one to eight creature
@@ -242,7 +242,7 @@ def validate(data_dir=DATA):
 
 # A row's `stand=<x>/<y>/<z>` note token names the spot where the party holds that fight
 # (DungeonLeadKernel::ParseStandNote). The limits mirror CheckStandPlacement in DungeonLeadKernels.h.
-STAND_KINDS = {"boss", "required", "event"}
+STAND_KINDS = {"boss", "required", "event", "heroic_only"}
 STAND_NUMBER = r"-?[0-9]{1,7}(?:\.[0-9]{1,6})?"
 STAND_TOKEN = re.compile(r"(?<![A-Za-z0-9_])stand=([^\s;,)]*)")
 STAND_FULL = re.compile(rf"({STAND_NUMBER})/({STAND_NUMBER})/({STAND_NUMBER})")
@@ -253,7 +253,7 @@ STAND_MAX_FLOOR_DIFF_YD = 15.0
 
 
 def check_stand_spots(rows):
-    """`stand=` is for boss, required and event rows; it is three numbers, slash-separated, in the world,
+    """`stand=` is for boss, required, event and heroic_only rows; it is three numbers, slash-separated, in the world,
     on the row's own floor and within a pull of the row's unit. Returns (errors, warnings): a malformed
     token, a second token, a token on another kind, a row without a position or a spot that is out of the
     world, too far from the row (60 yd, the largest PullRange) or on another floor are errors; a spot
@@ -266,7 +266,7 @@ def check_stand_spots(rows):
             continue
         loc = f"line {i} (lfg_id={r['lfg_id']} step={r['step']} '{r['boss']}')"
         if r["kind"] not in STAND_KINDS:
-            errors.append(f"{loc}: stand= is for boss, required and event rows, this row is '{r['kind']}'")
+            errors.append(f"{loc}: stand= is for boss, required, event and heroic_only rows, this row is '{r['kind']}'")
             continue
         if len(tokens) > 1:
             errors.append(f"{loc}: stand= appears {len(tokens)} times, a row has one spot")

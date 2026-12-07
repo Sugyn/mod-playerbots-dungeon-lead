@@ -662,9 +662,9 @@ lfg_id,lfg_name,map,difficulty,expansion,wing,step,kind,boss,entry,x,y,z,source,
 219,Ahn'kahet: The Old Kingdom,619,1,2,-,4,heroic_only,Amanitar,,,,,-,
 219,Ahn'kahet: The Old Kingdom,619,1,2,-,5,boss,Herald Volazj,29311,519.9,-441.8,26.4,spawn,
 221,Violet Hold,608,1,2,-,1,skip,The Violet Hold,,,,,-,"event dungeon: 18 waves, 2 random of Erekem/Moragg/Ichoron/Xevozz/Lavanthor/Zuramat, Cyanigosa"
-226,The Nexus,576,1,2,-,1,heroic_only,Commander Stoutbeard,26796,424.5,186.0,-34.9,spawn,heroic only; the Commander of the first hall as a Horde party meets him (an Alliance party meets Commander Kolurg in his place: the next row)
-226,The Nexus,576,1,2,-,2,heroic_only,Commander Kolurg,26798,424.5,186.0,-34.9,spawn,heroic only; the same spawn as an Alliance party meets it (the instance script turns Commander Stoutbeard into Commander Kolurg for an Alliance team); a Horde party has no unit of this entry and leaves the row
-226,The Nexus,576,1,2,-,3,optional,Mage Hunter Ascendant,26727,365.0,151.3,-34.6,spawn,patrol of 3 at the west end of the Commander hall
+226,The Nexus,576,1,2,-,1,optional,Mage Hunter Ascendant,26727,365.0,151.3,-34.6,spawn,patrol of 3 at the west end of the Commander hall
+226,The Nexus,576,1,2,-,2,heroic_only,Commander Stoutbeard,26796,424.5,186.0,-34.9,spawn,heroic only; the Commander of the first hall as a Horde party meets him (an Alliance party meets Commander Kolurg in his place: the next row); stand=401/172/-34.9
+226,The Nexus,576,1,2,-,3,heroic_only,Commander Kolurg,26798,424.5,186.0,-34.9,spawn,heroic only; the same spawn as an Alliance party meets it (the instance script turns Commander Stoutbeard into Commander Kolurg for an Alliance team); a Horde party has no unit of this entry and leaves the row; stand=401/172/-34.9
 226,The Nexus,576,1,2,-,4,optional,Mage Hunter Ascendant,26727,483.9,151.6,-34.4,spawn,patrol of 3 at the east end of the Commander hall
 226,The Nexus,576,1,2,-,5,optional,Mage Hunter Ascendant,26727,554.1,116.7,-16.6,spawn,group of 3 before Telestra
 226,The Nexus,576,1,2,-,6,optional,Mage Hunter Initiate,26728,548.2,60.3,-16.7,spawn,group of 3 on the Telestra platform; its units shoot or pull the party on the way down to the lower ramp
