@@ -175,9 +175,9 @@ namespace
     // re-implementing its dozens of sub-steps. For Tank/Healer, overrides just the one piece that
     // needs to be deterministic instead of random (the talent spec) and fits the bot out once more
     // (FitOutForSpec) so spells, gear, enchants and glyphs match the FINAL spec. For Dps, keeps
-    // Randomize()'s spec when it is a damage spec; one that tanks or heals (a Protection warrior, a Holy priest) is replaced by a damage
-    // spec of the class (DpsSpecNoFor) unless ValidationDpsSpec is 0, which leaves the randomizer's
-    // choice as it was.
+    // Randomize()'s spec when it is a damage spec; one that tanks or heals (a Protection warrior, a
+    // Holy priest) is replaced by a damage spec of the class (DpsSpecNoFor) unless ValidationDpsSpec
+    // is 0, which leaves the randomizer's choice as it was.
     void PrepareProfile(Player* bot, DungeonLead::TestBotRole role, uint32 targetLevel)
     {
         PlayerbotFactory factory(bot, targetLevel);
