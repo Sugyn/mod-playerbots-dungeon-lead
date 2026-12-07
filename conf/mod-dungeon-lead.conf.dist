@@ -392,6 +392,20 @@ AiPlayerbot.DungeonLead.QueueAutoStart = 0
 
 AiPlayerbot.DungeonLead.ValidationQueue = 0
 
+#    AiPlayerbot.DungeonLead.ValidationDpsSpec
+#        Description: Test tool: the damage dealers of a validation party get a damage spec. The
+#                      playerbots randomizer picks a spec by the class's own odds, which for a
+#                      warrior is often Protection - the party then has two tanks and little
+#                      damage. 1 = a dps slot whose spec tanks or heals gets a damage spec
+#                      of its class (warrior Arms, paladin Retribution, priest Shadow, shaman
+#                      Elemental, druid Balance or the cat) and a bot that still tanks or heals is
+#                      not used; a damage spec the randomizer picked is kept. 0 = the randomizer's
+#                      choice, as before.
+#        Range:       0-1
+#        Default:     1
+
+AiPlayerbot.DungeonLead.ValidationDpsSpec = 1
+
 #    AiPlayerbot.DungeonLead.ValidationSimPlayer
 #        Description: Test tool, never for a normal server. 1 = the first dps, 2 = the healer of each
 #                      validation party is a simulated player: the module treats it exactly like a

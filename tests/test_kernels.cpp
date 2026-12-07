@@ -3888,6 +3888,47 @@ namespace
     }
 
 
+    void TestDpsSpec()
+    {
+        constexpr uint8_t warrior = 1, paladin = 2, hunter = 3, rogue = 4, priest = 5, dk = 6, shaman = 7, mage = 8,
+                          warlock = 9, druid = 11;
+        // warrior: Protection (tab 2) becomes Arms (premade 0); Arms and Fury stay
+        Check(DpsSpecNoFor(warrior, 2, true) == 0, "a Protection warrior in a dps slot gets Arms");
+        Check(DpsSpecNoFor(warrior, 2, false) == 0, "a Protection warrior is forced even when the tank flag is unread");
+        Check(DpsSpecNoFor(warrior, 0, false) == kKeepSpec, "an Arms warrior keeps its spec");
+        Check(DpsSpecNoFor(warrior, 1, false) == kKeepSpec, "a Fury warrior keeps its spec");
+        // paladin: Holy and Protection become Retribution (premade 2)
+        Check(DpsSpecNoFor(paladin, 0, false) == 2, "a Holy paladin gets Retribution");
+        Check(DpsSpecNoFor(paladin, 1, true) == 2, "a Protection paladin gets Retribution");
+        Check(DpsSpecNoFor(paladin, 2, false) == kKeepSpec, "a Retribution paladin keeps its spec");
+        // priest: Discipline and Holy become Shadow (premade 2)
+        Check(DpsSpecNoFor(priest, 0, false) == 2, "a Discipline priest gets Shadow");
+        Check(DpsSpecNoFor(priest, 1, false) == 2, "a Holy priest gets Shadow");
+        Check(DpsSpecNoFor(priest, 2, false) == kKeepSpec, "a Shadow priest keeps its spec");
+        // shaman: Restoration becomes Elemental (premade 0)
+        Check(DpsSpecNoFor(shaman, 2, false) == 0, "a Restoration shaman gets Elemental");
+        Check(DpsSpecNoFor(shaman, 0, false) == kKeepSpec, "an Elemental shaman keeps its spec");
+        Check(DpsSpecNoFor(shaman, 1, false) == kKeepSpec, "an Enhancement shaman keeps its spec");
+        // druid: Restoration becomes Balance (0), the bear becomes the cat (3), Balance and the cat stay
+        Check(DpsSpecNoFor(druid, 2, false) == 0, "a Restoration druid gets Balance");
+        Check(DpsSpecNoFor(druid, 1, true) == 3, "a bear druid gets the cat");
+        Check(DpsSpecNoFor(druid, 1, false) == kKeepSpec, "a cat druid keeps its spec");
+        Check(DpsSpecNoFor(druid, 0, false) == kKeepSpec, "a Balance druid keeps its spec");
+        // death knight: Blood and a tanking Frost become Unholy (premade 2)
+        Check(DpsSpecNoFor(dk, 0, true) == 2, "a Blood death knight gets Unholy");
+        Check(DpsSpecNoFor(dk, 1, true) == 2, "a Frost death knight in the tank presence gets Unholy");
+        Check(DpsSpecNoFor(dk, 1, false) == kKeepSpec, "a Frost death knight that does not tank keeps its spec");
+        // the classes of the validation party's damage slots (warrior, mage, rogue) and the other pure damage classes
+        for (int tab = 0; tab < 3; ++tab)
+            for (uint8_t cls : {rogue, mage, hunter, warlock})
+                Check(DpsSpecNoFor(cls, tab, false) == kKeepSpec, "a pure damage class keeps every spec");
+        Check(DpsSpecNoFor(0, 0, false) == kKeepSpec, "an unknown class is left alone");
+        // the check after the change
+        Check(DpsSpecReady(false, false), "a damage spec is ready");
+        Check(!DpsSpecReady(true, false), "a tank is not a ready damage dealer");
+        Check(!DpsSpecReady(false, true), "a healer is not a ready damage dealer");
+    }
+
     void TestPartyChat()
     {
         // ---- the words: whole message, exact, case-insensitive, trailing marks
@@ -6328,6 +6369,7 @@ int main()
     TestMasterGate();
     TestLeaderOffGround();
     TestPartyTeam();
+    TestDpsSpec();
     TestQueueStart();
     TestSimPlayer();
     TestRunBack();

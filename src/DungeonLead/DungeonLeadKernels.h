@@ -5633,6 +5633,48 @@ namespace DungeonLeadKernel
         return partiesAlliance >= partiesHorde ? 0 : 1;
     }
 
+    // The talent spec of a validation party's damage dealer. The randomizer picks a spec by the
+    // class's own odds, and for a warrior, paladin, priest, shaman or druid that is often one that
+    // tanks or heals: a party with a second tank does not deal the damage the route data is
+    // measured against. `tab` is the talent tab the bot's points are mostly in (AiFactory::
+    // GetPlayerSpecTab: 0-2 in the order of the class's tabs), `tanking` whether the bot's spec makes
+    // it a tank (PlayerbotAI::IsTank with bySpec - for a druid and a death knight the tab does not
+    // tell). The result is kKeepSpec (the spec is a damage spec: leave it) or the premade spec index
+    // of Playerbots.PremadeSpec*.<class>.<index> to apply (PlayerbotFactory::InitTalentsBySpecNo),
+    // a damage spec of that class.
+    constexpr int kKeepSpec = -1;
+
+    inline int DpsSpecNoFor(uint8_t classId, int tab, bool tanking)
+    {
+        // class ids of SharedDefines.h; premade indexes of playerbots.conf
+        constexpr uint8_t kWarrior = 1, kPaladin = 2, kPriest = 5, kDeathKnight = 6, kShaman = 7, kDruid = 11;
+        switch (classId)
+        {
+            case kWarrior:  // tabs Arms, Fury, Protection
+                return tab == 2 || tanking ? 0 : kKeepSpec;      // Arms
+            case kPaladin:  // Holy, Protection, Retribution
+                return tab != 2 || tanking ? 2 : kKeepSpec;      // Retribution
+            case kPriest:  // Discipline, Holy, Shadow
+                return tab != 2 ? 2 : kKeepSpec;                 // Shadow
+            case kDeathKnight:  // Blood, Frost, Unholy
+                return tab == 0 || tanking ? 2 : kKeepSpec;      // Unholy
+            case kShaman:  // Elemental, Enhancement, Restoration
+                return tab == 2 ? 0 : kKeepSpec;                 // Elemental
+            case kDruid:  // Balance, Feral, Restoration
+                if (tab == 2)
+                    return 0;                                    // Balance
+                return tab == 1 && tanking ? 3 : kKeepSpec;      // Feral: the cat, not the bear
+            default:  // hunter, rogue, mage, warlock: every spec deals damage
+                return kKeepSpec;
+        }
+    }
+
+    // A damage dealer that is ready: neither a tank nor a healer by its spec.
+    inline bool DpsSpecReady(bool tanking, bool healing)
+    {
+        return !tanking && !healing;
+    }
+
     // ---- Simulated player (test tool) -------------------------------------------------------
     // What the simulated player of a validation party does next. Once a minute the script draws a
     // number in [0, 1000) and picks an action with these chances (per mille); the durations keep

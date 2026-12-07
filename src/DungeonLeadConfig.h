@@ -97,6 +97,8 @@ public:
     uint32 dungeonLeadValidationSimPlayer;
     bool dungeonLeadQueueAutoStart;
     bool dungeonLeadValidationQueue;
+    // A validation party's damage dealers get a damage spec (a warrior is never Protection, a priest never Holy).
+    bool dungeonLeadValidationDpsSpec;
     uint32 dungeonLeadValidationSimPlayerSeed;
     uint32 dungeonLeadValidationSimAbsenceScale;
 
@@ -186,6 +188,7 @@ private:
         dungeonLeadValidationSimPlayer = Bounded("AiPlayerbot.DungeonLead.ValidationSimPlayer", 0, 0, 2);
         dungeonLeadQueueAutoStart = Bounded("AiPlayerbot.DungeonLead.QueueAutoStart", 0, 0, 1) != 0;
         dungeonLeadValidationQueue = Bounded("AiPlayerbot.DungeonLead.ValidationQueue", 0, 0, 1) != 0;
+        dungeonLeadValidationDpsSpec = Bounded("AiPlayerbot.DungeonLead.ValidationDpsSpec", 1, 0, 1) != 0;
         dungeonLeadValidationSimPlayerSeed = Bounded("AiPlayerbot.DungeonLead.ValidationSimPlayerSeed", 0, 0, 0x7fffffff);
         dungeonLeadValidationSimAbsenceScale =
             Bounded("AiPlayerbot.DungeonLead.ValidationSimAbsenceScale", DungeonLeadKernel::kSimAbsenceScaleMin,
