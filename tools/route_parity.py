@@ -27,7 +27,10 @@ LFG = os.path.join(ROOT, "data", "lfg_dungeons.tsv")
 
 # (heroic lfg id, "normal" or "heroic", kind, row name) -> why the row exists in one route only.
 # Keep it short; a row that belongs in both routes does not go here.
-ALLOWED_DIFFERENCES = {}
+ALLOWED_DIFFERENCES = {
+    (226, "heroic", "optional", "The Nexus path to the Commander"):
+        "leads to the stand spot of the Commander, who exists in heroic only",
+}
 
 COMPARED = ("kind", "boss", "entry", "x", "y", "z", "note")
 
