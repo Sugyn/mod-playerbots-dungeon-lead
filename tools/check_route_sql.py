@@ -2,9 +2,11 @@
 """Check that the route data agrees across its three places.
 
   tools/check_route_sql.py                      CSV == sql/playerbots_dungeon_route.sql, the notes
-                                                 of routes.tsv == the CSV's, and every route SQL file
+                                                 of routes.tsv == the CSV's, every route SQL file
                                                  (base, updates, rollbacks) is in the staged
-                                                 transaction form of tools/route_sql.py (offline)
+                                                 transaction form of tools/route_sql.py, and every heroic
+                                                 route equals its normal route apart from the heroic_only
+                                                 rows and the allow-list of tools/route_parity.py (offline)
   tools/check_route_sql.py --upgrade-from REV --mysql "CMD"
                                                  also: fresh install == the base SQL of git REV
                                                  plus every sql/updates/NNNN_*.sql in name order,
@@ -21,6 +23,7 @@ import subprocess
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import route_parity  # noqa: E402
 import route_sql  # noqa: E402
 from route_sql import COLUMNS, parse_values  # noqa: E402,F401
 
@@ -150,6 +153,11 @@ def main():
     for lfg, step, boss, tsv_note, csv_note in bad[:20]:
         print(f"  routes.tsv note differs from the CSV: lfg {lfg} step {step} {boss}: {tsv_note!r} != {csv_note!r}")
     ok = ok and not bad
+    parity = route_parity.parity_problems(route_parity.load(CSV))
+    for problem in parity[:20]:
+        print(f"  heroic route differs from its normal route: {problem}")
+    print(f"{len(route_parity.pairs(route_parity.load(CSV)))} normal/heroic pairs, {len(parity)} difference(s)")
+    ok = ok and not parity
     if "--upgrade-from" in sys.argv:
         rev = sys.argv[sys.argv.index("--upgrade-from") + 1]
         cmd = sys.argv[sys.argv.index("--mysql") + 1]

@@ -9,7 +9,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 from tools import route_sql  # noqa: E402
 from tools.check_route_sql import form_problems, sql_files, tsv_note_mismatches  # noqa: E402
-from tools import route_insert  # noqa: E402
+from tools import heroic_sync, route_insert, route_parity  # noqa: E402
 from tools.route_insert import tsv_block  # noqa: E402
 
 
@@ -185,3 +185,115 @@ class TransactionForm(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def crow(lfg, step, kind, boss, entry="1", x="1", y="1", z="1", note="", diff=None, name="Test", map_id="5"):
+    return {"lfg_id": str(lfg), "lfg_name": name, "map": map_id, "difficulty": str(diff if diff is not None else int(lfg > 50)),
+            "expansion": "1", "wing": "-", "step": str(step), "kind": kind, "boss": boss, "entry": entry, "x": x, "y": y,
+            "z": z, "source": "spawn", "note": note}
+
+
+class HeroicParity(unittest.TestCase):
+    """A heroic route equals its normal route apart from the heroic_only rows (tools/route_parity.py)."""
+
+    NORMAL = [crow(9, 1, "optional", "Anchor", "1", "5", "5", "5", "path"), crow(9, 2, "boss", "A", "10"),
+              crow(9, 3, "boss", "B", "11", "2", "2", "2", "first=7")]
+
+    def heroic(self, *edits):
+        rows = [dict(r, lfg_id="59", difficulty="1") for r in self.NORMAL]
+        for edit in edits:
+            rows = edit(rows)
+        return rows
+
+    def problems(self, heroic, allowed=None):
+        return route_parity.parity_problems(self.NORMAL + heroic, allowed)
+
+    def test_equal_routes_pass_and_the_pair_is_found_by_map_and_name(self):
+        self.assertEqual(route_parity.pairs(self.NORMAL + self.heroic()), [(9, 59)])
+        self.assertEqual(self.problems(self.heroic()), [])
+
+    def test_a_heroic_only_row_is_not_a_difference_and_steps_may_differ(self):
+        heroic = self.heroic(lambda rs: [crow(59, 9, "heroic_only", "Extra", "30")] + rs)
+        for i, r in enumerate(heroic):
+            r["step"] = str(i + 1)
+        self.assertEqual(self.problems(heroic), [])
+
+    def test_a_missing_row_is_reported(self):
+        problems = self.problems(self.heroic(lambda rs: rs[:1] + rs[2:]))
+        self.assertTrue(problems and "lfg 59" in problems[0] and "'A'" in problems[0])
+
+    def test_a_moved_position_or_a_changed_note_is_reported(self):
+        for field, value in (("x", "9"), ("note", "other")):
+            heroic = self.heroic()
+            heroic[2][field] = value
+            problems = self.problems(heroic)
+            self.assertEqual(len(problems), 1, field)
+            self.assertIn("the position or the note differs", problems[0])
+
+    def test_an_allowed_difference_is_not_reported_and_only_that_one(self):
+        extra = self.heroic(lambda rs: rs + [crow(59, 4, "optional", "Rare", "40")])
+        self.assertEqual(len(self.problems(extra)), 1)
+        self.assertEqual(self.problems(extra, {(59, "heroic", "optional", "Rare"): "only in heroic"}), [])
+        self.assertEqual(len(self.problems(extra, {(59, "heroic", "optional", "Other"): "x"})), 1)
+
+    def test_dungeons_without_a_pair_are_not_compared(self):
+        self.assertEqual(route_parity.pairs(self.NORMAL), [])
+        self.assertEqual(route_parity.parity_problems(self.NORMAL), [])
+
+    def test_every_heroic_route_of_the_repository_equals_its_normal_route(self):
+        rows = route_parity.load()
+        self.assertGreaterEqual(len(route_parity.pairs(rows)), 9)
+        self.assertEqual(route_parity.parity_problems(rows), [])
+
+    def test_the_nexus_commander_has_a_row_for_each_faction_at_his_spawn(self):
+        by_id = route_parity.routes(route_parity.load())[226]
+        commander = {r["entry"]: r for r in by_id if r["kind"] == "heroic_only"}
+        self.assertEqual(sorted(commander), ["26796", "26798"])
+        self.assertEqual({(r["x"], r["y"], r["z"]) for r in commander.values()}, {("424.5", "186.0", "-34.9")})
+
+
+class HeroicSync(unittest.TestCase):
+    """tools/heroic_sync.py: the heroic route becomes the normal route, the heroic_only rows stay in place."""
+
+    NORMAL = HeroicParity.NORMAL
+
+    def heroic_old(self, *rows):
+        return [crow(59, i + 1, *r) for i, r in enumerate(rows)]
+
+    def test_the_heroic_only_rows_follow_the_row_they_follow_now(self):
+        old = self.heroic_old(("heroic_only", "First"), ("boss", "A", "10"), ("heroic_only", "Yor", ""), ("boss", "B", "11"))
+        new = heroic_sync.sync_route(self.NORMAL, old, 59)
+        self.assertEqual([(r["step"], r["boss"]) for r in new],
+                         [("1", "First"), ("2", "Anchor"), ("3", "A"), ("4", "Yor"), ("5", "B")])
+        self.assertEqual({(r["lfg_id"], r["difficulty"], r["map"]) for r in new}, {("59", "1", "5")})
+
+    def test_a_row_after_a_heroic_only_row_that_the_normal_route_lacks_stops_the_tool(self):
+        old = self.heroic_old(("boss", "Gone", "99"), ("heroic_only", "Yor", ""))
+        with self.assertRaises(SystemExit):
+            heroic_sync.sync_route(self.NORMAL, old, 59)
+
+    def test_end_to_end_the_update_pair_and_the_data_agree(self):
+        header = "lfg_id,lfg_name,map,difficulty,expansion,wing,step,kind,boss,entry,x,y,z,source,note"
+        old = self.heroic_old(("boss", "A", "10"), ("heroic_only", "Yor", ""), ("boss", "B", "11", "2", "2", "2", "first=7"))
+        other = '7,Other,6,0,1,-,1,boss,"Quoted, name",12,1,1,1,spawn,"a, b"'  # a row of another dungeon stays as written
+        lines = [header] + [",".join(r[c] for c in header.split(",")) for r in self.NORMAL + old] + [other]
+        with tempfile.TemporaryDirectory() as root:
+            for d in ("data", "sql/updates"):
+                os.makedirs(os.path.join(root, d))
+            csv_path = os.path.join(root, "data", "dungeon_routes.csv")
+            open(csv_path, "w").write("\n".join(lines) + "\n")
+            values = [heroic_sync.value_line(r) for r in self.NORMAL + old]
+            open(os.path.join(root, "sql", "playerbots_dungeon_route.sql"), "w").write(
+                "CREATE TABLE x;\nINSERT INTO t VALUES\n" + ",\n".join(values) + ";\n")
+            heroic_sync.main(["0001_test", "why", "9:59"], root)
+            read = lambda *p: open(os.path.join(root, *p)).read()
+            self.assertIn(other, read("data", "dungeon_routes.csv").split("\n"))
+            rows = route_parity.load(csv_path)
+            self.assertEqual([r["boss"] for r in rows if r["lfg_id"] == "59"], ["Anchor", "A", "Yor", "B"])
+            self.assertEqual(route_parity.parity_problems(rows), [])
+            update, rollback = read("sql", "updates", "0001_test.sql"), read("sql", "updates", "0001_test.rollback.sql")
+            self.assertEqual(route_sql.form_problems(update, False), [])
+            self.assertEqual(route_sql.form_problems(rollback, False), [])
+            self.assertEqual(len(route_sql.parse_values(update)), 4)
+            self.assertEqual(len(route_sql.parse_values(rollback)), 3)
+            self.assertIn("`lfg_id`=59 AND", update)

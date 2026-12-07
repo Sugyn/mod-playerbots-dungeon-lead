@@ -6,6 +6,19 @@ while the module is in alpha.
 
 ## [Unreleased]
 
+### Added
+
+- `tools/heroic_sync.py` rewrites the heroic routes of given normal/heroic id pairs from their normal routes (heroic id, difficulty 1, steps numbered from 1, `heroic_only` rows kept in place) and writes the update pair; `tools/route_parity.py` and `tools/check_route_sql.py` fail when a heroic route differs from its normal route in anything but its `heroic_only` rows (a short allow-list in `tools/route_parity.py` names intended differences, empty now).
+
+### Changed
+
+- Heroic routes: a heroic run takes its route by the heroic dungeon id alone, and the heroic rows of five dungeons were a copy of the boss list from before the normal routes were extended. Slave Pens (44 path anchors), Mana-Tombs (37 pack steps), The Nexus (13 pack and anchor steps and Anomalus' `first=26918`), Azjol-Nerub (10 steps: the corridor and watcher groups and the path anchors) and Drak'Tharon Keep (12 steps: the den, its groups and the path anchors) now have the normal route under their heroic id, with the heroic-only rows kept in place (Yor between Tavarok and Nexus-Prince Shaffar; update `0020_heroic_route_parity.sql`; restart the worldserver after applying it). Hellfire Ramparts, Blood Furnace, Underbog and Utgarde Keep already were at parity.
+- The Nexus (heroic): the Commander of the first hall has a position, where his spawn stands (424.5 / 186.0 / -34.9), and one row for each faction's unit: the instance script turns the spawn of Commander Stoutbeard (26796) into Commander Kolurg (26798) for an Alliance team, so a Horde party meets Stoutbeard and an Alliance party Kolurg, and a row finds units by entry. The row of the other faction has no unit; the party leaves it after the usual wait for an absent unit. Both rows are `heroic_only` (optional): the Commander is no step the run depends on, and a row that is absent in one faction must never stop the run. The note of the old row said the reverse.
+
+### Fixed
+
+- `docs/dungeons.md`, `data/dungeon_routes.md` and `tools/routes_md.py` said that heroic dungeons share their normal route; a heroic dungeon has its own rows, kept equal to the normal ones. `data/dungeon_routes.md` now lists the heroic-only steps in one section at the end.
+
 ## [0.20.0-alpha] - 2026-12-07
 
 ### Added
