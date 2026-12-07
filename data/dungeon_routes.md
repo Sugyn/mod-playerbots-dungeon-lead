@@ -520,21 +520,23 @@ Legend: `spawn` = static spawn in `creature` table (entry + x/y/z resolved), `sc
 2. **Mage Hunter Ascendant** *(optional)* — entry 26727 @ (365.0, 151.3, -34.6) — patrol of 3 at the west end of the Commander hall
 3. **Mage Hunter Ascendant** *(optional)* — entry 26727 @ (483.9, 151.6, -34.4) — patrol of 3 at the east end of the Commander hall
 4. **Mage Hunter Ascendant** *(optional)* — entry 26727 @ (554.1, 116.7, -16.6) — group of 3 before Telestra
-5. **Mage Hunter Ascendant** *(optional)* — entry 26727 @ (520.8, 84.9, -16.0) — group of 4 next to Telestra
-6. **Grand Magus Telestra** — entry 26731 @ (494.7, 89.1, -16)
-7. **Path Telestra to Anomalus 1** *(optional)* — entry 1 @ (522.9, 48.6, -50.5) — path anchor on the lower ramp; navmesh route from Telestra to Anomalus is 74 polygons long (offline A* on mmtile polygons)
-8. **Path Telestra to Anomalus 2** *(optional)* — entry 1 @ (512.0, 34.7, -50.6) — path anchor on the lower ramp; navmesh route from Telestra to Anomalus is 74 polygons long (offline A* on mmtile polygons)
-9. **Azure Enforcer** *(optional)* — entry 26734 @ (632.9, -24.3, -5.9) — group of 8 in the central hall
-10. **Anomalus** — entry 26763 @ (637.7, -289.1, -9.1)
-11. **Path Anomalus to Ormorok 1** *(optional)* — entry 1 @ (652.1, -215.5, -15.0) — path anchor; navmesh route from Anomalus to Ormorok is 88 polygons long (offline A* on mmtile polygons)
-12. **Path Anomalus to Ormorok 2** *(optional)* — entry 1 @ (543.2, -202.2, -21.0) — path anchor; navmesh route from Anomalus to Ormorok is 88 polygons long (offline A* on mmtile polygons)
-13. **Path Anomalus to Ormorok 3** *(optional)* — entry 1 @ (429.0, -219.8, -14.0) — path anchor; navmesh route from Anomalus to Ormorok is 88 polygons long (offline A* on mmtile polygons)
-14. **Path Anomalus to Ormorok 4** *(optional)* — entry 1 @ (332.6, -267.5, -14.4) — path anchor; navmesh route from Anomalus to Ormorok is 88 polygons long (offline A* on mmtile polygons)
-15. **Ormorok the Tree-Shaper** — entry 26794 @ (265, -225.4, -9)
-16. **Telestra's Containment Sphere** `gameobject` — entry 188526 @ (281.923, -25.4521, -16.9398) — selectable once Telestra is dead; frees Keristrasza together with the other two spheres; confirm=state
-17. **Ormorok's Containment Sphere** `gameobject` — entry 188528 @ (281.783, 15.2074, -16.621) — selectable once Ormorok is dead; frees Keristrasza together with the other two spheres; confirm=state
-18. **Anomalus' Containment Sphere** `gameobject` — entry 188527 @ (322.153, 14.6832, -16.8019) — selectable once Anomalus is dead; the last of the three that frees Keristrasza; confirm=state
-19. **Keristrasza** — entry 26723 @ (301.5, -5.5, -15.5) — attackable only after the three spheres are used
+5. **Mage Hunter Initiate** *(optional)* — entry 26728 @ (548.2, 60.3, -16.7) — group of 3 on the Telestra platform; its units shoot or pull the party on the way down to the lower ramp
+6. **Mage Hunter Ascendant** *(optional)* — entry 26727 @ (520.8, 84.9, -16.0) — group of 4 next to Telestra
+7. **Grand Magus Telestra** — entry 26731 @ (494.7, 89.1, -16)
+8. **Path Telestra to Anomalus 1** *(optional)* — entry 1 @ (522.9, 48.6, -50.5) — path anchor on the lower ramp; navmesh route from Telestra to Anomalus is 74 polygons long (offline A* on mmtile polygons)
+9. **Path Telestra to Anomalus 2** *(optional)* — entry 1 @ (512.0, 34.7, -50.6) — path anchor on the lower ramp; navmesh route from Telestra to Anomalus is 74 polygons long (offline A* on mmtile polygons)
+10. **Path Telestra to Anomalus 3** *(optional)* — entry 1 @ (541.0, -34.0, -42.1) — path anchor; top of the lower ramp; without it the path from anchor 2 to the Azure group ends in a straight line through empty space
+11. **Azure Enforcer** *(optional)* — entry 26734 @ (632.9, -24.3, -5.9) — group of 8 in the central hall
+12. **Anomalus** — entry 26763 @ (637.7, -289.1, -9.1) — first=26918
+13. **Path Anomalus to Ormorok 1** *(optional)* — entry 1 @ (652.1, -215.5, -15.0) — path anchor; navmesh route from Anomalus to Ormorok is 88 polygons long (offline A* on mmtile polygons)
+14. **Path Anomalus to Ormorok 2** *(optional)* — entry 1 @ (543.2, -202.2, -21.0) — path anchor; navmesh route from Anomalus to Ormorok is 88 polygons long (offline A* on mmtile polygons)
+15. **Path Anomalus to Ormorok 3** *(optional)* — entry 1 @ (429.0, -219.8, -14.0) — path anchor; navmesh route from Anomalus to Ormorok is 88 polygons long (offline A* on mmtile polygons)
+16. **Path Anomalus to Ormorok 4** *(optional)* — entry 1 @ (332.6, -267.5, -14.4) — path anchor; navmesh route from Anomalus to Ormorok is 88 polygons long (offline A* on mmtile polygons)
+17. **Ormorok the Tree-Shaper** — entry 26794 @ (265, -225.4, -9)
+18. **Telestra's Containment Sphere** `gameobject` — entry 188526 @ (281.923, -25.4521, -16.9398) — selectable once Telestra is dead; frees Keristrasza together with the other two spheres; confirm=state
+19. **Ormorok's Containment Sphere** `gameobject` — entry 188528 @ (281.783, 15.2074, -16.621) — selectable once Ormorok is dead; frees Keristrasza together with the other two spheres; confirm=state
+20. **Anomalus' Containment Sphere** `gameobject` — entry 188527 @ (322.153, 14.6832, -16.8019) — selectable once Anomalus is dead; the last of the three that frees Keristrasza; confirm=state
+21. **Keristrasza** — entry 26723 @ (301.5, -5.5, -15.5) — attackable only after the three spheres are used
 ### The Oculus (LFD 206, map 578, heroic LFD 211)
 
 1. **Drakos the Interrogator** — entry 27654 @ (947.8, 1045.8, 360.1)

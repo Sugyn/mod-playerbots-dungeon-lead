@@ -398,9 +398,10 @@ AiPlayerbot.DungeonLead.ValidationQueue = 0
 #                      warrior is often Protection - the party then has two tanks and little
 #                      damage. 1 = a dps slot whose spec tanks or heals gets a damage spec
 #                      of its class (warrior Arms, paladin Retribution, priest Shadow, shaman
-#                      Elemental, druid Balance or the cat) and a bot that still tanks or heals is
-#                      not used; a damage spec the randomizer picked is kept. 0 = the randomizer's
-#                      choice, as before.
+#                      Elemental, druid Balance, or the cat for a Feral druid that tanks by its
+#                      form or by Thick Hide) and a bot that still tanks or heals, or ends up with
+#                      no talent points (its premade spec link is not set), is not used; a damage
+#                      spec the randomizer picked is kept. 0 = the randomizer's choice, as before.
 #        Range:       0-1
 #        Default:     1
 

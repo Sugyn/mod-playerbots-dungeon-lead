@@ -57,7 +57,7 @@ bot.
 | `AiPlayerbot.DungeonLead.ObjectiveRetryRounds` | 2 | 1-5 | rounds of attempts a boss or required objective gets before the run ends partial |
 | `AiPlayerbot.DungeonLead.DoorWaitSeconds` | 120 | 10-900 | how long the leader waits for a closed door to open before the step counts as failed |
 | `AiPlayerbot.DungeonLead.EventWaitSeconds` | 600 | 60-1800 | how long a `use` or `talk` step waits for its event before it counts as failed |
-| `AiPlayerbot.DungeonLead.StuckSeconds` | 45 | 5-600 | seconds without progress toward a step before it counts as failed |
+| `AiPlayerbot.DungeonLead.StuckSeconds` | 45 | 5-600 | seconds of walking without progress toward a step before it counts as failed (fights, waits and recoveries in between are not walking, and a kill restarts the count; fights without a kill do not) |
 | `AiPlayerbot.DungeonLead.StepWalkLimitSeconds` | 600 | 60-3600 | consecutive walking time one step may take before it counts as failed |
 | `AiPlayerbot.DungeonLead.RecoveryTimeoutSeconds` | 60 | 10-600 | how long the leader tries to fix a party problem itself before it escalates |
 | `AiPlayerbot.DungeonLead.RecoveryEscalationSeconds` | 60 | 10-600 | how long the escalation (a bot member brought to the leader, never a real player) gets before the run is stopped as failed; a session a player started waits up to 15 minutes for its player instead |

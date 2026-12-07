@@ -19,6 +19,9 @@ Checks:
   - a `stand=<x>/<y>/<z>` note token (the spot where the party holds a fight, DungeonLeadKernel::ParseStandNote)
     is on a boss, required or event row only, is three numbers, and puts the spot in the world, on the
     row's floor and within a pull (60 yd; a warning beyond the default PullRange of 30)
+  - a `first=<entry>[/<entry>...]` note token (creatures the party kills before the row's own unit,
+    DungeonLeadKernel::ParseFirstNote) is on a boss, required or event row only, is one to eight creature
+    entries separated by slashes, and appears once
   - flags rows whose source is "script" (creature template exists but isn't spawned on that map -
     resolve_routes.py's own ambiguity marker) as a warning, not an error
 
@@ -222,6 +225,9 @@ def validate(data_dir=DATA):
     stand_errors, stand_warnings = check_stand_spots(rows)
     errors.extend(stand_errors)
     warnings.extend(stand_warnings)
+    first_errors, first_warnings = check_first_entries(rows)
+    errors.extend(first_errors)
+    warnings.extend(first_warnings)
 
     for lfg_id, steps in steps_by_lfg.items():
         expected = set(range(1, len(steps) + 1))
@@ -290,6 +296,43 @@ def check_stand_spots(rows):
             warnings.append(f"{loc}: stand={tokens[0]} is {dist:.0f} yd from the row's position, beyond the default "
                             f"PullRange ({STAND_WARN_FROM_ROW_YD:.0f} yd)")
     return errors, warnings
+
+
+# A row's `first=<entry>[/<entry>...]` note token names creatures the party kills before the row's own unit
+# (DungeonLeadKernel::ParseFirstNote).
+FIRST_KINDS = {"boss", "required", "event"}
+FIRST_TOKEN = re.compile(r"(?<![A-Za-z0-9_])first=([^\s;,)]*)")
+FIRST_FULL = re.compile(r"[0-9]{1,10}(?:/[0-9]{1,10})*")
+FIRST_MAX_ENTRIES = 8  # kFirstMaxEntries
+
+
+def check_first_entries(rows):
+    """`first=` is for boss, required and event rows; it is one to eight creature entries (positive numbers
+    below 2^32), separated by slashes, listed once, and appears once in the note. Returns (errors,
+    warnings); there are no warnings."""
+    errors = []
+    for i, r in enumerate(rows, start=2):
+        tokens = FIRST_TOKEN.findall(r.get("note") or "")
+        if not tokens:
+            continue
+        loc = f"line {i} (lfg_id={r['lfg_id']} step={r['step']} '{r['boss']}')"
+        if r["kind"] not in FIRST_KINDS:
+            errors.append(f"{loc}: first= is for boss, required and event rows, this row is '{r['kind']}'")
+            continue
+        if len(tokens) > 1:
+            errors.append(f"{loc}: first= appears {len(tokens)} times, a row has one list")
+            continue
+        if not FIRST_FULL.fullmatch(tokens[0]):
+            errors.append(f"{loc}: first={tokens[0]!r} is not creature entries separated by slashes")
+            continue
+        entries = [int(e) for e in tokens[0].split("/")]
+        if any(e == 0 or e > 0xFFFFFFFF for e in entries):
+            errors.append(f"{loc}: first={tokens[0]} has an entry that is not a creature entry (1 to 4294967295)")
+        elif len(entries) > FIRST_MAX_ENTRIES:
+            errors.append(f"{loc}: first= names {len(entries)} entries, at most {FIRST_MAX_ENTRIES}")
+        elif len(set(entries)) != len(entries):
+            errors.append(f"{loc}: first={tokens[0]} names an entry twice")
+    return errors, []
 
 
 def load_boss_encounters(data_dir=DATA):

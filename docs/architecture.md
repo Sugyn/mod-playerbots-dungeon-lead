@@ -236,6 +236,31 @@ of the row). Without the token nothing changes. With it:
 The `stand_spot` event reports the spot once per step, `stand_hold_start` the start of the hold at it
 (once per step and round) and `stand_hold_timeout` its end by the bound.
 
+### Kill-first units
+
+A boss, required or event row can name creatures the party kills before the row's own unit with
+`first=<entry>[/<entry>...]` in its note (slashes, since notes live in CSV; up to eight entries;
+`tools/validate_routes.py` accepts the token on those kinds only, once per row, with entries that are
+numbers). For a creature that keeps adding to the fight for as long as it lives - The Nexus's Chaotic
+Rift (`first=26918` on the Anomalus row) spawns a Crazed Mana-Wraith
+about every ten seconds - the order of kills decides the fight. Without the token nothing changes. With it,
+while the row is the current step and the party is in a fight:
+
+- a creature of a listed entry that is part of the fight (the same candidates as any fight target) ranks
+  above the boss in the target plan (`TargetRank`): after a mob running for help and an enemy totem,
+  before the boss, the elite casters and the rest; ties go by distance to the combat anchor;
+- a kept primary does not hold its slot against it - the kept boss, or any other kept mob, gives up the skull
+  while one lives (a kept totem or fleeing mob keeps it, as they outrank it). The cross goes the same
+  way: a second such unit takes it from a kept secondary that is not one, so two rifts are the skull and
+  the cross while the boss waits. When the last one dies the plan is the ordinary one again;
+- it is not chosen as a new crowd control target; one that a class AI has crowd controlled already keeps
+  that mark and waits for its turn like any controlled mob (rank 6, and the kept primary holds);
+- before the pull the row's scan is unchanged: the token acts in the fight only, on creatures that are in
+  it.
+
+A token that is not a list of creature entries is ignored (and logged at load): a doubtful note must not
+reorder a fight.
+
 ### Recovery and wipes
 
 Recovery reasons (fragmented party, lost member, dead member, lost leadership, unavailable master,
@@ -275,7 +300,7 @@ episode cap of two full windows) start over on the first pass after the fight en
 (`recovery_clock_restart`), so a fight of several minutes cannot use up the windows of a wait that began before it, and
 the reason seen after the fight - another one, such as a healer low on mana after a boss - gets its own full windows
 (a straggler's recovery that was still open when Novos's fight began, 230 seconds long, used to end the run 8 seconds
-after the boss died). The episode cap stays shared across a change of reason, on purpose: it bounds a party that flaps
+after the boss died). The restart is bounded: the clocks of one recovery restart after at most its first 3 fights (`kMaxFightRestarts`); from the fourth on they run through the fights, so a wait that nothing else bounds (a dead or lost member, a straggler that is no bot) cannot be stretched for ever by fights in between (the recovery is no state the stall watch looks at). The count ends with the recovery. The episode cap stays shared across a change of reason, on purpose: it bounds a party that flaps
 between reasons (a straggler, a drink, a straggler again) as one problem; it measures the time spent waiting, not
 fighting. A run that ends because a recovery ran out is `player_missing` only when the reason concerns the session's
 player (`master_unavailable`, `master_too_far`, or a member that is no bot); a bot's reason ends it as `recovery_timeout`.
@@ -362,6 +387,25 @@ through the objective failure policy while it belongs to the current step, and i
 other once that step is skipped; everything else about it stays with the fight watch, as does a unit
 that fights a real player. A swing of the party at a unit that loses no health excuses it for three
 minutes at most.
+
+### The walk's stuck watch
+
+The route walk fails a step - or, for a leader with no ground under it, puts the leader back at the last
+spot it made progress from (`leader_unstuck`) - when it has made at least 5 walk attempts without getting
+closer to the step and its clock has run `StuckSeconds`. The clock measures walking: the time a fight, a
+wait or a recovery takes is left out of it. Getting back to Travelling after such an interruption used to
+start the measurement over every time, so a loop that never moved the leader - a member that walks back
+alone into a pack it cannot beat, dies, is revived and waited for, again and again - never let the walk
+add up to the limit. Now the measurement goes on where it stopped, minus the time away, unless a creature
+died while the party was away (a kill is a change in the situation: the measurement starts over). A
+fight without a kill is no progress for the watch, whatever its length and whether or not the enemies
+lost health first (an enemy that evades heals up again).
+
+The bound of such a loop is `StuckSeconds` of walking in all: a cycle of the measured loop walks for about
+8 seconds of its two to three minutes, so the watch fires after about 6 cycles (a quarter of an hour at
+the default 45 s), then the step fails or - after the one move back to the last good spot - fails at the
+second firing. Progress of the walk itself (the leader gets 5 yd closer than before) starts the
+measurement over as before, and so does the next step.
 
 ### Doors and events
 

@@ -2724,6 +2724,42 @@ namespace
             ObserveRecovery(closed, RecoveryReason::None, 3000);
             Check(!closed.fightSeen && !RestartAfterFight(closed, false, 4000), "a recovery that closed in the fight leaves no restart behind");
 
+            // bounded: the fourth fight of one recovery does not restart its clocks
+            {
+                RecoveryTimers b;
+                uint32_t at = 1000;
+                ObserveRecovery(b, RecoveryReason::MemberLost, at, 5);
+                for (int fight = 1; fight <= 3; ++fight)
+                {
+                    at += 100000;
+                    RestartAfterFight(b, true, at);
+                    at += 20000;
+                    Check(RestartAfterFight(b, false, at) && b.reasonSince == at, "the first three fights restart the clocks");
+                }
+                uint32_t const lastRestart = at;
+                at += 100000;
+                RestartAfterFight(b, true, at);
+                at += 20000;
+                Check(!RestartAfterFight(b, false, at) && b.reasonSince == lastRestart && !b.fightSeen,
+                      "the fourth fight does not: the clocks run through it");
+                Check(DecideRecovery(b.reason, at - b.reasonSince, at - b.episodeSince, policy) == RecoveryStep::Abort,
+                      "so the episode cap ends the wait");
+                at += 100000;
+                RestartAfterFight(b, true, at);
+                Check(!RestartAfterFight(b, false, at + 1000), "and none of the later ones");
+                // the count ends with the recovery
+                ObserveRecovery(b, RecoveryReason::None, at + 2000);
+                Check(b.fightRestarts == 0, "closing the recovery resets the count");
+                ObserveRecovery(b, RecoveryReason::MemberDead, at + 3000, 6);
+                RestartAfterFight(b, true, at + 4000);
+                Check(RestartAfterFight(b, false, at + 5000), "a new recovery has its restarts again");
+                // closed by RestartAfterFight's own reason-None branch
+                RecoveryTimers c;
+                c.fightRestarts = 3;
+                RestartAfterFight(c, true, 1000);
+                Check(c.fightRestarts == 0, "no recovery open: the count is cleared");
+            }
+
             Check(IsFightState(LeadState::Combat) && IsFightState(LeadState::BossCombat) && !IsFightState(LeadState::PostCombat) &&
                       !IsFightState(LeadState::WaitingReady) && !IsFightState(LeadState::Recovery),
                   "a fight is Combat or BossCombat");
@@ -4012,6 +4048,9 @@ namespace
         Check(DpsSpecReady(false, false), "a damage spec is ready");
         Check(!DpsSpecReady(true, false), "a tank is not a ready damage dealer");
         Check(!DpsSpecReady(false, true), "a healer is not a ready damage dealer");
+        Check(DpsTalentsApplied(73, 71) && DpsTalentsApplied(80, 1), "a bot with talent points spent is fine");
+        Check(!DpsTalentsApplied(73, 0), "a level 73 bot with no points spent: the spec was not applied");
+        Check(DpsTalentsApplied(9, 0) && !DpsTalentsApplied(10, 0), "below level 10 there are no points to spend");
     }
 
     void TestBossOutOfPackScan()
@@ -6529,6 +6568,244 @@ void TestSkipAfterWipe()
               "a context that cannot create it is not asked for it on every pass");
     }
 
+namespace
+{
+    void TestKillFirst()
+    {
+        // the token: entries separated by slashes, anywhere in the note
+        FirstNote n = ParseFirstNote("Anomalus; first=26918");
+        Check(n.kind == FirstNoteKind::List && n.entries.size() == 1 && n.entries[0] == 26918, "first=26918 -> one entry");
+        n = ParseFirstNote("first=26918/7/4000000000; encounter=-");
+        Check(n.kind == FirstNoteKind::List && n.entries.size() == 3 && n.entries[1] == 7 && n.entries[2] == 4000000000u,
+              "several entries, the token ends at ';'");
+        n = ParseFirstNote("(first=5/6), stand=1/2/3");
+        Check(n.kind == FirstNoteKind::List && n.entries.size() == 2, "the token ends at ')'");
+        n = ParseFirstNote("first=5 and more");
+        Check(n.kind == FirstNoteKind::List && n.Names(5) && !n.Names(6), "the token ends at a space; Names() tells the entries");
+        Check(ParseFirstNote("").kind == FirstNoteKind::None, "empty note -> none");
+        Check(ParseFirstNote("waves").kind == FirstNoteKind::None, "no token -> none");
+        Check(ParseFirstNote("unfirst=5").kind == FirstNoteKind::None, "a word ending in first= is no token");
+        for (char const* bad : {"first=", "first=/5", "first=5/", "first=5//6", "first=a", "first=0", "first=5/0",
+                                "first=4294967296", "first=12345678901", "first=5x", "first=-5", "first=1/2/3/4/5/6/7/8/9"})
+            Check(ParseFirstNote(bad).kind == FirstNoteKind::Malformed && ParseFirstNote(bad).entries.empty(),
+                  "not a list of entries -> malformed, and names nothing");
+        Check(ParseFirstNote("first=1/2/3/4/5/6/7/8").kind == FirstNoteKind::List, "eight entries are the most");
+        n = ParseFirstNote("first=5, then more");
+        Check(n.kind == FirstNoteKind::List && n.entries.size() == 1, "a comma ends the token like a space");
+        Check(ParseFirstNote("first=5a; first=6").kind == FirstNoteKind::Malformed,
+              "the first token counts: a malformed one is not rescued by a later one");
+
+        // The Nexus, Anomalus: the boss is the skull while no rift is up; a rift takes it, also from
+        // the kept boss; the second rift takes the cross from a kept secondary; the wraiths stay behind.
+        enum : uint64_t { Boss = 1, Rift1 = 2, Rift2 = 3, Wraith1 = 4, Wraith2 = 5 };
+        auto boss = T(Boss, true, true, true, 12);
+        auto rift = [](uint64_t id, float dist)
+        {
+            TargetCandidate c = T(id, false, true, true, dist);
+            c.killFirst = true;
+            return c;
+        };
+        TargetPlan p = PickTargetPlan({boss, T(Wraith1, false, true, false, 5)}, TargetPlan(), false);
+        Check(p.primary == Boss, "no rift: the boss is the skull");
+        TargetPlan prev;
+        prev.primary = Boss;
+        prev.secondary = Wraith1;
+        std::vector<TargetCandidate> c{boss, T(Wraith1, false, true, false, 5), rift(Rift1, 20)};
+        p = PickTargetPlan(c, prev, false);
+        Check(p.primary == Rift1, "a rift takes the skull from the kept boss");
+        Check(p.secondary == Wraith1, "the kept secondary stays while no second kill-first unit is up");
+        // a kill-first unit is the skull even when the boss is the nearer and the kept one
+        c[2].distToAnchor = 40;
+        p = PickTargetPlan(c, prev, false);
+        Check(p.primary == Rift1, "farther than the boss: still the skull");
+        // the rift is kept as the skull while it lives, and the boss comes back when it is dead
+        prev.primary = Rift1;
+        prev.secondary = Boss;
+        c.push_back(rift(Rift2, 18));
+        p = PickTargetPlan(c, prev, false);
+        Check(p.primary == Rift1 && p.secondary == Rift2, "a second rift takes the cross from the kept boss, the first stays the skull");
+        prev.primary = Rift1;
+        prev.secondary = Rift2;
+        c.erase(c.begin() + 2);  // Rift1 dead
+        p = PickTargetPlan(c, prev, false);
+        Check(p.primary == Rift2 && p.secondary == Boss, "the first rift dead: the second is the skull, the boss the cross");
+        c.erase(c.begin() + 2);  // Rift2 dead
+        prev.primary = Rift2;
+        prev.secondary = Boss;
+        p = PickTargetPlan(c, prev, false);
+        Check(p.primary == Boss, "all rifts dead: the boss is the skull again");
+        // a kept primary that is no kill-first unit yields to one, whatever it is
+        std::vector<TargetCandidate> trash{T(10, false, false, false, 3), rift(Rift1, 30), T(11, false, true, true, 4)};
+        TargetPlan keep;
+        keep.primary = 11;
+        Check(PickTargetPlan(trash, keep, false).primary == Rift1, "a kept elite caster yields the skull to a kill-first unit");
+        // a mob running for help and a totem still go before it
+        std::vector<TargetCandidate> withTotem{boss, rift(Rift1, 5), T(20, false, false, false, 9)};
+        withTotem[2].totem = true;
+        Check(PickTargetPlan(withTotem, TargetPlan(), false).primary == 20, "an enemy totem is still first");
+        TargetPlan keepTotem;
+        keepTotem.primary = 20;
+        Check(PickTargetPlan(withTotem, keepTotem, false).primary == 20, "a kept totem keeps the skull");
+        std::vector<TargetCandidate> fleeing{boss, rift(Rift1, 5), T(21, false, false, true, 9)};
+        fleeing[2].fleeing = true;
+        Check(PickTargetPlan(fleeing, TargetPlan(), false).primary == 21, "a mob running for help is still first");
+        // a kill-first unit under crowd control waits for its turn; a kept primary then holds
+        std::vector<TargetCandidate> sheep{boss, rift(Rift1, 5)};
+        sheep[1].controlled = true;
+        TargetPlan keepBoss;
+        keepBoss.primary = Boss;
+        Check(PickTargetPlan(sheep, keepBoss, false).primary == Boss, "a controlled kill-first unit does not take the skull");
+        // never the moon
+        std::vector<TargetCandidate> moon{boss, rift(Rift1, 5), T(22, false, false, true, 6), T(23, false, false, true, 7)};
+        p = PickTargetPlan(moon, TargetPlan(), true);
+        Check(p.cc != Rift1, "a kill-first unit is never the CC target");
+        TargetPlan keepMoon;
+        keepMoon.cc = Rift1;
+        Check(PickTargetPlan(moon, keepMoon, true).cc != Rift1, "and does not keep a moon it somehow had");
+        // a plan without any kill-first unit is the old plan
+        std::vector<TargetCandidate> old{T(1, false, false, true, 5), T(2, false, true, true, 8), T(3, true, false, true, 10)};
+        p = PickTargetPlan(old, TargetPlan(), true);
+        Check(p.primary == 3 && p.secondary == 2, "no kill-first unit: boss, then elite caster, as before");
+    }
+}
+
+namespace
+{
+    // One walk of the leader's stuck watch (what MoveRouteTo does with a call that makes no progress):
+    // the clock starts at the first call, every later call counts an attempt.
+    struct WalkWatch
+    {
+        uint32_t ts = 0;
+        uint32_t attempts = 0;
+        bool kill = false;
+        bool fired = false;
+
+        void Call(uint32_t now, uint32_t limitMs)
+        {
+            if (!ts)
+            {
+                ts = now ? now : 1;
+                attempts = 0;
+                kill = false;
+                return;
+            }
+            ++attempts;
+            if (WalkStuckExpired(attempts, ts != 0, now - ts, limitMs))
+                fired = true;
+        }
+        // the brain goes back to Travelling after being away for awayMs
+        void Return(uint32_t awayMs)
+        {
+            if (DecideWalkClockAtTravel(kill) == WalkClockAtTravel::Restart)
+            {
+                ts = 0;
+                attempts = 0;
+            }
+            else
+                ts = WalkClockAfterAway(ts, awayMs);
+            kill = false;
+        }
+    };
+
+    void TestWalkStuckWatch()
+    {
+        uint32_t const limit = 45 * 1000;
+        Check(!WalkStuckExpired(4, true, limit * 10, limit), "fewer than 5 attempts never fire");
+        Check(!WalkStuckExpired(5, false, limit * 10, limit), "a clock that is not running never fires");
+        Check(!WalkStuckExpired(5, true, limit - 1, limit), "not yet StuckSeconds of walking");
+        Check(WalkStuckExpired(5, true, limit, limit), "5 attempts and StuckSeconds of walking fire");
+        Check(DecideWalkClockAtTravel(true) == WalkClockAtTravel::Restart, "a kill while away: measure afresh");
+        Check(DecideWalkClockAtTravel(false) == WalkClockAtTravel::Carry, "no kill while away: carry on");
+        Check(WalkClockAfterAway(1000, 500) == 1500, "the clock's start moves forward by the time away");
+        Check(WalkClockAfterAway(0, 500) == 0, "a clock that is not running stays so");
+        Check(WalkClockAfterAway(0xFFFFFFFFu - 10, 11) == 1, "a wrapped start is never 0");
+
+        // The measured loop: the leader stands where it cannot path from, three walk calls 4 s apart,
+        // then a member dies, and the party is away 130 s (fights with no kill, a recovery, a wait)
+        // before the next cycle. Before: every return restarted the measurement and it never fired.
+        // Now: it fires in the cycle that brings the walking time to 45 s.
+        {
+            WalkWatch w;
+            uint32_t now = 1000;
+            int cycles = 0;
+            while (!w.fired && cycles < 100)
+            {
+                ++cycles;
+                for (int call = 0; call < 3; ++call)
+                {
+                    w.Call(now, limit);
+                    now += 4000;
+                }
+                now += 130000;
+                w.Return(130000 + 4000);
+            }
+            Check(w.fired && cycles <= 6, "a loop of fruitless cycles fires the watch within about 6 cycles");
+        }
+        {
+            WalkWatch w;  // the old behaviour, for the record: restart at every return
+            uint32_t now = 1000;
+            for (int cycles = 0; cycles < 100; ++cycles)
+            {
+                for (int call = 0; call < 3; ++call)
+                {
+                    w.Call(now, limit);
+                    now += 4000;
+                }
+                now += 130000;
+                w.kill = true;
+                w.Return(0);
+            }
+            Check(!w.fired, "restarting at every return never fires (the loop this fixes)");
+        }
+        // a kill in the loop starts the measurement afresh, and only that cycle
+        {
+            WalkWatch w;
+            uint32_t now = 1000;
+            for (int cycle = 0; cycle < 4; ++cycle)
+            {
+                for (int call = 0; call < 3; ++call)
+                {
+                    w.Call(now, limit);
+                    now += 4000;
+                }
+                w.kill = cycle == 2;
+                w.Return(130000);
+                now += 130000;
+            }
+            Check(!w.fired, "a kill in the third cycle starts the count over: no fire after the fourth");
+        }
+        // a long wait with no fight at all is time away: it does not count as being stuck either
+        {
+            WalkWatch w;
+            uint32_t now = 1000;
+            for (int call = 0; call < 3; ++call)
+            {
+                w.Call(now, limit);
+                now += 4000;
+            }
+            now += 600000;
+            w.Return(600000);
+            w.Call(now, limit);
+            now += 4000;
+            w.Call(now, limit);
+            Check(!w.fired, "ten minutes away are not walking time");
+        }
+        // progress in the walk itself restarts the measurement (MoveRouteTo, unchanged)
+        {
+            WalkWatch w;
+            uint32_t now = 1000;
+            for (int call = 0; call < 3; ++call)
+            {
+                w.Call(now, limit);
+                now += 4000;
+            }
+            w.ts = 0;  // progress: the clock starts again at the next call
+            w.Call(now, limit);
+            Check(w.attempts == 0 && w.ts == now, "progress restarts the clock and the attempts");
+        }
+    }
+}
+
 int main()
 {
     TestDropDecision();
@@ -6601,6 +6878,8 @@ int main()
     TestSkipAfterWipe();
     TestBossState();
     TestStandSpot();
+    TestKillFirst();
+    TestWalkStuckWatch();
     TestAvoidAoeStrategy();
     std::printf("%d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
