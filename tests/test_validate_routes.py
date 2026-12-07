@@ -265,6 +265,81 @@ class ConfirmStateTest(unittest.TestCase):
         self.assertIn("not a known value", errors[0])
 
 
+class StandSpotTest(unittest.TestCase):
+    """`stand=<x>/<y>/<z>` names where the party holds a boss, required or event fight
+    (DungeonLeadKernel::ParseStandNote, CheckStandPlacement)."""
+
+    @staticmethod
+    def with_note(kind, note, x="-379.3", y="-737.7", z="27.3", entry="26631"):
+        return f"1,Test Dungeon,1,0,0,-,1,{kind},Novos,{entry},{x},{y},{z},spawn,{note}\n"
+
+    def check(self, kind, note, **kw):
+        _, errors, warnings, _, _ = run_validate([self.with_note(kind, note, **kw)])
+        return [e for e in errors if "stand" in e], [w for w in warnings if "stand" in w]
+
+    def test_event_boss_and_required_rows_take_the_token(self):
+        for kind in ("event", "boss", "required"):
+            self.assertEqual(self.check(kind, "waves; stand=-379/-761/28.5"), ([], []), kind)
+
+    def test_other_kinds_error(self):
+        for kind in ("optional", "door", "use", "talk", "skip", "heroic_only"):
+            errors, _ = self.check(kind, "stand=-379/-761/28.5")
+            self.assertEqual(len(errors), 1, (kind, errors))
+            self.assertIn("stand= is for boss, required and event rows", errors[0])
+
+    def test_malformed_token_errors(self):
+        for token in ("stand=1/2", "stand=1,2,3", "stand=a/b/c", "stand=", "stand=-379/-761/", "stand=1/2/3/4",
+                      "stand=5./2/3", "stand=.5/2/3", "stand=12345678/2/3"):
+            errors, _ = self.check("event", token)
+            self.assertEqual(len(errors), 1, (token, errors))
+            self.assertIn("is not three numbers", errors[0])
+
+    def test_a_second_token_errors(self):
+        errors, _ = self.check("event", "stand=-379/-761/28.5; stand=-379/-760/28.5")
+        self.assertEqual(len(errors), 1, errors)
+        self.assertIn("appears 2 times", errors[0])
+
+    def test_a_word_that_only_ends_in_it_is_no_token(self):
+        self.assertEqual(self.check("optional", "outstand=1/2"), ([], []))
+
+    def test_out_of_the_world_errors(self):
+        errors, _ = self.check("event", "stand=20000/-761/28.5")
+        self.assertEqual(len(errors), 1, errors)
+        self.assertIn("outside the world", errors[0])
+
+    def test_far_from_the_row_errors(self):
+        errors, _ = self.check("event", "stand=-379/-800/27.3")  # 62 yd
+        self.assertEqual(len(errors), 1, errors)
+        self.assertIn("more than any pull reaches", errors[0])
+
+    def test_another_floor_errors(self):
+        errors, _ = self.check("event", "stand=-379/-761/43.5")  # 16.2 yd higher
+        self.assertEqual(len(errors), 1, errors)
+        self.assertIn("another floor", errors[0])
+
+    def test_beyond_the_default_pull_range_warns(self):
+        errors, warnings = self.check("event", "stand=-379/-775/27.3")  # 37 yd
+        self.assertEqual(errors, [])
+        self.assertEqual(len(warnings), 1, warnings)
+        self.assertIn("beyond the default PullRange", warnings[0])
+
+    def test_a_row_without_a_position_errors(self):
+        _, errors, _, _, _ = run_validate([self.with_note("event", "stand=-379/-761/28.5", x="", y="", z="")])
+        self.assertTrue(any("needs the row's own position" in e for e in errors), errors)
+
+    def test_limits_are_the_kernels(self):
+        import re
+        from tools import validate_routes as v
+        header = (Path(__file__).resolve().parents[1] / "src" / "DungeonLead" / "DungeonLeadKernels.h").read_text()
+        const = lambda name: float(re.search(rf"constexpr float {name} = ([0-9.]+)f;", header).group(1))
+        self.assertEqual(const("kWorldLimitYd"), v.WORLD_LIMIT_YD)
+        self.assertEqual(const("kStandMaxFromRowYd"), v.STAND_MAX_FROM_ROW_YD)
+        self.assertEqual(const("kStandMaxFloorDiffYd"), v.STAND_MAX_FLOOR_DIFF_YD)
+
+    def test_negative_and_decimal_numbers_parse(self):
+        self.assertEqual(self.check("event", "stand=-379.25/-761.5/28.5"), ([], []))
+
+
 class RouteSqlTest(unittest.TestCase):
     """The base SQL parser reads quoted values with commas, escaped quotes and NULLs."""
 

@@ -2989,6 +2989,165 @@ namespace DungeonLeadKernel
     }
 
     // ---------------------------------------------------------------------------------------
+    // A stand spot: where the party holds a fight
+    // ---------------------------------------------------------------------------------------
+    //
+    // A boss, required or event row whose note carries `stand=<x>/<y>/<z>` (slashes, since notes
+    // live in CSV) names the spot where the party holds that fight. The leader walks there instead of
+    // to the unit, the fight is anchored there (the leash is measured from it), and the pull is made
+    // from it. While the row's unit cannot be attacked (an encounter whose first phase is fought
+    // through its adds) the party waits at the spot and fights only what comes to it. Off unless a
+    // row asks for it. tools/validate_routes.py checks the token with the same placement limits.
+    //
+    // A token that is not three plain numbers is no stand spot at all: a doubtful position must
+    // never walk the party somewhere else.
+    enum class StandNoteKind : uint8_t
+    {
+        None,       // the note has no stand= token
+        Spot,       // stand=<x>/<y>/<z>
+        Malformed,  // a stand= token that is not three numbers: ignored
+    };
+
+    struct StandNote
+    {
+        StandNoteKind kind = StandNoteKind::None;
+        float x = 0.0f, y = 0.0f, z = 0.0f;
+    };
+
+    inline StandNote ParseStandNote(std::string_view note)
+    {
+        StandNote out;
+        std::string_view const key = "stand=";
+        auto const word = [](char c) { return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_'; };
+        size_t at = std::string_view::npos;
+        for (size_t i = note.find(key); i != std::string_view::npos; i = note.find(key, i + 1))
+            if (i == 0 || !word(note[i - 1]))
+            {
+                at = i;
+                break;
+            }
+        if (at == std::string_view::npos)
+            return out;
+        out.kind = StandNoteKind::Malformed;
+        size_t i = at + key.size();
+        float v[3] = {0.0f, 0.0f, 0.0f};
+        for (int part = 0; part < 3; ++part)
+        {
+            bool const negative = i < note.size() && note[i] == '-';
+            if (negative)
+                ++i;
+            size_t whole = 0, fraction = 0;
+            double value = 0.0;
+            for (; i < note.size() && note[i] >= '0' && note[i] <= '9' && whole < 7; ++i, ++whole)
+                value = value * 10.0 + double(note[i] - '0');
+            if (i < note.size() && note[i] == '.')
+            {
+                ++i;
+                double scale = 0.1;
+                for (; i < note.size() && note[i] >= '0' && note[i] <= '9' && fraction < 6; ++i, ++fraction, scale *= 0.1)
+                    value += double(note[i] - '0') * scale;
+                if (!fraction)
+                    return out;  // "5." is no number
+            }
+            if (!whole)
+                return out;
+            v[part] = float(negative ? -value : value);
+            if (part < 2)
+            {
+                if (i >= note.size() || note[i] != '/')
+                    return out;
+                ++i;
+            }
+        }
+        // the third number ends the token: the end of the note, a space or one of ";,)"
+        if (i < note.size() && note[i] != ' ' && note[i] != ';' && note[i] != ',' && note[i] != ')')
+            return out;
+        out.kind = StandNoteKind::Spot;
+        out.x = v[0];
+        out.y = v[1];
+        out.z = v[2];
+        return out;
+    }
+
+    // Where a stand spot may be, offline: inside the world, on the row's own floor, and near enough
+    // to the row's unit that a pull from the spot can reach it (the largest PullRange the config
+    // allows). tools/validate_routes.py holds the same limits.
+    constexpr float kWorldLimitYd = 17066.0f;
+    constexpr float kStandMaxFromRowYd = 60.0f;
+    constexpr float kStandMaxFloorDiffYd = 15.0f;
+
+    enum class StandPlacement : uint8_t
+    {
+        Ok,
+        OutOfWorld,
+        FarFromRow,
+        OtherFloor,
+    };
+
+    inline char const* ToString(StandPlacement p)
+    {
+        switch (p)
+        {
+            case StandPlacement::Ok:         return "ok";
+            case StandPlacement::OutOfWorld: return "out_of_world";
+            case StandPlacement::FarFromRow: return "far_from_row";
+            case StandPlacement::OtherFloor: return "other_floor";
+        }
+        return "unknown";
+    }
+
+    inline StandPlacement CheckStandPlacement(float standX, float standY, float standZ, float rowX, float rowY, float rowZ)
+    {
+        if (std::fabs(standX) > kWorldLimitYd || std::fabs(standY) > kWorldLimitYd || std::fabs(standZ) > kWorldLimitYd)
+            return StandPlacement::OutOfWorld;
+        if (std::hypot(standX - rowX, standY - rowY) > kStandMaxFromRowYd)
+            return StandPlacement::FarFromRow;
+        if (std::fabs(standZ - rowZ) > kStandMaxFloorDiffYd)
+            return StandPlacement::OtherFloor;
+        return StandPlacement::Ok;
+    }
+
+    // The leader has reached the spot when it stands this close: tighter than ArriveDistance, which
+    // would stop it up to 8 yd short, toward the unit the spot keeps the party away from.
+    constexpr float kStandArriveYd = 3.0f;
+
+    inline float StandArriveYd(float configuredArriveYd)
+    {
+        return std::min(configuredArriveYd, kStandArriveYd);
+    }
+
+    // A pull from a stand spot is made from the spot: not while the leader is still on its way,
+    // even when it is already within the pull range of the unit.
+    inline bool StandReached(bool hasStand, float leaderDistToStand, float configuredArriveYd)
+    {
+        return !hasStand || leaderDistToStand <= StandArriveYd(configuredArriveYd);
+    }
+
+    // Whether players can attack a unit right now: not NON_ATTACKABLE, not NOT_SELECTABLE and not
+    // immune to player characters (Unit::_IsValidAttackTarget refuses all three for a player or bot).
+    inline bool BossAttackable(bool nonAttackable, bool notSelectable, bool immuneToPc)
+    {
+        return !nonAttackable && !notSelectable && !immuneToPc;
+    }
+
+    // While the row's unit is seen and cannot be attacked, the party at its stand spot waits for what
+    // comes to it: no pull is made at the unit, and the leader stays at the spot.
+    inline bool StandHoldsParty(bool hasStand, bool unitSeen, bool unitAttackable)
+    {
+        return hasStand && unitSeen && !unitAttackable;
+    }
+
+    // Whether the stand spot is the anchor of a fight: it began within the leash radius of the spot
+    // (not a fight that grew out of an earlier one farther away) and the row's unit stands within
+    // that radius too (-1 = not seen: nothing contradicts the spot). A unit out of reach of the spot
+    // falls back to the anchor the fight had without one (the boss's home with the boss leash, or
+    // where the fight began).
+    inline bool StandHoldsFight(bool hasStand, float fightDistToStand, float unitDistToStand, float leash)
+    {
+        return hasStand && fightDistToStand <= leash && (unitDistToStand < 0.0f || unitDistToStand <= leash);
+    }
+
+    // ---------------------------------------------------------------------------------------
     // Evidence for held pickups and for deaths (telemetry only: nothing here decides anything
     // the party does)
     // ---------------------------------------------------------------------------------------
@@ -3248,6 +3407,7 @@ namespace DungeonLeadKernel
         bool targetMarked = false;  // skull is on a living member of the pack
         bool leaderInCombat = false;
         bool orderRefused = false;  // the attack order for this attempt was not accepted
+        bool targetHeld = false;    // the pack's unit cannot be attacked and the party waits for what comes to it
         uint8_t attempts = 0;       // pulls initiated so far for this pack
     };
 
@@ -3292,6 +3452,8 @@ namespace DungeonLeadKernel
             case PullState::Establishing:
                 return f.msInState >= p.establishTimeoutMs ? PullState::Failed : PullState::Establishing;
             case PullState::Marking:
+                if (f.packAlive && f.targetHeld)
+                    return PullState::Approaching;
                 if (!f.partyReady)
                     return PullState::WaitingParty;
                 if (f.targetMarked)
@@ -3299,6 +3461,9 @@ namespace DungeonLeadKernel
                 // the skull is held by someone else's live mark - don't fight over it forever
                 return f.msInState >= p.initiateTimeoutMs ? PullState::Failed : PullState::Marking;
             default:  // None, Approaching, WaitingParty, WaitingPatrol
+                // a unit that cannot be attacked is no pull: wait where the leader is (StandHoldsParty)
+                if (f.packAlive && f.targetHeld)
+                    return PullState::Approaching;
                 // a fight that isn't this pack (trash, a CC'd leftover) finishes first
                 // standing still, in range, no sight: walking up a spiral stair to the target is not this
                 if (f.current == PullState::Approaching && f.packAlive && f.inRangeNoSight && !f.leaderInCombat &&
@@ -3339,6 +3504,53 @@ namespace DungeonLeadKernel
     inline bool PullHoldExpired(PullState s, uint32_t msInState)
     {
         return s == PullState::WaitingParty && msInState >= kPullHoldStillMaxMs;
+    }
+
+    // While a stand row's unit cannot be attacked, the party fights its adds, not the pack: the unit
+    // is engaged but nobody can hurt it, and a lull between waves ends the fight (after kStaleCombatMs)
+    // with the pack still standing. That is not the pack resetting, so such a fight does not count
+    // toward kMaxPackResets.
+    inline bool PackFightCounts(bool packEngaged, bool standHold)
+    {
+        return packEngaged && !standHold;
+    }
+
+    // ---------------------------------------------------------------------------------------
+    // A stand spot's hold has a bound
+    // ---------------------------------------------------------------------------------------
+    //
+    // A leader that stands at the spot with the row's unit alive and no pull under way (no line of
+    // sight to the unit from the spot, the unit beyond PullRange, an encounter that never starts)
+    // would hold for ever: the walk clock covers boss and pull rows only, and an alive unit
+    // exempts the step from the stuck check. Time at the spot without any pull progress - the pull
+    // not in a state of its own: waiting for the party, a patrol, marking, initiating, a fight - is
+    // counted, and a fight (the leader's next tick comes later than kStandIdleGapMs: the walk does
+    // not run in a fight) starts it over. Past kStandIdleMaxMs the objective fails (domain
+    // PullPlanning, reason ObjectiveTimeout, why stand_hold_timeout).
+    //
+    // 4 minutes: Novos's first phase (the one a stand spot is for) lasts 70 s at the least, until the
+    // crystal handlers (spawned at 16, 32, 48 and 64 s) are dead, and its waves come every 3, 9 and
+    // 30 s, so the longest lull between two fights of a working hold is well under a minute.
+    constexpr uint32_t kStandIdleMaxMs = 4 * 60 * 1000;
+    constexpr uint32_t kStandIdleGapMs = 15000;
+
+    // The pull states in which nothing is under way at the spot (each of the others has a bound of
+    // its own: PullPolicy, PullHoldExpired).
+    inline bool StandPullIdle(PullState s)
+    {
+        return s == PullState::None || s == PullState::Approaching || s == PullState::Failed;
+    }
+
+    inline uint32_t AdvanceStandIdle(uint32_t idleMs, uint32_t deltaMs, bool pullIdle)
+    {
+        if (!pullIdle || deltaMs >= kStandIdleGapMs)
+            return 0;
+        return idleMs + deltaMs;
+    }
+
+    inline bool StandIdleExpired(uint32_t idleMs)
+    {
+        return idleMs >= kStandIdleMaxMs;
     }
 
     // ---------------------------------------------------------------------------------------

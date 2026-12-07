@@ -178,6 +178,51 @@ inside that radius - ranged members finish it, or it comes back. With a lower ra
 stand off beyond it are left to the party's ranged members. The target plan uses the same bound: a mob the
 tank would not pick up is not sent to the party's damage dealers either.
 
+### Stand spot
+
+A boss, required or event row can name the spot where the party holds its fight with
+`stand=<x>/<y>/<z>` in its note (slashes, since notes live in CSV; `tools/validate_routes.py` accepts
+the token on those kinds only, as three numbers inside the world, on the row's floor and within a pull
+of the row). Without the token nothing changes. With it:
+
+- the leader walks to the spot instead of to the unit (also when the unit is seen elsewhere) and counts
+  as arrived closer than `ArriveDistance`, so it does not stop short of the spot on the unit's side;
+- the row is worked by the pull controller whatever its kind (an event row included), and the pull is
+  made from the spot, never while the leader is still on its way, as a ranged pull when
+  `RangedPull` is on, boss or not: the tank stays at the spot and the fight comes to it;
+- the combat anchor of that step's fight is the spot, with the leash of the fight (`BossLeashRadius` for
+  a boss row, `CombatLeashRadius` otherwise): `combat_anchor_set` says `kind` `stand`. This holds when
+  the fight began within that radius of the spot and the row's unit stands within it too. A unit out of
+  reach of the spot, or a fight that grew out of an earlier one farther away, is anchored as it is
+  without a spot (the boss's home with the boss leash, or where the fight began);
+- while the row's unit cannot be attacked - `UNIT_FLAG_NON_ATTACKABLE`, `UNIT_FLAG_NOT_SELECTABLE` or
+  `UNIT_FLAG_IMMUNE_TO_PC`, the flags that make `Unit::_IsValidAttackTarget` refuse a bot - the party
+  waits at the spot: no pull is started at the unit, the unit is no target of the plan, the leader never
+  walks to it (out of a fight it returns to the spot), and only what comes to the party (the unit's adds)
+  is fought. When the unit can be attacked again the fight goes on as a normal fight of the row,
+  anchored as above. The leash does not keep the tank out of the unit's surroundings while it waits: the
+  spot itself has to be outside whatever the unit does to its surroundings. The fights of that wait are
+  fights of the unit's adds, not of its pack: a lull between waves (the combat flag is dropped after
+  `kStaleCombatMs`, 20 s) does not count as the pack resetting (`kMaxPackResets`), however often it
+  repeats;
+- the pull has no melee fallback. A pull from a stand spot is the ranged pull (`pull rti target`) only;
+  when the order is refused, or `RangedPull` is off, the try fails (`order=refused`) and the pull
+  controller's retry rounds follow, then the objective policy. An `attack rti target` would send the tank
+  and the melee into the unit the spot keeps the party away from;
+- the hold at the spot is bounded. Time at the spot with the unit alive and no pull under way (the pull
+  state is none, approaching or failed: no marking, no wait for the party or a patrol, no fight) counts;
+  a fight (the next walk tick comes 15 s or more later) or any pull under way starts the count over.
+  After 4 minutes (`kStandIdleMaxMs`) the objective fails (`PullPlanning` / `objective_timeout`, why
+  `stand_hold_timeout`) through the objective policy, so a spot without line of sight to the unit, or
+  with the unit beyond `PullRange`, ends in a failed objective and its retry rounds instead of a party
+  that waits for ever. The bound follows Novos's first phase, which lasts at least 70 s and whose waves
+  come every 3, 9 and 30 s: the longest lull between two fights of a working hold is well under a minute.
+  A configured `PullRange` shorter than the spot's distance to the unit is such a case: no pull is made
+  from the spot, and the party holds until the bound.
+
+The `stand_spot` event reports the spot once per step, `stand_hold_start` the start of the hold at it
+(once per step and round) and `stand_hold_timeout` its end by the bound.
+
 ### Recovery and wipes
 
 Recovery reasons (fragmented party, lost member, dead member, lost leadership, unavailable master,

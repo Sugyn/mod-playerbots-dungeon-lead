@@ -60,6 +60,24 @@ void DungeonRouteMgr::Load()
             step.z = f[10].Get<float>();
             step.note = f[11].Get<std::string>();
 
+            // `stand=` is for boss, required and event rows (tools/validate_routes.py rejects it
+            // elsewhere); a malformed token is no spot (DungeonLeadKernel::ParseStandNote)
+            if (step.kind == DungeonRouteKind::Boss || step.kind == DungeonRouteKind::Required ||
+                step.kind == DungeonRouteKind::Event)
+            {
+                DungeonLeadKernel::StandNote const stand = DungeonLeadKernel::ParseStandNote(step.note);
+                if (stand.kind == DungeonLeadKernel::StandNoteKind::Spot)
+                {
+                    step.hasStand = true;
+                    step.standX = stand.x;
+                    step.standY = stand.y;
+                    step.standZ = stand.z;
+                }
+                else if (stand.kind == DungeonLeadKernel::StandNoteKind::Malformed)
+                    LOG_ERROR("playerbots", "DungeonRouteMgr: malformed stand= in the note of lfg_id={} step={} '{}' - "
+                              "ignored", lfgId, step.step, step.boss);
+            }
+
             // tools/validate_routes.py should already reject this before it ever reaches the
             // DB; a typo that slips through anyway is logged here instead of silently becoming a
             // non-walkable, non-mandatory step.
