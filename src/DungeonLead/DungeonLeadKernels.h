@@ -2349,6 +2349,26 @@ namespace DungeonLeadKernel
         return heroicMap && needsRest && restMaxMs > baseMs ? restMaxMs : baseMs;
     }
 
+    // Whether the party rests now: the session is in the pause after a fight, and that pause is the
+    // longer one of a heroic party with a hurt member. The pull controller asks as well
+    // (PullFacts::resting): it works on its own passes, and a pack in pull range of where the last
+    // fight ended would otherwise be pulled in the middle of the rest.
+    inline bool PartyRests(bool postCombat, uint32_t msInState, uint32_t baseMs, uint32_t pauseMs)
+    {
+        return postCombat && pauseMs > baseMs && msInState < pauseMs;
+    }
+
+    // Why a rest ended, for its record: a fight; the session went elsewhere (the leader died, a
+    // pause, the route's end); nobody needs it any more; or the bound.
+    inline char const* RestEndReason(LeadState next, bool paused, bool needsRest)
+    {
+        if (next == LeadState::Combat || next == LeadState::BossCombat)
+            return "fight";
+        if (paused || next == LeadState::WipeRecovery || next == LeadState::Completing)
+            return "other";
+        return needsRest ? "limit" : "rested";
+    }
+
     // ---------------------------------------------------------------------------------------
     // Route end
     // ---------------------------------------------------------------------------------------
@@ -3644,6 +3664,7 @@ namespace DungeonLeadKernel
         bool inRangeNoSight = false;  // within PullRange but not in line of sight (behind a wall, a fence)
         uint32_t msNoSightStill = 0;  // how long the leader has stood still in range without sight
         bool partyReady = false;    // EvaluateReadiness(..., Pull) == Ready
+        bool resting = false;       // a heroic party rests after a fight (PartyRests): no new pull yet
         bool patrolNear = false;    // an unengaged patrol (not of the pack) close to the pull target
         uint32_t msPatrolHeld = 0;  // how long this pack's pull has already waited for patrols
         bool targetMarked = false;  // skull is on a living member of the pack
@@ -3694,7 +3715,7 @@ namespace DungeonLeadKernel
             case PullState::Establishing:
                 return f.msInState >= p.establishTimeoutMs ? PullState::Failed : PullState::Establishing;
             case PullState::Marking:
-                if (f.packAlive && f.targetHeld)
+                if ((f.packAlive && f.targetHeld) || f.resting)
                     return PullState::Approaching;
                 if (!f.partyReady)
                     return PullState::WaitingParty;
@@ -3705,6 +3726,9 @@ namespace DungeonLeadKernel
             default:  // None, Approaching, WaitingParty, WaitingPatrol
                 // a unit that cannot be attacked is no pull: wait where the leader is (StandHoldsParty)
                 if (f.packAlive && f.targetHeld)
+                    return PullState::Approaching;
+                // the rest is the brain's pause, with its own bound: no wait of the pull's clocks
+                if (f.resting)
                     return PullState::Approaching;
                 // a fight that isn't this pack (trash, a CC'd leftover) finishes first
                 // standing still, in range, no sight: walking up a spiral stair to the target is not this

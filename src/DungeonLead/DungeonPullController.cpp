@@ -11,6 +11,7 @@
 #include "CellImpl.h"
 #include "Creature.h"
 #include "DungeonLeadActions.h"
+#include "DungeonLeadBrain.h"
 #include "DungeonLeadConfig.h"
 #include "DungeonPack.h"
 #include "DungeonPartyState.h"
@@ -341,12 +342,17 @@ void DungeonPullController::Update(PlayerbotAI* botAI, DungeonPartySnapshot cons
     f.msNoSightStill = st.pullNoSightSince ? GetMSTimeDiffToNow(st.pullNoSightSince) : 0;
     DungeonLeadKernel::Readiness const ready = DungeonPartyState::Readiness(party, DungeonLeadKernel::ReadyPurpose::Pull);
     f.partyReady = ready.status == DungeonLeadKernel::ReadyStatus::Ready;
+    // the brain's rest after a fight in a heroic dungeon holds the next pull too (never in a normal one)
+    f.resting = DungeonLeadKernel::PartyRests(st.state == LeadState::PostCombat,
+                                              st.stateSinceTs ? GetMSTimeDiffToNow(st.stateSinceTs) : 0,
+                                              sDungeonLeadConfig.dungeonLeadPostCombatMinSeconds * IN_MILLISECONDS,
+                                              DungeonLeadBrain::PostCombatPause(bot, st, party));
     f.targetMarked = skull && skull->IsAlive() && (skull->GetGUID() == st.targetPrimary || IsPackMember(pack, skull));
     f.leaderInCombat = DungeonPartyState::LeaderFightsEnemy(bot);
     f.orderRefused = st.pullOrderRefused;
     // Patrols only matter once the pull is about to be made (in range, party ready).
     Creature* patrol = nullptr;
-    if (target && f.inPullRange && f.partyReady && !f.leaderInCombat &&
+    if (target && f.inPullRange && f.partyReady && !f.resting && !f.leaderInCombat &&
         (st.pullState == PullState::Approaching || st.pullState == PullState::WaitingParty ||
          st.pullState == PullState::WaitingPatrol))
         patrol = PatrolNear(bot, target, pack);

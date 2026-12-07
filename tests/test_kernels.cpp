@@ -6435,6 +6435,44 @@ void TestHeroicRest()
     Check(DecideActive(a).next == LeadState::Travelling, "the pass that finds the party rested ends the pause");
     a.postCombatMinMs = PostCombatPauseMs(kBase, false, true, kRest);
     Check(DecideActive(a).next == LeadState::Travelling, "a normal dungeon walks on after the ordinary pause as before");
+    // the pull controller's side: no new pull while the party rests, and no clock of the pull runs
+    Check(PartyRests(true, 0, kBase, kRest) && PartyRests(true, kRest - 1, kBase, kRest) && !PartyRests(true, kRest, kBase, kRest),
+          "the rest lasts from the end of the fight to the bound");
+    Check(!PartyRests(true, 1000, kBase, kBase), "the ordinary pause is no rest: a normal dungeon pulls as before");
+    Check(!PartyRests(false, 1000, kBase, kRest), "only the pause after a fight is a rest");
+    PullFacts p;
+    p.pullablePack = p.packAlive = p.inPullRange = p.partyReady = p.targetMarked = true;
+    p.resting = true;
+    PullPolicy const policy;
+    for (PullState s : {PullState::None, PullState::Approaching, PullState::WaitingParty, PullState::WaitingPatrol, PullState::Marking})
+    {
+        p.current = s;
+        Check(DecidePull(p, policy) == PullState::Approaching, "a resting party does not mark or pull a pack in range");
+    }
+    p.partyReady = false;
+    p.current = PullState::WaitingParty;
+    p.msInState = policy.partyWaitMaxMs;
+    Check(DecidePull(p, policy) == PullState::Approaching, "the rest is no failed party wait");
+    p.partyReady = true;
+    p.msInState = 0;
+    p.current = PullState::Initiating;
+    Check(DecidePull(p, policy) == PullState::Initiating, "a pull already ordered goes on");
+    p.current = PullState::Approaching;
+    p.leaderInCombat = p.packEngaged = true;
+    Check(DecidePull(p, policy) == PullState::Established, "a pack that attacks the resting party is fought");
+    p.leaderInCombat = p.packEngaged = p.resting = false;
+    Check(DecidePull(p, policy) == PullState::Marking, "rested: the pull goes ahead");
+    Check(std::string(RestEndReason(LeadState::Combat, false, true)) == "fight" &&
+              std::string(RestEndReason(LeadState::BossCombat, false, false)) == "fight" &&
+              std::string(RestEndReason(LeadState::WipeRecovery, false, false)) == "other" &&
+              std::string(RestEndReason(LeadState::WaitingReady, true, true)) == "other" &&
+              std::string(RestEndReason(LeadState::PostCombat, false, false)) == "rested" &&
+              std::string(RestEndReason(LeadState::Travelling, false, true)) == "limit",
+          "the record names how the rest ended");
+    f = Party();
+    f.members[3].healthPct = 70.0f;
+    f.members[3].online = false;
+    Check(!NeedsRest(f, 85.0f), "an offline member is not waited for");
     Check(LivenessRepeatEvent("rest_hold") && !LivenessCountsEvent("rest_hold"), "the record is no progress of the session");
 }
 

@@ -158,8 +158,9 @@ party that starts it a little hurt, a heroic one does. The rest counts the leade
 is not in a fight (a bot walking back from far away is judged by its distance alone), is re-read on every pass, so it ends the
 pass the party is back up, and is bounded counted from the end of the fight; a party that is not rested by then walks on. The
 healer heals a member below mod-playerbots' `AlmostFullHealth` (85), so a limit at or below that waits for a heal, not for natural
-regeneration. It is a pause of the `PostCombat` state, not a recovery: it cannot end a run, and a normal dungeon is not affected. A
-`rest_hold` event records each rest that went beyond the ordinary pause (how long, why it ended: `rested`, `limit` or `fight`, the
+regeneration. The pull controller asks the same question (`PartyRests`), so a pack already in pull range of the last fight is not
+pulled during the rest. It is a pause of the `PostCombat` state, not a recovery: it cannot end a run, and a normal dungeon is not affected. A
+`rest_hold` event records each rest that went beyond the ordinary pause (how long, why it ended: `rested`, `limit`, `fight` or `other`, the
 party's lowest health when it began and when it ended).
 
 Before a pull the target plan takes every hostile within 20 yards of the row's lead, and a boss ranks first. A boss that

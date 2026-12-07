@@ -725,6 +725,7 @@ struct DungeonLeadState
         pullFights = 0;
         pullPackFought = false;
         bossOpenOrderTs = bossOpenLeaderSince = bossOpenHeldSince = 0;
+        restHeldSince = 0;
         checkpointStep = -1;
         objectiveFailures = 0;
         interactionType = DungeonLeadKernel::InteractionType::None;

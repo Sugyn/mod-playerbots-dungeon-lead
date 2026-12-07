@@ -385,7 +385,9 @@ AiPlayerbot.DungeonLead.HeroicRestHealthPct = 85
 
 #    AiPlayerbot.DungeonLead.HeroicRestSeconds
 #        Description: The longest the pause after a fight in a heroic dungeon is held for
-#                      HeroicRestHealthPct. 0 = no rest. Read at server start.
+#                      HeroicRestHealthPct; the next pack is not pulled during it. A value that is
+#                      not above PostCombatMinSeconds has no effect. 0 = no rest. Read at server
+#                      start.
 #        Range:       0-120
 #        Default:     20
 
