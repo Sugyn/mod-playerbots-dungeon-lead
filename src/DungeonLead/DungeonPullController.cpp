@@ -342,51 +342,6 @@ void DungeonPullController::Update(PlayerbotAI* botAI, DungeonPartySnapshot cons
     f.msNoSightStill = st.pullNoSightSince ? GetMSTimeDiffToNow(st.pullNoSightSince) : 0;
     DungeonLeadKernel::Readiness const ready = DungeonPartyState::Readiness(party, DungeonLeadKernel::ReadyPurpose::Pull);
     f.partyReady = ready.status == DungeonLeadKernel::ReadyStatus::Ready;
-    // A heroic boss row is pulled by a rested party: health and the healers' mana, for a bounded time
-    // (DungeonLeadKernel::BossRestHolds). Only the hold that would otherwise be a pull is judged: the
-    // leader at the boss, nothing in a fight, the party ready for everything else. A normal dungeon and a
-    // row that is no boss are decided as before.
-    bool bossRestHeld = false;
-    {
-        bool const heroicMap = bot->GetMap() && bot->GetMap()->IsHeroic();
-        bool const bossRow = pack.bossPack && f.pullablePack;
-        uint32 const boundMs = sDungeonLeadConfig.dungeonLeadHeroicBossRestSeconds * IN_MILLISECONDS;
-        float const healthLimit = float(sDungeonLeadConfig.dungeonLeadHeroicRestHealthPct);
-        float const manaLimit = float(sDungeonLeadConfig.dungeonLeadHeroicBossRestManaPct);
-        bool const rested = DungeonLeadKernel::PartyRestedForBoss(party.facts, healthLimit, manaLimit);
-        bool const atTheBoss = f.partyReady && f.inPullRange && f.packAlive && !f.leaderInCombat && !st.bossRestDone;
-        uint32 const heldMs = st.bossRestSince ? GetMSTimeDiffToNow(st.bossRestSince) : 0;
-        bool const holds = atTheBoss && DungeonLeadKernel::BossRestHolds(heroicMap, bossRow, boundMs, heldMs, rested);
-        if (holds && !st.bossRestSince)
-        {
-            st.bossRestSince = getMSTime();
-            st.bossRestStartHealthPct = DungeonLeadKernel::LowestRestHealthPct(party.facts);
-            st.bossRestStartManaPct = DungeonLeadKernel::LowestHealerManaPct(party.facts);
-        }
-        if (st.bossRestSince && !holds)
-        {
-            // the hold is over: rested, bounded, or something else took the party (a fight, the step)
-            bool const fightBegan = f.leaderInCombat || f.packEngaged;
-            DungeonLead::RecordEventV2(
-                botAI, "boss_rest",
-                DungeonLeadKernel::JsonLine()
-                    .Str("name", pack.name)
-                    .Num("held_ms", heldMs)
-                    .Str("why", DungeonLeadKernel::BossRestEndReason(rested, boundMs > 0 && heldMs >= boundMs, fightBegan))
-                    .Num("start_health_pct", uint32_t(st.bossRestStartHealthPct))
-                    .Num("start_healer_mana_pct", uint32_t(st.bossRestStartManaPct))
-                    .Num("health_pct", uint32_t(DungeonLeadKernel::LowestRestHealthPct(party.facts)))
-                    .Num("healer_mana_pct", uint32_t(DungeonLeadKernel::LowestHealerManaPct(party.facts)))
-                    .Num("limit_health_pct", uint32_t(healthLimit))
-                    .Num("limit_mana_pct", uint32_t(manaLimit))
-                    .Done());
-            st.bossRestSince = 0;
-            st.bossRestDone = true;  // once per try of the row: a pull that failed does not wait again
-        }
-        bossRestHeld = holds;
-        if (holds)
-            f.partyReady = false;
-    }
     // the brain's rest after a fight in a heroic dungeon holds the next pull too (never in a normal one)
     f.resting = DungeonLeadKernel::PartyRests(st.state == LeadState::PostCombat,
                                               st.stateSinceTs ? GetMSTimeDiffToNow(st.stateSinceTs) : 0,
@@ -455,7 +410,7 @@ void DungeonPullController::Update(PlayerbotAI* botAI, DungeonPartySnapshot cons
     std::string waitReason;
     if (next == PullState::WaitingParty)
     {
-        waitReason = std::string("reason=") + (bossRestHeld ? "boss_rest" : DungeonLeadKernel::ToString(ready.status));
+        waitReason = std::string("reason=") + DungeonLeadKernel::ToString(ready.status);
         if (Player* who = party.Member(ready.offender))
             waitReason += " (" + who->GetName() + ")";
     }

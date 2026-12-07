@@ -393,42 +393,20 @@ AiPlayerbot.DungeonLead.HeroicRestHealthPct = 85
 
 AiPlayerbot.DungeonLead.HeroicRestSeconds = 20
 
-#    AiPlayerbot.DungeonLead.HeroicBossRestSeconds
-#        Description: In a heroic dungeon the party starts a boss row rested: the pull of a boss
-#                      row waits at the boss, out of combat, while a member of the party is below
-#                      HeroicRestHealthPct or a healer is below HeroicBossRestManaPct, for this many
-#                      seconds at most, counted from the moment the party stands ready at the boss.
-#                      Once per try of the row: a pull that failed does not wait again. A party that
-#                      is not rested within the bound pulls anyway (a pause, not a recovery). Normal
-#                      dungeons and rows that are no boss are not affected. 0 = no rest. Read at
-#                      server start.
-#        Range:       0-120
-#        Default:     30
-
-AiPlayerbot.DungeonLead.HeroicBossRestSeconds = 30
-
-#    AiPlayerbot.DungeonLead.HeroicBossRestManaPct
-#        Description: The mana % a healer of the party must have for the rest at a heroic boss row
-#                      (HeroicBossRestSeconds) to end; the health asked for is HeroicRestHealthPct.
-#                      0 = no mana asked for. Read at server start.
-#        Range:       0-100
-#        Default:     85
-
-AiPlayerbot.DungeonLead.HeroicBossRestManaPct = 85
-
 #    AiPlayerbot.DungeonLead.ConeDodge
-#        Description: A route boss that casts a frontal cone with a cast time (Utgarde Keep: Ingvar's
-#                      Smash, and Dark Smash in his second form) takes its targets when the cast
-#                      ends. 1 = a party member in the cone or in the ring around the boss (about 3 yd)
-#                      walks to the nearest open spot outside it as soon as the cast is seen, and
-#                      nothing else moves it or stops it until the cast ends; this replaces
-#                      mod-playerbots' own Utgarde Keep tank dodge, which ends 2 yd behind the boss,
-#                      inside the ring. 1 = the named spells only (Smash and Dark Smash, normal and
-#                      heroic). 2 = also any other cone cast of a route boss with a cast time of
-#                      1.5 s or more. 0 = nobody moves for a cast, the bots are left as mod-playerbots
-#                      has them. A dungeon without such a cast is decided exactly as before. Read at
-#                      server start.
-#        Range:       0-2
+#        Description: Some boss casts hit a cone in front of the boss and take their targets when the
+#                      cast ends (Utgarde Keep: Ingvar's Smash, and Dark Smash in his second form;
+#                      normal and heroic). 1 = a party member in the cone, or in the ring of about
+#                      3 yd around the boss, walks to the nearest open spot outside it as soon as the
+#                      cast is seen (ending a channel first), and nothing moves it back, jumps or
+#                      charges it to the boss or starts a spell with a cast time until the cast ends;
+#                      a member no open spot is found for, or that is still in the zone after three
+#                      walk orders, is left to the class AI again. This sets aside mod-playerbots'
+#                      own Utgarde Keep tank dodge, which ends 2 yd behind the boss, inside the ring.
+#                      A cast that a member is in the middle of when the boss starts is stopped.
+#                      0 = nobody moves for a cast, the bots are left as mod-playerbots has them. A
+#                      dungeon without such a cast is decided exactly as before. Read at server start.
+#        Range:       0-1
 #        Default:     1
 
 AiPlayerbot.DungeonLead.ConeDodge = 1

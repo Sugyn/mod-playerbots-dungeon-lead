@@ -101,12 +101,7 @@ public:
     // most this long (0 = no rest asked for).
     uint32 dungeonLeadHeroicRestHealthPct;
     uint32 dungeonLeadHeroicRestSeconds;
-    // In a heroic dungeon the pull of a boss row waits for a party at or above the rest health and a
-    // healer at or above this mana % (0 = no mana asked for), for at most this long (0 = no rest).
-    uint32 dungeonLeadHeroicBossRestSeconds;
-    uint32 dungeonLeadHeroicBossRestManaPct;
-    // A route boss's cast frontal cone: 0 = nobody moves for it, 1 = the named spells, 2 = every cone cast
-    // of a route boss with a cast time of 1.5 s or more (DungeonLeadKernel::ConeDodgeMode).
+    // A boss's cast frontal cone: 0 = nobody moves for it, 1 = the named spells (DungeonLeadKernel::kNamedCones).
     uint32 dungeonLeadConeDodge;
     bool dungeonLeadBossStateFromInstance;
     uint32 dungeonLeadValidationSimPlayer;
@@ -204,8 +199,6 @@ private:
                                            DungeonLeadKernel::kTankOpensPackOff, DungeonLeadKernel::kTankOpensPackAll);
         dungeonLeadHeroicRestHealthPct = Bounded("AiPlayerbot.DungeonLead.HeroicRestHealthPct", 85, 0, 100);
         dungeonLeadHeroicRestSeconds = Bounded("AiPlayerbot.DungeonLead.HeroicRestSeconds", 20, 0, 120);
-        dungeonLeadHeroicBossRestSeconds = Bounded("AiPlayerbot.DungeonLead.HeroicBossRestSeconds", 30, 0, 120);
-        dungeonLeadHeroicBossRestManaPct = Bounded("AiPlayerbot.DungeonLead.HeroicBossRestManaPct", 85, 0, 100);
         dungeonLeadConeDodge = Bounded("AiPlayerbot.DungeonLead.ConeDodge", DungeonLeadKernel::kConeDodgeNamed, 0,
                                        DungeonLeadKernel::kConeDodgeModeMax);
         dungeonLeadBossStateFromInstance = Bounded("AiPlayerbot.DungeonLead.BossStateFromInstance", 1, 0, 1) != 0;

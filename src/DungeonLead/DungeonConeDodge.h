@@ -17,11 +17,12 @@
 #include <cstdint>
 #include <string>
 
+class Player;
 class PlayerbotAI;
 
 namespace DungeonLead
 {
-    // What a bot's AI tick sees of a route boss's cast the dodge applies to (none: `applies` false).
+    // What a bot's AI tick sees of a named boss cast (none: `applies` false).
     struct ConeCast
     {
         bool applies = false;
@@ -34,7 +35,10 @@ namespace DungeonLead
         DungeonLeadKernel::ConeZone zone;
     };
 
-    // The cast as of now, read at most once per kReadTtlMs by a bot's own objects (a tick asks several times).
+    // The cast as of now, for one bot: read at most once per kReadTtlMs, however many of the bot's own
+    // objects ask (the action and the multiplier share the bot's one reader). The reads that cost
+    // anything come last: the switch, the bot, and the map are asked first, and the caster is found
+    // among the units the party is in combat with, never by a search of the grid.
     class ConeCastReader
     {
     public:
@@ -45,18 +49,24 @@ namespace DungeonLead
         bool m_read = false;
         ConeCast m_cast;
     };
+
+    // The bot's reader (made on first use; it is only ever touched by the bot's own AI tick).
+    ConeCastReader& ConeReaderFor(Player* bot);
 }
 
-// A route boss casts a frontal cone with a cast time (Utgarde Keep's Ingvar: Smash, and Dark Smash in his
-// second form): the core picks the targets when the cast ends, so a member who is out of the cone and
-// out of the ring around the boss by then takes nothing (DungeonLeadKernel::InConeZone). The strategy is
-// on every party bot of a session in combat (`AiPlayerbot.DungeonLead.ConeDodge`, 0 = off):
+// A named boss cast: a frontal cone with a cast time (Utgarde Keep's Ingvar: Smash, and Dark Smash in his
+// second form). The core picks the targets when the cast ends, so a member who is out of the cone and out
+// of the ring around the boss by then takes nothing (DungeonLeadKernel::InConeZone). The strategy is on every
+// party bot of a session in combat (`AiPlayerbot.DungeonLead.ConeDodge`, 0 = off):
 //  - its default action moves a member who is in the zone to the nearest open spot outside it, at once,
-//    from the bot's own AI tick (the guard pass is ~2 s wide, the cast 3.75 s);
-//  - its multiplier keeps every other movement - and any cast that takes time, which would stop the
-//    walk - away from a member until the cast ends, so the member is not walked back into the zone, and
+//    from the bot's own AI tick (the guard pass is ~2 s wide, the cast 3.75 s), ending a channel first;
+//  - its multiplier keeps every other movement, a jump or charge to the target and any spell with a cast
+//    time away from a member until the cast ends, so the member is not walked back into the zone, and
 //    sets aside mod-playerbots' own Utgarde Keep tank dodge, which walks the tank through the boss to a
-//    spot 2 yd behind it, inside the ring.
+//    spot 2 yd behind it, inside the ring. A member that no open spot was found for, or that was sent
+//    and is still in the zone, is given up on: nothing is kept from it any more;
+//  - a spell hook stops a cast a member in the zone is in the middle of when the boss starts its cast
+//    (a bot that is preparing a cast never reaches its engine until the cast is over).
 // Each member's cast is one `cone_dodge` event, written from the world thread.
 class DungeonLeadConeDodgeStrategy : public Strategy
 {
@@ -77,7 +87,8 @@ public:
     bool Execute(Event event) override;
 
 private:
-    DungeonLead::ConeCastReader m_reader;
+    DungeonLead::ConeCastReader& Reader();
+    DungeonLead::ConeCastReader* m_reader = nullptr;
 };
 
 class DungeonLeadConeDodgeMultiplier : public Multiplier
@@ -88,7 +99,7 @@ public:
     float GetValue(Action* action) override;
 
 private:
-    DungeonLead::ConeCastReader m_reader;
+    DungeonLead::ConeCastReader* m_reader = nullptr;
 };
 
 namespace DungeonLead
@@ -96,6 +107,8 @@ namespace DungeonLead
     // From the world thread, once per tick: writes the cone_dodge events the bots' ticks queued and closes
     // out a cast whose bot has not been seen since (it died, left the map).
     void FlushConeDodgeEvents();
+    // The spell hook (registered once, from AddDungeonLeadScripts).
+    void AddConeDodgeScripts();
 }
 
 #endif

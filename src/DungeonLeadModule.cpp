@@ -418,4 +418,5 @@ void AddDungeonLeadScripts()
     new DungeonLeadMapScript();
     new DungeonLeadPlayerScript();
     new DungeonLeadUnitScript();
+    DungeonLead::AddConeDodgeScripts();
 }

@@ -172,43 +172,51 @@ controller takes the pack's own members instead (Azjol-Nerub's Krik'thir stands 
 It stays in the scan when the row is about that very creature (an event or stand-spot row on its entry) and when it already
 fights the party. Boss rows and the fight scan, once the leader is in combat, are unchanged.
 
-In a heroic dungeon the pull of a boss row also waits for a rested party
-(`AiPlayerbot.DungeonLead.HeroicBossRestSeconds`): the leader stands at the boss, out of combat, until every
-member is at `HeroicRestHealthPct` and every healer at `HeroicBossRestManaPct`, for the bound at most, once
-per try of the row. The hold is the pull controller's own `WaitingParty` wait, so a fight that begins, a death
-or a paused session ends it at once, and the `boss_rest` event says how. A normal dungeon and a row that is no
-boss are decided as before. There is no rest between a boss's two forms: the boss cannot be attacked for the
-seconds of the change, the party is still in combat, and nothing the bots could do then is safe.
-
 A pull waits for patrols to pass and for the party to stand still, each
 wait bounded. A fight that does not start, or a pack
 that resets too often, is a failed attempt; when attempts run out the objective policy decides.
 
 ### Boss cast cones
 
-A route boss can cast a frontal cone with a cast time (Utgarde Keep: Ingvar's Smash and, in his second
-form, Dark Smash, a 3.75 s cast). The core takes the targets when the cast ends, and
-it takes them inside the cone and also inside a ring of about 2 yd around the caster's centre, whichever way
-they face. A bot that stands where a melee bot stands (1-1.5 yd from the centre) is in the ring.
-mod-playerbots' own Ingvar dodge covers the tank only and ends 2 yd behind the boss, on the ring's edge.
+Some boss casts hit a cone in front of the boss and take their targets when the cast ends. The one the module
+knows is Utgarde Keep's Ingvar: Smash and, in his second form, Dark Smash, a 3.75 s cast (the spell ids and the
+map are `DungeonLeadKernel::kNamedCones`). The core takes the targets inside the cone and also inside a ring of
+about 2 yd around the caster's centre, whichever way they face. A bot that stands where a melee bot stands
+(1-1.5 yd from the centre) is in the ring. mod-playerbots' own Ingvar dodge covers the tank only and ends 2 yd
+behind the boss, on the ring's edge.
 
 `AiPlayerbot.DungeonLead.ConeDodge` puts the `dungeon lead dodge` combat strategy on every bot of a
-session. It reads the boss's cast in the bot's own AI tick (the guard pass is ~2 s wide, the cast 3.75 s):
-a creature of a route of the map that is casting a spell of the named list (mode 1) or any spell with a cone
-target and a cast time of 1.5 s or more (mode 2). The zone to leave is the cone, widened by a margin and
-at least 120 degrees wide, to the spell's radius plus 3 yd, together with a ring of 3 yd. A bot in the zone walks to
-the nearest open spot outside it (`DungeonLeadKernel::DecideConeStep`, `ConeDodgeCandidates`): the spot has
-ground, the navmesh way to it is not much longer than the straight line, at most three walk orders. While
-the cast runs a multiplier keeps every other movement away from the bot, and every spell with a cast time
-while it walks, so nothing brings it back into the zone or stops the walk; it also sets aside
-mod-playerbots' Ingvar tank dodge by action name. When the cast ends the bot's other actions and the
-formation take over again, which is the walk back. A dungeon without such a cast reads nothing and
-decides nothing.
+session. It reads the boss's cast in the bot's own AI tick (the guard pass is ~2 s wide, the cast 3.75 s), and
+the read is cheap in a dungeon without such a cast: the switch, the bot's state and the map are asked first, and
+a dungeon whose map has no named cast stops there. On a map that has one, the caster is looked for among the
+units the bot, or else a member of its group, is in combat with (their combat references), never by a search of
+the surrounding grid. One reader per bot serves the action and the multiplier, and re-reads at most every
+100 ms. A real player's character with bot AI and a simulated player are never acted for.
+
+The zone to leave is the cone, widened by a margin and at least 120 degrees wide, to the spell's radius plus 3 yd,
+together with a ring of 3 yd. A member in the zone that can walk (not rooted, stunned, feared, charmed, in a
+vehicle, jumping, knocked back or charging) walks to the nearest open spot outside it
+(`DungeonLeadKernel::DecideConeAct`, `ConeDodgeCandidates`): the spot has ground, the navmesh way to it is not
+much longer than the straight line. A channel is ended first, because a walk order given to a channelling bot
+is held up and would count as sent. While the cast runs a multiplier keeps every other movement, a jump or
+charge to the target (by action name) and every spell with a cast time away from the member, so nothing brings it
+back into the zone or stops the walk; it also sets aside mod-playerbots' Ingvar tank dodge by action name. A
+member that no open spot was found for twice, or that is still in the zone after three walk orders, is given up on
+(`ConeGivenUp`): nothing is kept from it any more. When the cast ends the bot's other actions and the formation
+take over again, which is the walk back.
+
+A bot that is in the middle of a cast with a cast time never reaches its engine (mod-playerbots' tick waits for
+the cast), so the engine cannot stop it. A spell hook does it when the boss starts the cast: it runs on the map
+thread that updates the boss, which is the thread of every bot on that map, and for each session bot that is in
+the zone, able to walk and in the middle of a cast or channel it calls `RequestSpellInterrupt`, which only sets
+the bot's flag for its next tick (mod-playerbots' own encounter scripts use it the same way). A cast a member
+starts after that is held back by the multiplier once the member is seen in the zone; one started in the one tick
+before that is not.
 
 Threads: the cast is read and the walk ordered in the bot's own AI tick (a map thread); the only
 state shared with other threads is a per-member record under a lock, which the world thread turns into the
-`cone_dodge` events after the map updates (a record whose bot has not been seen for 12 s is closed
-out there too).
+`cone_dodge` events after the map updates (a record whose bot has not been seen for 12 s is closed out there
+too, which is how a member that died is written). A dungeon without such a cast reads nothing and decides nothing.
 
 ### Objectives and route progress
 
