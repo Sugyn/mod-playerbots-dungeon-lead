@@ -5254,6 +5254,57 @@ namespace DungeonLeadKernel
     }
 
     // ---------------------------------------------------------------------------------------
+    // Dungeon difficulty of a directly formed test party
+    // ---------------------------------------------------------------------------------------
+    // A party sent in directly is not formed by the dungeon finder, which is what sets a group's
+    // dungeon difficulty from the dungeon's own entry. The module sets it, and checks it after the
+    // party is inside, so a heroic dungeon id never runs as a normal instance.
+
+    constexpr int kNoExpectedDifficulty = -1;  // nothing requested: no difficulty is set or checked
+    constexpr uint32_t kDungeonDifficultyNormal = 0;
+    constexpr uint32_t kDungeonDifficultyHeroic = 1;
+    // TypeID of a dungeon finder entry (LFGMgr.h): a five-man dungeon and a heroic five-man dungeon
+    constexpr uint32_t kLfgTypeDungeon = 1;
+    constexpr uint32_t kLfgTypeHeroic = 5;
+
+    // The dungeon difficulty a dungeon finder entry stands for: from its type and its difficulty
+    // field (0 normal, 1 heroic). Anything that is not a five-man dungeon entry (a raid, whose
+    // difficulty field is a raid difficulty, a random or a zone entry) or a field outside 0-1 asks
+    // for nothing.
+    inline int ExpectedDungeonDifficulty(uint32_t lfgType, uint32_t lfgDifficulty)
+    {
+        if (lfgType != kLfgTypeDungeon && lfgType != kLfgTypeHeroic)
+            return kNoExpectedDifficulty;
+        if (lfgDifficulty != kDungeonDifficultyNormal && lfgDifficulty != kDungeonDifficultyHeroic)
+            return kNoExpectedDifficulty;
+        return int(lfgDifficulty);
+    }
+
+    enum class DifficultyVerdict : uint8_t
+    {
+        NotRequested,  // nothing was asked for: the run is not checked
+        Match,         // the instance runs on the requested difficulty
+        Mismatch,      // it does not: the run ends at once, as a failure
+    };
+
+    inline DifficultyVerdict VerifyDungeonDifficulty(int expected, uint32_t actual)
+    {
+        if (expected == kNoExpectedDifficulty)
+            return DifficultyVerdict::NotRequested;
+        return actual == uint32_t(expected) ? DifficultyVerdict::Match : DifficultyVerdict::Mismatch;
+    }
+
+    inline char const* DungeonDifficultyName(uint32_t difficulty)
+    {
+        switch (difficulty)
+        {
+            case kDungeonDifficultyNormal: return "normal";
+            case kDungeonDifficultyHeroic: return "heroic";
+            default:                       return "other";
+        }
+    }
+
+    // ---------------------------------------------------------------------------------------
     // Objective failure policy - what happens when a route objective can't be completed
     // ---------------------------------------------------------------------------------------
 

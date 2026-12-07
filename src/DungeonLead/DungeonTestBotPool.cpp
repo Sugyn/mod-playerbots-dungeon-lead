@@ -8,6 +8,7 @@
 
 #include "DungeonTestBotPool.h"
 #include "AiFactory.h"
+#include "DBCStores.h"
 #include "DungeonSimPlayer.h"
 #include "LFGMgr.h"
 #include "DungeonLeadActions.h"
@@ -32,6 +33,11 @@
 #include "Playerbots.h"
 #include "RandomPlayerbotMgr.h"
 #include "Timer.h"
+
+// the kernel mirrors two dungeon finder types; keep them tied to the core enum
+static_assert(DungeonLeadKernel::kLfgTypeDungeon == uint32(lfg::LFG_TYPE_DUNGEON) &&
+                  DungeonLeadKernel::kLfgTypeHeroic == uint32(lfg::LFG_TYPE_HEROIC),
+              "dungeon finder types differ from the core");
 
 #include <algorithm>
 #include <map>
@@ -254,6 +260,7 @@ namespace
         ObjectGuid sim;                   // the simulated player of this party (ValidationSimPlayer), if any
         uint32 mapId = 0;
         uint32 lfgId = 0;
+        int difficulty = DungeonLeadKernel::kNoExpectedDifficulty;  // the dungeon difficulty lfgId stands for
         uint32 since = 0;
     };
     std::vector<PendingStart> g_pendingStarts;
@@ -609,10 +616,11 @@ void DungeonLead::TestBotPoolTick()
                 if (PlayerbotAI* simAI = GET_PLAYERBOT_AI(sim))
                     simAI->SetMaster(tank);
             }
+            // the session names the entry the party was formed for and checks the instance's difficulty
             bool const ok = tankAI && group &&
                             DungeonLead::StartSession(tankAI, group,
                                                       sim ? DungeonLeadSessionOrigin::Manual : DungeonLeadSessionOrigin::AutoCanary,
-                                                      sim, /*testMode*/ true);
+                                                      sim, /*testMode*/ true, it->lfgId, it->difficulty);
             LOG_INFO("playerbots.dungeonlead",
                      "[DungeonLead][TestBotPool] party of {} assembled in map {} instance {} after {} ms - StartSession={}",
                      tank->GetName(), it->mapId, tank->GetInstanceId(), GetMSTimeDiffToNow(it->since), ok);
@@ -768,6 +776,8 @@ std::string DungeonLead::RunTestParty(uint32 lfgId, std::vector<std::string> con
     if (!sDungeonRouteMgr.GetEntrance(*route, entrancePos))
         return "Route for lfgId " + std::to_string(lfgId) + " has no entrance teleport and no walkable step.";
     DungeonRouteMgr::Entrance const* entrance = &entrancePos;
+    // the dungeon finder's entry of the id: its type and difficulty give the dungeon difficulty the party runs on
+    LFGDungeonEntry const* const lfgEntry = sLFGDungeonStore.LookupEntry(lfgId);
 
     struct Candidate { size_t leaseIdx; Player* bot; PlayerbotAI* botAI; };
     std::vector<Candidate> tanks, heals, dps;
@@ -919,6 +929,24 @@ std::string DungeonLead::RunTestParty(uint32 lfgId, std::vector<std::string> con
         for (size_t m = 1; m < members.size(); ++m)
             group->AddMember(members[m]->bot);
 
+        // A group formed here is not the dungeon finder's, which would set its dungeon difficulty
+        // from the dungeon's entry: without this it keeps the tank's own, normally normal (and a
+        // tank that last ran a heroic would carry that into a normal dungeon). Set the difficulty
+        // of the requested entry on the group, which hands it to every member (the instance a
+        // member enters is made from the member's own setting), before anyone is teleported.
+        // The binds below are dropped for every difficulty, so no member is sent back to an old
+        // instance of either one; a heroic save is a bind of its own difficulty.
+        int const wantedDifficulty =
+            lfgEntry ? DungeonLeadKernel::ExpectedDungeonDifficulty(lfgEntry->TypeID, lfgEntry->Difficulty)
+                     : DungeonLeadKernel::kNoExpectedDifficulty;
+        if (wantedDifficulty != DungeonLeadKernel::kNoExpectedDifficulty)
+        {
+            group->SetDungeonDifficulty(Difficulty(wantedDifficulty));
+            LOG_INFO("playerbots.dungeonlead",
+                     "[DungeonLead][TestBotPool] party of {} for lfg {}: dungeon difficulty set to {}",
+                     tank.bot->GetName(), lfgId, DungeonLeadKernel::DungeonDifficultyName(uint32(wantedDifficulty)));
+        }
+
         // The tank goes in first and alone. Everyone else is left pending and follows from
         // TestBotPoolTick() once the tank has actually landed - the group's instance binding
         // (which is what makes them land together) does not exist until someone is already
@@ -981,6 +1009,7 @@ std::string DungeonLead::RunTestParty(uint32 lfgId, std::vector<std::string> con
             pending.members.push_back(c->bot->GetGUID());
         pending.mapId = route->mapId;
         pending.lfgId = lfgId;
+        pending.difficulty = wantedDifficulty;
         pending.since = getMSTime();
         g_pendingStarts.push_back(pending);
         ++started;

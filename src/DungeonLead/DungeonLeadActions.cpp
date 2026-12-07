@@ -1442,7 +1442,11 @@ void DungeonLead::ObserveCombatEvidence(PlayerbotAI* botAI, DungeonLeadState& st
                               .Bool("leader", member == bot)
                               .Bool("bot", GET_PLAYERBOT_AI(member) != nullptr && !IsSimulatedPlayer(member))
                               .Done();
-        RecordEventV2(botAI, "party_roster", JsonLine().Raw("members", "[" + roster + "]").Done());
+        RecordEventV2(botAI, "party_roster",
+                      JsonLine()
+                          .Num("difficulty", uint32_t(bot->GetMap() ? bot->GetMap()->GetDifficulty() : 0))
+                          .Raw("members", "[" + roster + "]")
+                          .Done());
     }
     uint32 const evidenceNow = getMSTime();
     std::vector<DungeonLeadState::HealerCastNote> const healersNow = SampleHealerCasts(bot, group);
@@ -3303,7 +3307,7 @@ void DungeonLead::Stop(PlayerbotAI* botAI, bool giveLeaderBack)
 // comment in DungeonLeadActions.h for the split of responsibilities. `bot` must already be a
 // member of `group`; the caller has already decided this bot should lead.
 bool DungeonLead::StartSession(PlayerbotAI* botAI, Group* group, DungeonLeadSessionOrigin origin, Player* master,
-                                bool testMode)
+                                bool testMode, uint32 requestedLfgId, int expectedDifficulty)
 {
     Player* bot = botAI->GetBot();
     if (!OnWorldThread())
@@ -3377,11 +3381,50 @@ bool DungeonLead::StartSession(PlayerbotAI* botAI, Group* group, DungeonLeadSess
         st.sessionStartTs = getMSTime();
         st.tankName = bot->GetName();
         DungeonLead::ValidationLineage(st.tankName, st.campaignId, st.scenarioId);
+        st.requestedLfgId = requestedLfgId;
+        st.expectedDifficulty = expectedDifficulty;
         if (testMode)
         {
             st.testMode = true;
             st.testStartTs = getMSTime();
         }
+    }
+
+    // A party that was sent in for one difficulty must be on it: the instance's own difficulty is
+    // read here, whatever was set on the group, since the core falls back to a lower difficulty when
+    // a map has no data for the requested one. Nothing was applied to the party yet, so ending the
+    // run here leaves it as it was; the run's record says why. Never run the wrong mode.
+    // only a session that asked for a difficulty reads the map; an unreadable map cannot be verified
+    // and does not start either
+    Map const* diffMap = expectedDifficulty != DungeonLeadKernel::kNoExpectedDifficulty ? bot->FindMap() : nullptr;
+    uint32 const actual = diffMap ? uint32(diffMap->GetDifficulty()) : 0xFFu;
+    if (expectedDifficulty != DungeonLeadKernel::kNoExpectedDifficulty &&
+        (!diffMap || DungeonLeadKernel::VerifyDungeonDifficulty(expectedDifficulty, actual) ==
+                         DungeonLeadKernel::DifficultyVerdict::Mismatch))
+    {
+        DungeonLeadState& st = sDungeonRouteMgr.State(bot->GetGUID());
+        LOG_ERROR("playerbots.dungeonlead",
+                  "[DungeonLead] {} lfg {} was asked for {} but map {} instance {} runs on {} - not starting (run={})",
+                  bot->GetName(), requestedLfgId, DungeonLeadKernel::DungeonDifficultyName(uint32(expectedDifficulty)),
+                  bot->GetMapId(), bot->GetInstanceId(), DungeonLeadKernel::DungeonDifficultyName(actual), st.runId);
+        st.lfgId = requestedLfgId;  // the run's record names the dungeon it was asked to run
+        st.outcome = DungeonRunOutcome::Failed;
+        st.failureDomain = DungeonFailureDomain::Infrastructure;
+        st.failureReason = DungeonFailureReason::DifficultyMismatch;
+        DungeonLead::RecordEvent(botAI, "difficulty_mismatch",
+                                 "lfg=" + std::to_string(requestedLfgId) + " expected=" +
+                                     DungeonLeadKernel::DungeonDifficultyName(uint32(expectedDifficulty)) +
+                                     " actual=" + DungeonLeadKernel::DungeonDifficultyName(actual),
+                                 DungeonLeadKernel::JsonLine()
+                                     .Num("lfg_id", requestedLfgId)
+                                     .Num("expected_difficulty", uint32_t(expectedDifficulty))
+                                     .Num("difficulty", actual)
+                                     .Num("map", bot->GetMapId())
+                                     .Num("instance", bot->GetInstanceId())
+                                     .Done());
+        DungeonLead::RecordRunSummary(botAI, "difficulty_mismatch");
+        sDungeonRouteMgr.ResetState(bot->GetGUID());
+        return false;
     }
 
     // whoever started it, the queue start leaves this group in this instance alone from now on
@@ -3447,6 +3490,7 @@ void DungeonLead::ActivateSession(PlayerbotAI* botAI, Group* group, Player* mast
                               " origin=" + ToString(origin),
                               DungeonLeadKernel::JsonLine()
                                   .Raw("context", DungeonLead::ContextJson())
+                                  .Num("difficulty", uint32_t(bot->GetMap() ? bot->GetMap()->GetDifficulty() : 0))
                                   .Bool("run_back", true)  // dead and straggling bots come back on foot
                                   .Done());
 
@@ -3819,7 +3863,15 @@ DungeonRoute const* DungeonLeadNextAction::ResolveRoute(DungeonLeadState& st)
     st.instanceId = instanceId;
 
     DungeonRoute const* route = nullptr;
-    if (Group* group = bot->GetGroup())
+    // A directly formed test party is no dungeon finder group: the route is the one of the entry it
+    // was formed for (a heroic entry has its own rows), checked against the map it stands on.
+    if (st.requestedLfgId)
+    {
+        route = sDungeonRouteMgr.GetByLfgId(st.requestedLfgId);
+        if (route && route->mapId != mapId)
+            route = nullptr;
+    }
+    if (Group* group = route ? nullptr : bot->GetGroup())
     {
         uint32 lfgId = sLFGMgr->GetDungeon(group->GetGUID(), true);
         if (lfgId)
