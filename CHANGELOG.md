@@ -6,6 +6,8 @@ while the module is in alpha.
 
 ## [Unreleased]
 
+## [0.20.0-alpha] - 2026-12-07
+
 ### Added
 
 - `docs/dungeons.md`: Hellfire Ramparts, Blood Furnace, Slave Pens, Underbog, Mana-Tombs and The Nexus are Verified; Utgarde Keep, Azjol-Nerub and Drak'Tharon Keep are listed as Experimental (a new level: tested, but bot-only parties reach the route end in fewer than 80 % of runs) with the reason.
