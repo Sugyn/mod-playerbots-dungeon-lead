@@ -6561,6 +6561,71 @@ void TestLeaderHold()
           "the records are no progress of the session");
 }
 
+void TestOwnRangedPull()
+{
+    // which maps
+    Check(!OwnRangedPullCovers(kOwnRangedPullOff, true) && !OwnRangedPullCovers(kOwnRangedPullOff, false), "0: never");
+    Check(OwnRangedPullCovers(kOwnRangedPullHeroic, true) && !OwnRangedPullCovers(kOwnRangedPullHeroic, false),
+          "1: heroic maps only - a normal run is unchanged");
+    Check(OwnRangedPullCovers(kOwnRangedPullAll, true) && OwnRangedPullCovers(kOwnRangedPullAll, false), "2: everywhere");
+
+    // the verdict
+    OwnPullHowFacts f;
+    f.mode = kOwnRangedPullHeroic;
+    f.heroicMap = true;
+    f.isTank = f.canPull = f.inSight = true;
+    Check(DecideOwnPullHow(f) == OwnPullHow::Ranged, "trash without a row, a tank, a weapon, in sight: the ranged pull");
+    f.heroicMap = false;
+    Check(DecideOwnPullHow(f) == OwnPullHow::Off && !OwnPullRecorded(DecideOwnPullHow(f)),
+          "mode 1 in a normal dungeon: the stock attack, nothing recorded");
+    f.mode = kOwnRangedPullAll;
+    Check(DecideOwnPullHow(f) == OwnPullHow::Ranged, "mode 2 in a normal dungeon");
+    f.mode = kOwnRangedPullOff;
+    f.heroicMap = true;
+    Check(DecideOwnPullHow(f) == OwnPullHow::Off, "mode 0 in a heroic dungeon");
+    f.mode = kOwnRangedPullHeroic;
+
+    f.rowUnit = true;
+    Check(DecideOwnPullHow(f) == OwnPullHow::RowUnit && !OwnPullRecorded(OwnPullHow::RowUnit),
+          "a creature of a row is the controller's, not recorded");
+    f.rowUnit = false;
+    f.engaged = true;
+    Check(DecideOwnPullHow(f) == OwnPullHow::Engaged && !OwnPullRecorded(OwnPullHow::Engaged),
+          "a creature that beats the party, a fight, a member in a fight: the stock attack");
+    f.engaged = false;
+    f.busy = true;
+    Check(DecideOwnPullHow(f) == OwnPullHow::Busy && !OwnPullRecorded(OwnPullHow::Busy), "a pull is under way");
+    f.busy = false;
+    f.isTank = false;
+    Check(DecideOwnPullHow(f) == OwnPullHow::NotTank && OwnPullRecorded(OwnPullHow::NotTank), "no tank, no pull");
+    f.isTank = true;
+
+    // cannot be made: the attack follows at once (the verdict names why)
+    f.canPull = false;
+    Check(DecideOwnPullHow(f) == OwnPullHow::NoRanged && OwnPullRecorded(OwnPullHow::NoRanged), "no ranged weapon");
+    f.canPull = true;
+    f.inSight = false;
+    Check(DecideOwnPullHow(f) == OwnPullHow::NoSight && OwnPullRecorded(OwnPullHow::NoSight), "out of sight");
+    f.inSight = true;
+
+    // no retry loop: the same unit is pulled at range once a minute
+    f.msSinceTried = 0;
+    Check(DecideOwnPullHow(f) == OwnPullHow::Retried, "just tried: the attack");
+    f.msSinceTried = kOwnPullRetryMs - 1;
+    Check(DecideOwnPullHow(f) == OwnPullHow::Retried, "a minute is not over");
+    f.msSinceTried = kOwnPullRetryMs;
+    Check(DecideOwnPullHow(f) == OwnPullHow::Ranged, "a minute later it may be pulled again");
+    f.msSinceTried = UINT32_MAX;
+    Check(DecideOwnPullHow(f) == OwnPullHow::Ranged, "never tried");
+
+    // the record: once per unit and gap
+    Check(OwnPullIsNewRecord(false, 0) && !OwnPullIsNewRecord(true, 0) && !OwnPullIsNewRecord(true, kOwnPullRecordGapMs - 1) &&
+              OwnPullIsNewRecord(true, kOwnPullRecordGapMs),
+          "a refused attack that is made every tick is one record");
+    Check(kOwnPullHoldMs <= kHoldStaleMs && kOwnPullHoldMs >= 2000, "the party's hold is a few seconds and within the published limit");
+    Check(LivenessRepeatEvent("own_pull") && !LivenessCountsEvent("own_pull"), "the record is no progress of the session");
+}
+
 void TestTankOpensPack()
 {
     // which rows the hold covers: a boss row follows TankOpensBoss alone, any other row TankOpensPack
@@ -7581,6 +7646,7 @@ int main()
     TestTankOpensBoss();
     TestTankOpensPack();
     TestLeaderHold();
+    TestOwnRangedPull();
     TestHeroicRest();
     TestBossFightTelemetry();
     TestEvadingUnits();

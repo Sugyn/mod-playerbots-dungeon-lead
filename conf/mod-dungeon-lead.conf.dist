@@ -394,6 +394,26 @@ AiPlayerbot.DungeonLead.TankOpensPack = 1
 
 AiPlayerbot.DungeonLead.TankWaitsForPull = 1
 
+#    AiPlayerbot.DungeonLead.OwnRangedPull
+#        Description: Trash that no row of the route names - a pack the party comes upon between two
+#                      rows - is opened by the leading tank's own attack (mod-playerbots' grind
+#                      strategy, "attack anything"): a melee charge into the pack, away from the party.
+#                      With this the tank pulls it with the ranged pull the controller makes for a row
+#                      (a shot or spell from where it stands, the pack comes to it). When the pull
+#                      cannot be made (no ranged weapon or pull spell, no line of sight, the order is
+#                      refused), or the same creature was pulled that way within the last minute and is
+#                      still not engaged, the tank attacks as before at once: there is no wait and no
+#                      retry. The readiness, range, evade, talk NPC and stand spot checks of the tank's
+#                      own pull are untouched. The party's damage dealers and healer stay back for up to
+#                      5 seconds, until a creature of the pack has a victim, and in a heroic dungeon the
+#                      melee damage dealers do not run in meanwhile. 0 = never, 1 = in heroic dungeons
+#                      (a normal dungeon is left exactly as it was), 2 = in every dungeon. Read at server
+#                      start.
+#        Range:       0-2
+#        Default:     1
+
+AiPlayerbot.DungeonLead.OwnRangedPull = 1
+
 #    AiPlayerbot.DungeonLead.HeroicRestHealthPct
 #        Description: In a heroic dungeon the pause after a fight lasts while a member of the party
 #                      (the leader included, a dead one or one on its way back not counted) is below

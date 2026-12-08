@@ -1266,7 +1266,7 @@ namespace DungeonLeadKernel
     // healer out of reach - is watched like any other state.
     inline bool LivenessRepeatEvent(std::string_view event)
     {
-        return event == "waiting" || event == "leader_hold" || event == "pull_stay" || event == "pack_state" ||
+        return event == "waiting" || event == "leader_hold" || event == "pull_stay" || event == "own_pull" || event == "pack_state" ||
                event == "pack_resolution" || event == "pull_state" ||
                event == "leash_hold" || event == "pickup_hold" || event == "pickup_hold_end" ||
                event == "target_plan" || event == "mark_moon" ||
@@ -4068,6 +4068,108 @@ namespace DungeonLeadKernel
     inline bool LeaderLeftPullSpot(float distFromSpotYd)
     {
         return distFromSpotYd > kPullStayYd;
+    }
+
+    // ---------------------------------------------------------------------------------------
+    // The leader's own pull of trash without a route row is a ranged pull as well
+    // ---------------------------------------------------------------------------------------
+    // The pull controller pulls the rows of the route from where the tank stands. Trash that no row
+    // names - a pack the walk comes upon between two rows - is opened by the grind strategy's "attack
+    // anything" of the leader: a melee charge into the pack, away from the party and from the group's
+    // healer. In a heroic dungeon the tank pulls it the way the controller pulls a row, with the ranged
+    // pull of mod-playerbots ("pull my target" for the unit "attack anything" chose), and the damage
+    // dealers and the healer stay back for a few seconds, until the pack has the tank as its victim (the
+    // hold of a boss row: DungeonPullController::BossOpenHolds). The ranged pull is tried once per
+    // unit: when it cannot be made, or the same unit was pulled that way a minute ago and is still not
+    // engaged, the tank attacks it as it always did, at once - no wait, no retry loop.
+    constexpr uint32_t kOwnRangedPullOff = 0;
+    constexpr uint32_t kOwnRangedPullHeroic = 1;
+    constexpr uint32_t kOwnRangedPullAll = 2;
+    constexpr uint32_t kOwnPullRetryMs = 60000;      // the same unit is pulled at range once in this time
+    constexpr uint32_t kOwnPullHoldMs = 5000;        // the party's hold of the pulled pack ends at the latest then
+    constexpr uint32_t kOwnPullRecordGapMs = 10000;  // an own pull of the same unit is recorded once in this time
+
+    inline bool OwnRangedPullCovers(uint32_t mode, bool heroicMap)
+    {
+        return mode >= kOwnRangedPullAll || (mode == kOwnRangedPullHeroic && heroicMap);
+    }
+
+    enum class OwnPullHow : uint8_t
+    {
+        Ranged,      // the ranged pull is made
+        Off,         // not covered by the setting: the stock attack, unrecorded
+        RowUnit,     // the unit belongs to a row of the route (the controller's): the stock attack, unrecorded
+        Engaged,     // the unit beats the party already, or a fight is on: the stock attack, unrecorded
+        Busy,        // a pull is under way (it holds the other actions anyway): the stock attack, unrecorded
+        NotTank,     // the leader is not a tank: it has no pull
+        Retried,     // the same unit was pulled at range a short while ago and is still not engaged
+        NoRanged,    // no ranged weapon or pull spell
+        NoSight,     // the unit is not in line of sight
+    };
+
+    inline char const* ToString(OwnPullHow v)
+    {
+        switch (v)
+        {
+            case OwnPullHow::Ranged:   return "ranged";
+            case OwnPullHow::Off:      return "off";
+            case OwnPullHow::RowUnit:  return "row_unit";
+            case OwnPullHow::Engaged:  return "engaged";
+            case OwnPullHow::Busy:     return "busy";
+            case OwnPullHow::NotTank:  return "not_tank";
+            case OwnPullHow::Retried:  return "retried";
+            case OwnPullHow::NoRanged: return "no_ranged";
+            case OwnPullHow::NoSight:  return "no_sight";
+        }
+        return "off";
+    }
+
+    struct OwnPullHowFacts
+    {
+        uint32_t mode = kOwnRangedPullOff;
+        bool heroicMap = false;
+        bool rowUnit = false;        // the unit is one of a row of the route (entry and place)
+        bool engaged = false;        // the unit's victim is of the party, or the leader is in combat
+        bool busy = false;           // a pull of the pull strategy is pending or under way
+        bool isTank = false;
+        bool canPull = false;        // the pull strategy exists and can pull this unit (a ranged weapon or spell)
+        bool inSight = false;        // the unit is in the leader's line of sight
+        uint32_t msSinceTried = UINT32_MAX;  // since the last ranged pull of this very unit, UINT32_MAX = never
+    };
+
+    inline OwnPullHow DecideOwnPullHow(OwnPullHowFacts const& f)
+    {
+        if (!OwnRangedPullCovers(f.mode, f.heroicMap))
+            return OwnPullHow::Off;
+        if (f.rowUnit)
+            return OwnPullHow::RowUnit;
+        if (f.engaged)
+            return OwnPullHow::Engaged;
+        if (f.busy)
+            return OwnPullHow::Busy;
+        if (!f.isTank)
+            return OwnPullHow::NotTank;
+        if (f.msSinceTried < kOwnPullRetryMs)
+            return OwnPullHow::Retried;
+        if (!f.canPull)
+            return OwnPullHow::NoRanged;
+        if (!f.inSight)
+            return OwnPullHow::NoSight;
+        return OwnPullHow::Ranged;
+    }
+
+    // Whether a verdict is an own pull of the leader's that is recorded (own_pull): the others are the
+    // stock behaviour in a case the setting does not concern.
+    inline bool OwnPullRecorded(OwnPullHow v)
+    {
+        return v == OwnPullHow::Ranged || v == OwnPullHow::NotTank || v == OwnPullHow::Retried ||
+               v == OwnPullHow::NoRanged || v == OwnPullHow::NoSight;
+    }
+
+    // The action runs every tick while the leader's attack is refused: one record per unit and gap.
+    inline bool OwnPullIsNewRecord(bool sameUnit, uint32_t msSinceRecord)
+    {
+        return !sameUnit || msSinceRecord >= kOwnPullRecordGapMs;
     }
 
     // While a stand row's unit cannot be attacked, the party fights its adds, not the pack: the unit

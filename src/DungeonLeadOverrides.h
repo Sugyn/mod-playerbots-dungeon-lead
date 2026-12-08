@@ -7,8 +7,8 @@
  *
  * DungeonLeadOverrides.h
  *
- * The two points where this module changes EXISTING mod-playerbots behavior rather than
- * adding something new - can't be done via a plain registry append, but both target methods
+ * The points where this module changes EXISTING mod-playerbots behavior rather than
+ * adding something new - can't be done via a plain registry append, but the target methods
  * are `virtual`, so a subclass + a registry-entry OVERWRITE (same creators map, same key,
  * `Add()` applied after the stock registration simply replaces it - see
  * SharedNamedObjectContextList::Add() in NamedObjectContext.h) reaches both without editing
@@ -23,12 +23,19 @@
  *   active, Stopping: the session acquires and hands back leadership itself) and defers to the
  *   base implementation otherwise. Followers never lead the group, so the stock action does
  *   nothing for them either way.
+ * - "attack anything" (Action) -> the grind strategy's attack of the nearest creature, which opens
+ *   a fight with trash that no route row names as a melee charge. Subclass: the session's leader
+ *   pulls that creature with the ranged pull of mod-playerbots ("pull my target") where
+ *   AiPlayerbot.DungeonLead.OwnRangedPull says so, and attacks as the base does whenever the pull
+ *   cannot be made (DungeonPullController::TryOwnRangedPull). Any other bot is the base's alone.
  */
 
 #ifndef MOD_DUNGEONLEAD_OVERRIDES_H
 #define MOD_DUNGEONLEAD_OVERRIDES_H
 
+#include "ChooseTargetActions.h"
 #include "DungeonLead/DungeonLeadActions.h"
+#include "DungeonLead/DungeonPullController.h"
 #include "Formations.h"
 #include "LfgTriggers.h"
 #include "Playerbots.h"
@@ -72,6 +79,23 @@ public:
             return false;
 
         return UnknownDungeonTrigger::IsActive();
+    }
+};
+
+class DungeonLeadAttackAnythingAction : public AttackAnythingAction
+{
+public:
+    using AttackAnythingAction::AttackAnythingAction;
+
+    bool Execute(Event event) override
+    {
+        Unit* target = GetTarget();
+        char const* why = "";
+        if (target && DungeonPullController::TryOwnRangedPull(botAI, target, why))
+            return true;
+        bool const done = AttackAnythingAction::Execute(event);
+        DungeonPullController::NoteOwnAttack(botAI, target, why, done);
+        return done;
     }
 };
 

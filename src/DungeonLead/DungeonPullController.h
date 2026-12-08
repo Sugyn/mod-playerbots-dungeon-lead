@@ -56,6 +56,16 @@ namespace DungeonPullController
     // not ordered the pull. False for a unit that attacks the party, in a running fight, for anything not
     // published and for a hold not refreshed for 5 s (docs/architecture.md).
     bool LeaderHolds(Player* leader, Unit const* target);
+
+    // The leader's own pull of trash that no row of the route names (AiPlayerbot.DungeonLead.OwnRangedPull),
+    // asked from the grind strategy's "attack anything" of the session's leader: true when the ranged pull
+    // of mod-playerbots was ordered for `target` (the action is done), false when the stock attack is to
+    // follow at once - no wait, no second try of the same unit within a minute. `why` is empty when the
+    // setting does not concern the case (nothing is recorded), else the reason the attack follows
+    // (docs/architecture.md). The damage dealers and the healer are held from the pack for a few seconds.
+    bool TryOwnRangedPull(PlayerbotAI* botAI, Unit* target, char const*& why);
+    // The stock attack was made after TryOwnRangedPull: records it (own_pull) when `why` names a reason.
+    void NoteOwnAttack(PlayerbotAI* botAI, Unit* target, char const* why, bool accepted);
 }
 
 #endif

@@ -12,9 +12,9 @@
  * mod-playerbots is edited.
  *
  * Also wires the two behavior-OVERRIDE points (DungeonLeadOverrides.h) via subclass +
- * registry-entry-overwrite: "formation" (Value) and "unknown dungeon" (Trigger) already exist in
- * mod-playerbots' own registries, and our registration runs after the stock one, so the same
- * `Add()` call that would add a new key simply replaces those two instead.
+ * registry-entry-overwrite: "formation" (Value), "unknown dungeon" (Trigger) and "attack anything"
+ * (Action) already exist in mod-playerbots' own registries, and our registration runs after the
+ * stock one, so the same `Add()` call that would add a new key simply replaces those instead.
  *
  * GM commands live under the module's own `.dungeonlead` root (DungeonLeadCommandScript.cpp).
  */
@@ -136,6 +136,8 @@ namespace
             creators["startdungeon chat shortcut"] = &startdungeon;
             creators["stopdungeon chat shortcut"] = &stopdungeon;
             creators["canarytest chat shortcut"] = &canarytest;
+            // Overwrites mod-playerbots' own "attack anything" entry - see DungeonLeadOverrides.h.
+            creators["attack anything"] = &attack_anything;
         }
 
     private:
@@ -146,6 +148,7 @@ namespace
         static Action* startdungeon(PlayerbotAI* botAI) { return new StartDungChatShortcutAction(botAI); }
         static Action* stopdungeon(PlayerbotAI* botAI) { return new StopDungChatShortcutAction(botAI); }
         static Action* canarytest(PlayerbotAI* botAI) { return new CanaryTestChatShortcutAction(botAI); }
+        static Action* attack_anything(PlayerbotAI* botAI) { return new DungeonLeadAttackAnythingAction(botAI); }
     };
 
     // Every real bot is built from its class's own AiObjectContext, never the base one (see
@@ -252,18 +255,19 @@ namespace
             bool const action = ctx->GetAction("dungeon lead next") != nullptr;
             bool const trigger = dynamic_cast<DungeonLeadAwareUnknownDungeonTrigger*>(ctx->GetTrigger("unknown dungeon"));
             bool const formation = dynamic_cast<DungeonLeadFormationValue*>(ctx->GetUntypedValue("formation"));
+            bool const attackAnything = dynamic_cast<DungeonLeadAttackAnythingAction*>(ctx->GetAction("attack anything"));
             // the strategy the session keeps on in combat (DungeonLeadKernel::SessionKeepsAvoidAoe)
             bool const avoidAoe = !DungeonLeadKernel::SessionKeepsAvoidAoe(sDungeonLeadConfig.dungeonLeadAvoidAoe,
                                                                           sPlayerbotAIConfig.AutoAvoidAoe) ||
                                   ctx->GetStrategy("avoid aoe") != nullptr;
-            bool const all = strategy && action && trigger && formation && avoidAoe;
+            bool const all = strategy && action && trigger && formation && attackAnything && avoidAoe;
             (all ? ok : failed)++;
             if (all)
                 LOG_INFO("playerbots", "[DungeonLead] registration probe {} ({}): ok", names[cls], p->GetName());
             else
                 LOG_ERROR("playerbots", "[DungeonLead] registration probe {} ({}): strategy={} action={} "
-                          "unknown_dungeon_override={} formation_override={} avoid_aoe={}",
-                          names[cls], p->GetName(), strategy, action, trigger, formation, avoidAoe);
+                          "unknown_dungeon_override={} formation_override={} attack_anything_override={} avoid_aoe={}",
+                          names[cls], p->GetName(), strategy, action, trigger, formation, attackAnything, avoidAoe);
         }
         std::string missing;
         for (uint8 c = 1; c < 12; ++c)

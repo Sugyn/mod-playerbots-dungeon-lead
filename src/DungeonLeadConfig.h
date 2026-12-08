@@ -100,6 +100,7 @@ public:
     // The leading tank waits for the controller's pull instead of attacking the marked unit itself
     // (DungeonLeadKernel::LeaderHoldCovers): 0 = never, 1 = heroic dungeons and rows with a stand spot, 2 = every dungeon.
     uint32 dungeonLeadTankWaitsForPull;
+    uint32 dungeonLeadOwnRangedPull;
     // In a heroic dungeon the pause after a fight lasts while a member is below this health %, for at
     // most this long (0 = no rest asked for).
     uint32 dungeonLeadHeroicRestHealthPct;
@@ -200,6 +201,8 @@ private:
                                            DungeonLeadKernel::kTankOpensPackOff, DungeonLeadKernel::kTankOpensPackAll);
         dungeonLeadTankWaitsForPull = Bounded("AiPlayerbot.DungeonLead.TankWaitsForPull", DungeonLeadKernel::kTankWaitsHeroic,
                                               DungeonLeadKernel::kTankWaitsOff, DungeonLeadKernel::kTankWaitsAll);
+        dungeonLeadOwnRangedPull = Bounded("AiPlayerbot.DungeonLead.OwnRangedPull", DungeonLeadKernel::kOwnRangedPullHeroic,
+                                           DungeonLeadKernel::kOwnRangedPullOff, DungeonLeadKernel::kOwnRangedPullAll);
         dungeonLeadHeroicRestHealthPct = Bounded("AiPlayerbot.DungeonLead.HeroicRestHealthPct", 85, 0, 100);
         dungeonLeadHeroicRestSeconds = Bounded("AiPlayerbot.DungeonLead.HeroicRestSeconds", 20, 0, 120);
         dungeonLeadBossStateFromInstance = Bounded("AiPlayerbot.DungeonLead.BossStateFromInstance", 1, 0, 1) != 0;
