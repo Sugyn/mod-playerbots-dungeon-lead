@@ -153,6 +153,16 @@ float DungeonLeadMultiplier::GetValue(Action* action)
 
     std::string const name = action->getName();
 
+    // The leader waits for the controller's pull: its own opening actions are not made on the units of a row
+    // the controller works, until it has ordered the pull or a fight has begun
+    // (DungeonPullController::LeaderHolds). Anything else about the action is decided below as before.
+    if (DungeonLeadKernel::IsLeaderOpeningAction(name) && DungeonLead::HasSession(botAI))
+    {
+        Unit* held = action->GetTarget();
+        if (held && DungeonPullController::LeaderHolds(botAI->GetBot(), held))
+            return 0.0f;
+    }
+
     // The leash and the pull gate belong to a session: a bot that carries the strategy without one
     // (see DungeonLead::SweepOrphanStrategies) is left to its stock behaviour.
     bool const leashAction = name == "reach melee" || name == "reach spell";

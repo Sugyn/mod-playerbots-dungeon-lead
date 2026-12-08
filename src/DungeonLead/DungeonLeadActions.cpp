@@ -4158,6 +4158,8 @@ void DungeonLead::AdvanceStep(DungeonLeadState& st, bool confirmed)
     st.pullNoSightSince = 0;
     st.pullPatrolSince = 0;
     st.pullStopSince = 0;
+    st.leaderHoldReleased = false;
+    st.leaderHoldReadySince = 0;
     st.objectiveFailures = 0;
     st.interactionType = DungeonLeadKernel::InteractionType::None;
     st.interactionState = DungeonLeadKernel::InteractionState::None;
@@ -4193,6 +4195,8 @@ void DungeonLead::ResetStepState(DungeonLeadState& st)
     st.pullNoSightSince = 0;
     st.pullPatrolSince = 0;
     st.pullStopSince = 0;
+    st.leaderHoldReleased = false;
+    st.leaderHoldReadySince = 0;
     st.standIdleMs = st.standIdleLastTs = 0;
     st.standHoldTold = false;
     st.firstHitTold = false;

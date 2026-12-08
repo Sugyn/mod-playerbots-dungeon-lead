@@ -151,6 +151,25 @@ bound after the pull order: a creature the leader meets on the way and that no r
 has a victim. With 1 a normal dungeon is decided exactly as before (the hold of a pack row is off there), and a boss row follows
 `TankOpensBoss` alone, whatever `TankOpensPack` says. The `boss_open` event names the kind of row (`row`: `boss` or `pack`).
 
+The leading tank has a wait of its own (`AiPlayerbot.DungeonLead.TankWaitsForPull`). mod-playerbots counts the skull-marked
+creature among a bot's attackers, so the tank's `tank assist` (a tank class's non-combat engine) is triggered the moment the
+controller places the skull, and the leader attacked the marked creature in melee at once, before the party was ready and before
+the controller's order: the ranged pull ("pull rti target") was made only when the leader happened not to have started. The
+leader's multiplier (`dungeon lead`) therefore sets aside the leader's own opening actions - `tank assist`, `dps assist`,
+`dps aoe`, `attack anything`, `attack rti target`, `attack least hp target`, `aggressive target` - when the target is a creature
+of the row the controller works. The controller publishes the row's units each pass (the same units as the party's hold, one entry
+per leader); the leader's AI asks at the moment it would attack, and a creature that already attacks the party is engaged, a
+running fight (the leader in combat) is not touched, and an entry not refreshed for 5 s is no hold. The controller's own orders
+do not pass through the engine, so the pull itself is never held. The hold ends when the controller has ordered the pull (from
+then mod-playerbots' own `PullMultiplier` keeps every other action off the tank: no charge, intercept or tank assist, until the pull
+target is in melee reach and the tank is back at the pull position, or 15 s, and `return to pull position` brings it back
+when the pack has pulled it away), when the order is refused, when a fight has begun, and, for a row with no stand spot, after 8 s
+with the party ready and the creature in range and no order (then for the rest of that pull the old behaviour returns). A row
+with a stand spot has no melee fallback and keeps its own bound (the walk's 4 minutes), so it is held for as long as the
+controller works it, in any mode but 0. A boss row with no stand spot is pulled by an attack order and is not held; with
+`RangedPull` off nothing but a stand row is held. The `leader_hold` event records each hold when it ends, and `pull_stay` records
+whether the leader stood where it was when the pull was ordered.
+
 In a heroic dungeon the pause after a fight is held longer while a member is hurt (`HeroicRestHealthPct`, 85 by default, for
 `HeroicRestSeconds`, 20 by default, at most). Between two fights the leader waits only for the pause every fight gets
 (`PostCombatMinSeconds`) and for readiness, whose health limit is `PostCombatMinHealthPct` (50): a normal pack does not punish a

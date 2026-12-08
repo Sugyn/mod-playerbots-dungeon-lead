@@ -385,6 +385,25 @@ struct DungeonLeadState
     uint32 bossOpenOrderTs = 0;
     uint32 bossOpenLeaderSince = 0;
     uint32 bossOpenHeldSince = 0;
+    // The leader waits for the controller's pull (DungeonLeadKernel::DecideLeaderHold): since when its own
+    // opening actions have been set aside (0 = no hold) and for which row, since when the party has been
+    // ready with the target in range and no order, and whether the hold was released for good for this
+    // pull (a row with no stand spot).
+    uint32 leaderHoldSince = 0;
+    uint32 leaderHoldReadySince = 0;
+    bool leaderHoldReleased = false;
+    bool leaderHoldStand = false;
+    bool leaderHoldBoss = false;
+    std::string leaderHoldName;
+    // The look at where the leader stands after the controller's pull order (pull_stay): when the order
+    // was given (0 = none to look at), where, the farthest the leader was seen from there since, and what
+    // the order was.
+    uint32 openerTs = 0;
+    float openerX = 0.f, openerY = 0.f, openerZ = 0.f;
+    float openerMaxDist = 0.f;
+    bool openerAccepted = false;
+    std::string openerHow;
+    std::string openerName;
     // The pause after a fight held for a hurt member (a heroic dungeon, DungeonLeadKernel::
     // PostCombatPauseMs): since when (0 = no hold), and the lowest health % the party began it with.
     uint32 restHeldSince = 0;
@@ -725,6 +744,8 @@ struct DungeonLeadState
         pullFights = 0;
         pullPackFought = false;
         bossOpenOrderTs = bossOpenLeaderSince = bossOpenHeldSince = 0;
+        leaderHoldSince = leaderHoldReadySince = openerTs = 0;
+        leaderHoldReleased = false;
         restHeldSince = 0;
         checkpointStep = -1;
         objectiveFailures = 0;

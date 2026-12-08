@@ -1266,7 +1266,8 @@ namespace DungeonLeadKernel
     // healer out of reach - is watched like any other state.
     inline bool LivenessRepeatEvent(std::string_view event)
     {
-        return event == "waiting" || event == "pack_state" || event == "pack_resolution" || event == "pull_state" ||
+        return event == "waiting" || event == "leader_hold" || event == "pull_stay" || event == "pack_state" ||
+               event == "pack_resolution" || event == "pull_state" ||
                event == "leash_hold" || event == "pickup_hold" || event == "pickup_hold_end" ||
                event == "target_plan" || event == "mark_moon" ||
                event == "combat_unit_joined" || event == "mob_fleeing" || event == "cc_outcome" ||
@@ -3880,6 +3881,148 @@ namespace DungeonLeadKernel
     inline bool BossOpenBlocksAttack(bool unitHeld, bool unitHasVictim)
     {
         return unitHeld && !unitHasVictim;
+    }
+
+    // ---------------------------------------------------------------------------------------
+    // The leading tank waits for the controller's pull
+    // ---------------------------------------------------------------------------------------
+    // The controller marks a row's unit with the skull and starts the pull itself ("pull rti target",
+    // a ranged pull the tank makes from where it stands, and the pack comes to it). mod-playerbots'
+    // `tank assist` of the leader is triggered the moment the skull is on a unit (the skull counts
+    // as an attacker), so the leader attacked the marked unit at once, in melee, before the party was
+    // ready and before the controller's order: the pull the controller makes was not made. While the
+    // controller works a row, the leader's own opening actions (kLeaderOpeningActions) are
+    // therefore set aside for that row's units until the controller has ordered the pull or a fight
+    // has begun. A creature that already attacks the party is always engaged, and nothing changes in
+    // a running fight.
+    //
+    // The hold has a bound: a row with no stand spot is released after kLeaderHoldMaxMs with the
+    // party ready and the target in range and no order (and stays released for that pull), and when the
+    // order is refused (the melee order follows at once, as it always did). A row with a stand spot has
+    // no melee fallback and keeps its own bound (the walk's, 4 minutes), so it is held for as long as the
+    // controller works it. A boss row with no stand spot is pulled by an attack order, not a ranged
+    // pull: it is not held. AiPlayerbot.DungeonLead.TankWaitsForPull: 0 = never, 1 = heroic dungeons
+    // (and any row with a stand spot), 2 = every dungeon.
+    constexpr uint32_t kTankWaitsOff = 0;
+    constexpr uint32_t kTankWaitsHeroic = 1;
+    constexpr uint32_t kTankWaitsAll = 2;
+    constexpr uint32_t kLeaderHoldMaxMs = 8000;
+    // The leader counts as having left the pull position beyond this distance from it.
+    constexpr float kPullStayYd = 4.0f;
+    // The look at the position after the pull order.
+    constexpr uint32_t kPullStayLookMs = 3000;
+
+    inline bool LeaderHoldCovers(uint32_t mode, bool standRow, bool bossRow, bool rangedPull, bool heroicMap)
+    {
+        if (mode == kTankWaitsOff)
+            return false;
+        if (standRow)
+            return true;
+        if (bossRow || !rangedPull)
+            return false;
+        return mode >= kTankWaitsAll || heroicMap;
+    }
+
+    struct LeaderHoldFacts
+    {
+        bool enabled = false;       // LeaderHoldCovers
+        bool row = false;           // the current pull has units of its own
+        bool leaderAlive = false;
+        PullState pull = PullState::None;
+        bool standRow = false;
+        bool released = false;      // released once for this pull (a row with no stand spot)
+        bool orderRefused = false;  // the pull order of this try was not accepted
+        bool leaderInCombat = false;
+        bool packEngaged = false;
+        uint32_t msReadyInRange = 0;  // the party ready, the target in range, nothing held it, and still no order
+    };
+
+    enum class LeaderHold : uint8_t
+    {
+        Off,       // not applicable: switched off, no such row, the leader dead, released, no pull under way
+        Hold,      // the leader's own opening actions on the row's units are set aside
+        Ordered,   // released: the controller has ordered the pull
+        Refused,   // released: the order was refused
+        Fight,     // released: a fight has begun
+        TimedOut,  // released: kLeaderHoldMaxMs with the party ready and the target in range
+    };
+
+    inline char const* ToString(LeaderHold v)
+    {
+        switch (v)
+        {
+            case LeaderHold::Off:      return "off";
+            case LeaderHold::Hold:     return "hold";
+            case LeaderHold::Ordered:  return "ordered";
+            case LeaderHold::Refused:  return "refused";
+            case LeaderHold::Fight:    return "fight";
+            case LeaderHold::TimedOut: return "time_limit";
+        }
+        return "off";
+    }
+
+    inline LeaderHold DecideLeaderHold(LeaderHoldFacts const& f)
+    {
+        if (!f.enabled || !f.row || !f.leaderAlive || f.released)
+            return LeaderHold::Off;
+        switch (f.pull)
+        {
+            case PullState::Approaching:
+            case PullState::WaitingParty:
+            case PullState::WaitingPatrol:
+            case PullState::Marking:
+                break;
+            case PullState::Initiating:
+                return f.orderRefused ? LeaderHold::Refused : LeaderHold::Ordered;
+            case PullState::Establishing:
+                return LeaderHold::Ordered;
+            case PullState::Established:
+                return LeaderHold::Fight;
+            default:  // no pull, or a try that failed: the retry holds again
+                return LeaderHold::Off;
+        }
+        if (f.leaderInCombat || f.packEngaged)
+            return LeaderHold::Fight;
+        if (!f.standRow && f.msReadyInRange >= kLeaderHoldMaxMs)
+            return LeaderHold::TimedOut;
+        return LeaderHold::Hold;
+    }
+
+    // Whether a release is final for the pull: a row with no stand spot that timed out or had its
+    // order refused goes back to the old behaviour. A stand row never does.
+    inline bool LeaderHoldFinal(LeaderHold v, bool standRow)
+    {
+        return !standRow && (v == LeaderHold::TimedOut || v == LeaderHold::Refused);
+    }
+
+    // Whether the party and target are ready to be pulled, for the bound: ready, in range, not held
+    // by a patrol, a rest or an unattackable unit, and the leader not fighting.
+    inline bool LeaderHoldReadyInRange(bool partyReady, bool inPullRange, bool packAlive, bool resting, bool targetHeld,
+                                       bool patrolHeld, bool leaderInCombat)
+    {
+        return partyReady && inPullRange && packAlive && !resting && !targetHeld && !patrolHeld && !leaderInCombat;
+    }
+
+    // The leader's own actions that start an attack from its non-combat engine: the tank assist the skull
+    // triggers, the damage dealer's assist of a leader that is not a tank, the grind strategy's attack, and
+    // the other attack-a-target actions. The controller's own orders do not go through the engine.
+    inline bool IsLeaderOpeningAction(std::string const& name)
+    {
+        return name == "tank assist" || name == "dps assist" || name == "dps aoe" || name == "attack anything" ||
+               name == "attack rti target" || name == "attack least hp target" || name == "aggressive target";
+    }
+
+    // What the leader's own AI asks at the moment it would attack: the controller's verdict is up to ~2 s
+    // old, so a unit that beats a member of the party by now is engaged, and so is any fight that has begun.
+    inline bool LeaderHoldBlocksAttack(bool unitHeld, bool leaderInCombat, bool unitAttacksParty)
+    {
+        return unitHeld && !leaderInCombat && !unitAttacksParty;
+    }
+
+    // Whether the leader stood at the pull position when the look is taken (kPullStayLookMs after the order).
+    inline bool LeaderLeftPullSpot(float distFromSpotYd)
+    {
+        return distFromSpotYd > kPullStayYd;
     }
 
     // While a stand row's unit cannot be attacked, the party fights its adds, not the pack: the unit
