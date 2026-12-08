@@ -92,6 +92,11 @@ namespace
         // TeleportToEntryPoint() first, and only enters once they are genuinely on another map.
         bool entryNeedsExit = false;
         TeamId team = TEAM_NEUTRAL;  // from the race; a test party is one faction (AcquireBot)
+        // A seat of the party set (DungeonLeadKernel::PartySeats): the spec is the seat's own
+        // (specNo, kKeepSpec = the randomizer's), not the rule of the single legacy party, and a
+        // tank is only used with a ranged pull tool.
+        bool partySeat = false;
+        int specNo = DungeonLeadKernel::kKeepSpec;
     };
 
     // Session-scoped, in-memory - resets on restart, same as every other Dungeon Lead session
@@ -164,26 +169,82 @@ namespace
         factory.InitSpecialSpells();
         factory.InitEquipment(false, false);
         factory.InitAmmo();
+        // a shaman's totems are items unless a totem relic is worn (InitReagents), and the new gear
+        // may have changed the relic
+        if (bot->getClass() == CLASS_SHAMAN)
+            factory.InitReagents();
         if (bot->GetLevel() >= sPlayerbotAIConfig.MinEnchantingBotLevel)
             factory.ApplyEnchantAndGemsNew();
         factory.InitConsumables();
         factory.InitGlyphs();
     }
 
+    // Death Grip (49576) is in no trainer table and no quest reward of the server's data: a death knight
+    // that the factory made would not know the pull of its own class. The one spell the test tool
+    // gives a class (the factory teaches every other spell of the pull tools: Icy Touch, Hand of
+    // Reckoning and Faerie Fire (Feral) from the trainers, the shoot spells with the weapon skills).
+    constexpr uint32 kDeathGrip = 49576;
+
+    // The ranged pull tool of a tank, mod-playerbots' "pull" of its class (Ai/Class/*/Strategy/
+    // *PullStrategy.cpp): a warrior a ranged weapon with its ammunition (or Heroic Throw at 80), a
+    // paladin Hand of Reckoning (Avenger's Shield from its talent row is the first choice where known),
+    // a druid Faerie Fire (Feral), a death knight Death Grip. Empty when the tank has it, else what is missing.
+    std::string PullToolMissing(Player* bot, PlayerbotAI* botAI)
+    {
+        switch (bot->getClass())
+        {
+            case CLASS_WARRIOR:
+            {
+                Item const* ranged = bot->GetItemByPos(INVENTORY_SLOT_BAG_0, EQUIPMENT_SLOT_RANGED);
+                if (!ranged)
+                    return "a ranged weapon";
+                ItemTemplate const* proto = ranged->GetTemplate();
+                if (proto && proto->SubClass != ITEM_SUBCLASS_WEAPON_THROWN && !bot->GetUInt32Value(PLAYER_AMMO_ID))
+                    return "ammunition";
+                return std::string();
+            }
+            case CLASS_PALADIN:
+                return botAI->HasSpell("hand of reckoning") ? std::string() : "Hand of Reckoning";
+            case CLASS_DRUID:
+                return botAI->HasSpell("faerie fire (feral)") ? std::string() : "Faerie Fire (Feral)";
+            case CLASS_DEATH_KNIGHT:
+                return botAI->HasSpell("death grip") ? std::string() : "Death Grip";
+            default:
+                return "a pull tool of its class";
+        }
+    }
+
     // Deterministic profile prep. Reuses PlayerbotFactory::Randomize() for the proven level/
     // skills/spells/quests/equipment pipeline (see PlayerbotFactory.cpp) rather than
-    // re-implementing its dozens of sub-steps. For Tank/Healer, overrides just the one piece that
-    // needs to be deterministic instead of random (the talent spec) and fits the bot out once more
+    // re-implementing its dozens of sub-steps. A seat of the party set (DungeonLeadKernel::
+    // PartySeats) names its spec: it is set unless the randomizer rolled it, and the bot is fitted
+    // out for it (FitOutForSpec). Without a party set, for Tank/Healer it overrides just the one piece
+    // that needs to be deterministic instead of random (the talent spec) and fits the bot out once more
     // (FitOutForSpec) so spells, gear, enchants and glyphs match the FINAL spec. For Dps, keeps
     // Randomize()'s spec when it is a damage spec; one that tanks or heals (a Protection warrior, a
     // Holy priest) is replaced by a damage spec of the class (DpsSpecNoFor) unless ValidationDpsSpec
     // is 0, which leaves the randomizer's choice as it was.
-    void PrepareProfile(Player* bot, DungeonLead::TestBotRole role, uint32 targetLevel)
+    void PrepareProfile(Player* bot, TestBotLease const& lease)
     {
-        PlayerbotFactory factory(bot, targetLevel);
+        DungeonLead::TestBotRole const role = lease.role;
+        PlayerbotFactory factory(bot, lease.targetLevel);
         factory.Randomize(false);
 
-        if (role != DungeonLead::TestBotRole::Dps)
+        if (lease.partySeat)
+        {
+            if (lease.specNo != DungeonLeadKernel::kKeepSpec &&
+                !DungeonLeadKernel::SeatSpecMet(bot->getClass(), lease.specNo, AiFactory::GetPlayerSpecTab(bot),
+                                                PlayerbotAI::IsTank(bot, /*bySpec*/ true)))
+            {
+                LOG_INFO("playerbots.dungeonlead", "[DungeonLead][TestBotPool] {} seat ({}): spec set to premade {}",
+                         bot->GetName(), RoleName(role), lease.specNo);
+                PlayerbotFactory::InitTalentsBySpecNo(bot, lease.specNo, /*reset*/ true);
+                FitOutForSpec(factory, bot);
+            }
+            if (bot->getClass() == CLASS_DEATH_KNIGHT && !bot->HasSpell(kDeathGrip))
+                bot->learnSpell(kDeathGrip, false);
+        }
+        else if (role != DungeonLead::TestBotRole::Dps)
         {
             RoleClassSpec const rc = ClassSpecFor(role);
             PlayerbotFactory::InitTalentsBySpecNo(bot, rc.specNo, /*reset*/ true);
@@ -215,6 +276,41 @@ namespace
             bot->SetPower(POWER_MANA, bot->GetMaxPower(POWER_MANA));
     }
 
+    // A seat of the party set (DungeonLeadKernel::PartySeats), judged by its own spec: a tank is a tank and a
+    // healer a healer by its talents (as below), a damage dealer with a named spec has that spec's talent tab
+    // and neither role, and every tank has its ranged pull tool. A seat that keeps the randomizer's spec
+    // (hunter, mage, rogue, warlock) is judged as a damage dealer of the legacy party is.
+    bool VerifySeatReady(Player* bot, PlayerbotAI* botAI, TestBotLease const& lease)
+    {
+        bool const tank = PlayerbotAI::IsTank(bot, /*bySpec*/ true);
+        bool const healer = PlayerbotAI::IsHeal(bot, /*bySpec*/ true);
+        if (lease.role == DungeonLead::TestBotRole::Tank)
+        {
+            std::string const missing = PullToolMissing(bot, botAI);
+            if (!missing.empty())
+                LOG_ERROR("playerbots.dungeonlead", "[DungeonLead][TestBotPool] {} (tank, class {}) has no ranged pull tool: "
+                          "{} missing", bot->GetName(), bot->getClass(), missing);
+            return tank && missing.empty();
+        }
+        if (lease.role == DungeonLead::TestBotRole::Healer)
+            return healer;
+        if (lease.specNo != DungeonLeadKernel::kKeepSpec && AiFactory::GetPlayerSpecTab(bot) != uint8(lease.specNo))
+            return false;
+        if (!DungeonLeadKernel::DpsSpecReady(tank, healer))
+            return false;
+        uint32 spent = 0;
+        for (auto const& [tab, points] : AiFactory::GetPlayerSpecTabs(bot))
+            spent += points;
+        if (lease.specNo != DungeonLeadKernel::kKeepSpec && !DungeonLeadKernel::DpsTalentsApplied(bot->GetLevel(), spent))
+        {
+            LOG_ERROR("playerbots.dungeonlead", "[DungeonLead][TestBotPool] {} has no talent points after the spec "
+                      "change - is the premade spec link of its class set?", bot->GetName());
+            return false;
+        }
+        uint32 const ccSpell = CcSpellFor(bot->getClass());
+        return ccSpell == 0 || bot->HasSpell(ccSpell);
+    }
+
     // Ready/Failed determination for whatever role/class was requested. Tank/Healer: IsTank()/
     // IsHeal() called with bySpec=true - NOT the default: the default (bySpec=false) checks the
     // bot's current AI *strategy* (ContainsStrategy(STRATEGY_TYPE_HEAL)), which can lag behind the
@@ -225,11 +321,14 @@ namespace
     // not set fails the bot instead of seating a second tank) and the bot must have talent points
     // (DpsTalentsApplied: a missing premade link applies nothing); and if the requested class has a
     // known CC spell (see CcSpellFor), that spell must actually be known.
-    bool VerifyReady(Player* bot, DungeonLead::TestBotRole role)
+    bool VerifyReady(Player* bot, TestBotLease const& lease)
     {
+        DungeonLead::TestBotRole const role = lease.role;
         PlayerbotAI* botAI = GET_PLAYERBOT_AI(bot);
         if (!botAI)
             return false;
+        if (lease.partySeat)
+            return VerifySeatReady(bot, botAI, lease);
 
         if (role == DungeonLead::TestBotRole::Tank)
             return PlayerbotAI::IsTank(bot, /*bySpec*/ true);
@@ -383,7 +482,8 @@ namespace
     // Shared reservation logic for both public Acquire* entrypoints: find an offline, unleased
     // AddClass character of `classId`, trigger its masterless login, start tracking the lease.
     bool AcquireBot(DungeonLead::TestBotRole role, uint8 classId, uint32 targetLevel, std::string& outMessage,
-                    std::string* outName, int partyTeamArg)
+                    std::string* outName, int partyTeamArg, bool partySeat = false,
+                    int specNo = DungeonLeadKernel::kKeepSpec)
     {
         std::vector<Candidate> candidates;
         if (!LoadCandidates(classId, candidates, outMessage))
@@ -421,6 +521,8 @@ namespace
                 g_leases.push_back({c.guid, c.name, role, classId, DungeonLead::TestBotLeaseState::LoggingIn,
                                      getMSTime(), targetLevel, c.accountId});
                 g_leases.back().team = c.team;
+                g_leases.back().partySeat = partySeat;
+                g_leases.back().specNo = specNo;
                 LOG_INFO("playerbots.dungeonlead",
                          "[DungeonLead][TestBotPool] acquiring {} as {} (class {}, target level {}, account {}, {}{}{})",
                          c.name, RoleName(role), classId, targetLevel, c.accountId,
@@ -459,8 +561,8 @@ void DungeonLead::TestBotPoolTick()
         {
             LOG_INFO("playerbots.dungeonlead", "[DungeonLead][TestBotPool] {} logged in, preparing profile ({})",
                      lease.name, RoleName(lease.role));
-            PrepareProfile(bot, lease.role, lease.targetLevel);
-            bool const ok = VerifyReady(bot, lease.role);
+            PrepareProfile(bot, lease);
+            bool const ok = VerifyReady(bot, lease);
             lease.state = ok ? TestBotLeaseState::Ready : TestBotLeaseState::Failed;
             lease.stateTs = now;
             // why a profile failed, not just that it did (e.g. a level change the factory refuses)
@@ -693,10 +795,23 @@ bool DungeonLead::AcquireDpsTestBot(uint8 classId, uint32 targetLevel, std::stri
     return AcquireBot(TestBotRole::Dps, classId, targetLevel, outMessage, outName, partyTeam);
 }
 
+bool DungeonLead::AcquireTestSeat(TestBotRole role, uint8 classId, int specNo, uint32 targetLevel,
+                                  std::string& outMessage, std::string* outName, int partyTeam)
+{
+    return AcquireBot(role, classId, targetLevel, outMessage, outName, partyTeam, /*partySeat*/ true, specNo);
+}
+
 // Reads the candidates of each class the party needs (LoadCandidates, cached for a second).
 int DungeonLead::ChooseTestPartyTeam(std::vector<uint8> const& dpsClasses)
 {
-    // the classes the party needs and how many of each: tank, healer, its dps
+    std::vector<uint8> classes = {ClassSpecFor(TestBotRole::Tank).cls, ClassSpecFor(TestBotRole::Healer).cls};
+    classes.insert(classes.end(), dpsClasses.begin(), dpsClasses.end());
+    return ChooseTestPartyTeamFor(classes);
+}
+
+int DungeonLead::ChooseTestPartyTeamFor(std::vector<uint8> const& classes)
+{
+    // the classes the party needs and how many of each: its seats
     std::vector<std::pair<uint8, uint32>> need;
     auto add = [&](uint8 cls)
     {
@@ -706,9 +821,7 @@ int DungeonLead::ChooseTestPartyTeam(std::vector<uint8> const& dpsClasses)
         else
             ++it->second;
     };
-    add(ClassSpecFor(TestBotRole::Tank).cls);
-    add(ClassSpecFor(TestBotRole::Healer).cls);
-    for (uint8 cls : dpsClasses)
+    for (uint8 cls : classes)
         add(cls);
 
     std::vector<uint32> needs, freeAlliance, freeHorde;
