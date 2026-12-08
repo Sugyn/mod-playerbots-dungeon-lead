@@ -4045,6 +4045,99 @@ namespace
     }
 
 
+    void TestPartySet()
+    {
+        // seats: one tank, one healer, three damage dealers; the classes of the set
+        for (int p = 1; p <= kPartyMax; ++p)
+        {
+            std::vector<PartySeat> const seats = PartySeats(p);
+            int tanks = 0, healers = 0, dps = 0;
+            for (PartySeat const& s : seats)
+                (s.role == SeatRole::Tank ? tanks : s.role == SeatRole::Healer ? healers : dps)++;
+            Check(seats.size() == 5 && tanks == 1 && healers == 1 && dps == 3, "a party has a tank, a healer and three damage dealers");
+        }
+        Check(PartySeats(0).empty() && PartySeats(6).empty(), "no seats for the legacy party or an unknown one");
+        Check(PartySeats(1)[0].classId == 1 && PartySeats(2)[0].classId == 2 && PartySeats(3)[0].classId == 11 &&
+                  PartySeats(4)[0].classId == 1 && PartySeats(5)[0].classId == 6,
+              "the tanks: warrior, paladin, druid, warrior, death knight");
+        Check(PartySeats(3)[0].specNo == 1 && PartySeats(5)[0].specNo == 0, "a bear druid and a Blood death knight tank");
+        Check(PartySeats(1)[2].classId == 1 && PartySeats(1)[2].specNo == 0, "P1 keeps its warrior, now Arms");
+
+        // the slots of the set
+        uint32_t bad = 99;
+        std::vector<PartySlot> slots = ParsePartySet("1 2 3 4/5", &bad);
+        Check(slots.size() == 4 && bad == 0 && slots[3].party == 4 && slots[3].replacement == 5, "a slot a/b names a replacement");
+        slots = ParsePartySet(" 1,2,\t3  4 ", &bad);
+        Check(slots.size() == 4 && bad == 0, "blanks and commas separate");
+        slots = ParsePartySet("1 x 6 4/4 0 12 2/", &bad);
+        Check(slots.size() == 1 && slots[0].party == 1 && bad == 6, "entries that are no party are counted, not used");
+        Check(ParsePartySet("", &bad).empty() && bad == 0, "an empty set has no slots (the legacy party)");
+
+        // levels
+        Check(PartyUsableAt(1, 15) && PartyUsableAt(4, 15), "P1 and P4 at level 15");
+        Check(!PartyUsableAt(2, 15) && PartyUsableAt(2, 16), "P2: Hand of Reckoning from 16");
+        Check(!PartyUsableAt(3, 21) && PartyUsableAt(3, 22), "P3: the bear is a tank from 22");
+        Check(!PartyUsableAt(5, 54) && PartyUsableAt(5, 55), "P5: death knights from 55");
+
+        // rotation: 16 passes give every usable slot the same number of runs, whatever the dungeon
+        std::vector<PartySlot> const four = ParsePartySet("1 2 3 4");
+        for (uint32_t dungeon = 0; dungeon < 12; ++dungeon)
+        {
+            int count[kPartyMax + 1] = {};
+            for (uint32_t pass = 1; pass <= 16; ++pass)
+                ++count[PartyForRun(four, 40, pass, dungeon)];
+            Check(count[1] == 4 && count[2] == 4 && count[3] == 4 && count[4] == 4 && count[0] == 0 && count[5] == 0,
+                  "16 passes: four runs of each of P1-P4");
+        }
+        // a party that cannot be formed at the level is left out; the rest share the passes
+        {
+            int count[kPartyMax + 1] = {};
+            for (uint32_t pass = 1; pass <= 16; ++pass)
+                ++count[PartyForRun(four, 19, pass, 5)];
+            Check(count[3] == 0 && count[1] + count[2] + count[4] == 16 && count[1] >= 5 && count[2] >= 5 && count[4] >= 5,
+                  "level 19: P3 is out, P1, P2 and P4 take 5 or 6 each");
+        }
+        // P5 takes the place of P4 where death knights exist, and only there
+        std::vector<PartySlot> const withDk = ParsePartySet("1 2 3 4/5");
+        for (uint32_t dungeon = 0; dungeon < 12; ++dungeon)
+        {
+            int high[kPartyMax + 1] = {}, low[kPartyMax + 1] = {};
+            for (uint32_t pass = 1; pass <= 16; ++pass)
+            {
+                ++high[PartyForRun(withDk, 70, pass, dungeon)];
+                ++low[PartyForRun(withDk, 40, pass, dungeon)];
+            }
+            Check(high[1] == 4 && high[2] == 4 && high[3] == 4 && high[4] == 0 && high[5] == 4,
+                  "level 70: P5 replaces P4, four runs each of P1, P2, P3, P5");
+            Check(low[1] == 4 && low[2] == 4 && low[3] == 4 && low[4] == 4 && low[5] == 0,
+                  "level 40: no P5, four runs of P1-P4");
+        }
+        // the party depends on the run alone, not on the order of anything else
+        Check(PartyForRun(four, 40, 7, 3) == PartyForRun(four, 40, 7, 3), "same dungeon, same pass: same party");
+        {
+            bool differ = false;
+            for (uint32_t dungeon = 1; dungeon < 4; ++dungeon)
+                differ = differ || PartyForRun(four, 40, 1, dungeon) != PartyForRun(four, 40, 1, 0);
+            Check(differ, "the first pass does not send one party everywhere");
+        }
+        Check(PartyForRun(ParsePartySet("5"), 40, 1, 0) == 0, "no slot can be formed: the legacy party");
+        Check(PartyForRun(ParsePartySet("5"), 70, 3, 2) == 5, "a lone P5 at level 70");
+        Check(PartyForRun(std::vector<PartySlot>{}, 70, 1, 0) == 0, "no slots: the legacy party");
+        Check(PartyForRun(four, 40, 0, 0) == 1, "pass 0 is read as the first");
+
+        // names
+        Check(PartyName(3) == "P3" && PartyName(0).empty() && PartyName(9).empty(), "party names");
+        Check(PartyOfProfile(PartyProfile(4)) == 4 && PartyOfProfile(PartyProfile(0)) == 0, "profile round trip");
+        Check(PartyProfile(0) == "bot5-wtank-phealer-wmr-dps-lfg-target-level", "the legacy profile name is kept");
+        Check(PartyOfProfile("p6-bot5") == 0 && PartyOfProfile("p2x") == 0 && PartyOfProfile("") == 0, "not a party profile");
+
+        // a seat whose spec is already there is left alone
+        Check(SeatSpecMet(1, 2, 2, true) && !SeatSpecMet(1, 2, 0, false), "warrior Protection by tab");
+        Check(SeatSpecMet(11, 1, 1, true) && !SeatSpecMet(11, 1, 1, false), "a Feral druid is a bear only as a tank");
+        Check(!SeatSpecMet(11, 1, 2, false) && SeatSpecMet(11, 2, 2, false), "druid Restoration by tab");
+        Check(SeatSpecMet(3, kKeepSpec, 1, false), "a seat that keeps the randomizer's spec is always met");
+    }
+
     void TestDpsSpec()
     {
         constexpr uint8_t warrior = 1, paladin = 2, hunter = 3, rogue = 4, priest = 5, dk = 6, shaman = 7, mage = 8,
@@ -7566,6 +7659,7 @@ int main()
     TestFallRescue();
     TestPartyTeam();
     TestDpsSpec();
+    TestPartySet();
     TestBossOutOfPackScan();
     TestQueueStart();
     TestSimPlayer();
