@@ -3529,7 +3529,7 @@ namespace DungeonLeadKernel
     // A stand spot: where the party holds a fight
     // ---------------------------------------------------------------------------------------
     //
-    // A boss, required or event row whose note carries `stand=<x>/<y>/<z>` (slashes, since notes
+    // A boss, required, event or heroic_only row whose note carries `stand=<x>/<y>/<z>` (slashes, since notes
     // live in CSV) names the spot where the party holds that fight. The leader walks there instead of
     // to the unit, the fight is anchored there (the leash is measured from it), and the pull is made
     // from it. While the row's unit cannot be attacked (an encounter whose first phase is fought

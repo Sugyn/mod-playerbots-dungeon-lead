@@ -662,28 +662,29 @@ lfg_id,lfg_name,map,difficulty,expansion,wing,step,kind,boss,entry,x,y,z,source,
 219,Ahn'kahet: The Old Kingdom,619,1,2,-,4,heroic_only,Amanitar,,,,,-,
 219,Ahn'kahet: The Old Kingdom,619,1,2,-,5,boss,Herald Volazj,29311,519.9,-441.8,26.4,spawn,
 221,Violet Hold,608,1,2,-,1,skip,The Violet Hold,,,,,-,"event dungeon: 18 waves, 2 random of Erekem/Moragg/Ichoron/Xevozz/Lavanthor/Zuramat, Cyanigosa"
-226,The Nexus,576,1,2,-,1,heroic_only,Commander Stoutbeard,26796,424.5,186.0,-34.9,spawn,heroic only; the Commander of the first hall as a Horde party meets him (an Alliance party meets Commander Kolurg in his place: the next row)
-226,The Nexus,576,1,2,-,2,heroic_only,Commander Kolurg,26798,424.5,186.0,-34.9,spawn,heroic only; the same spawn as an Alliance party meets it (the instance script turns Commander Stoutbeard into Commander Kolurg for an Alliance team); a Horde party has no unit of this entry and leaves the row
-226,The Nexus,576,1,2,-,3,optional,Mage Hunter Ascendant,26727,365.0,151.3,-34.6,spawn,patrol of 3 at the west end of the Commander hall
-226,The Nexus,576,1,2,-,4,optional,Mage Hunter Ascendant,26727,483.9,151.6,-34.4,spawn,patrol of 3 at the east end of the Commander hall
-226,The Nexus,576,1,2,-,5,optional,Mage Hunter Ascendant,26727,554.1,116.7,-16.6,spawn,group of 3 before Telestra
-226,The Nexus,576,1,2,-,6,optional,Mage Hunter Initiate,26728,548.2,60.3,-16.7,spawn,group of 3 on the Telestra platform; its units shoot or pull the party on the way down to the lower ramp
-226,The Nexus,576,1,2,-,7,optional,Mage Hunter Ascendant,26727,520.8,84.9,-16.0,spawn,group of 4 next to Telestra
-226,The Nexus,576,1,2,-,8,boss,Grand Magus Telestra,26731,494.7,89.1,-16,spawn,
-226,The Nexus,576,1,2,-,9,optional,Path Telestra to Anomalus 1,1,522.9,48.6,-50.5,spawn,path anchor on the lower ramp; navmesh route from Telestra to Anomalus is 74 polygons long (offline A* on mmtile polygons)
-226,The Nexus,576,1,2,-,10,optional,Path Telestra to Anomalus 2,1,512.0,34.7,-50.6,spawn,path anchor on the lower ramp; navmesh route from Telestra to Anomalus is 74 polygons long (offline A* on mmtile polygons)
-226,The Nexus,576,1,2,-,11,optional,Path Telestra to Anomalus 3,1,541.0,-34.0,-42.1,spawn,path anchor; top of the lower ramp; without it the path from anchor 2 to the Azure group ends in a straight line through empty space
-226,The Nexus,576,1,2,-,12,optional,Azure Enforcer,26734,632.9,-24.3,-5.9,spawn,group of 8 in the central hall
-226,The Nexus,576,1,2,-,13,boss,Anomalus,26763,637.7,-289.1,-9.1,spawn,first=26918
-226,The Nexus,576,1,2,-,14,optional,Path Anomalus to Ormorok 1,1,652.1,-215.5,-15.0,spawn,path anchor; navmesh route from Anomalus to Ormorok is 88 polygons long (offline A* on mmtile polygons)
-226,The Nexus,576,1,2,-,15,optional,Path Anomalus to Ormorok 2,1,543.2,-202.2,-21.0,spawn,path anchor; navmesh route from Anomalus to Ormorok is 88 polygons long (offline A* on mmtile polygons)
-226,The Nexus,576,1,2,-,16,optional,Path Anomalus to Ormorok 3,1,429.0,-219.8,-14.0,spawn,path anchor; navmesh route from Anomalus to Ormorok is 88 polygons long (offline A* on mmtile polygons)
-226,The Nexus,576,1,2,-,17,optional,Path Anomalus to Ormorok 4,1,332.6,-267.5,-14.4,spawn,path anchor; navmesh route from Anomalus to Ormorok is 88 polygons long (offline A* on mmtile polygons)
-226,The Nexus,576,1,2,-,18,boss,Ormorok the Tree-Shaper,26794,265,-225.4,-9,spawn,
-226,The Nexus,576,1,2,-,19,use,Telestra's Containment Sphere,188526,281.923,-25.4521,-16.9398,gameobject,selectable once Telestra is dead; frees Keristrasza together with the other two spheres; confirm=state
-226,The Nexus,576,1,2,-,20,use,Ormorok's Containment Sphere,188528,281.783,15.2074,-16.621,gameobject,selectable once Ormorok is dead; frees Keristrasza together with the other two spheres; confirm=state
-226,The Nexus,576,1,2,-,21,use,Anomalus' Containment Sphere,188527,322.153,14.6832,-16.8019,gameobject,selectable once Anomalus is dead; the last of the three that frees Keristrasza; confirm=state
-226,The Nexus,576,1,2,-,22,boss,Keristrasza,26723,301.5,-5.5,-15.5,spawn,attackable only after the three spheres are used
+226,The Nexus,576,1,2,-,1,optional,Mage Hunter Ascendant,26727,365.0,151.3,-34.6,spawn,patrol of 3 at the west end of the Commander hall
+226,The Nexus,576,1,2,-,2,optional,The Nexus path to the Commander,1,395.0,169.0,-34.9,spawn,path anchor west of the Commander; the groups between the west end and him are pulled on the way here
+226,The Nexus,576,1,2,-,3,heroic_only,Commander Stoutbeard,26796,424.5,186.0,-34.9,spawn,heroic only; the Commander of the first hall as a Horde party meets him (an Alliance party meets Commander Kolurg in his place: the next row); stand=404/173.8/-34.9
+226,The Nexus,576,1,2,-,4,heroic_only,Commander Kolurg,26798,424.5,186.0,-34.9,spawn,heroic only; the same spawn as an Alliance party meets it (the instance script turns Commander Stoutbeard into Commander Kolurg for an Alliance team); a Horde party has no unit of this entry and leaves the row; stand=404/173.8/-34.9
+226,The Nexus,576,1,2,-,5,optional,Mage Hunter Ascendant,26727,483.9,151.6,-34.4,spawn,patrol of 3 at the east end of the Commander hall
+226,The Nexus,576,1,2,-,6,optional,Mage Hunter Ascendant,26727,554.1,116.7,-16.6,spawn,group of 3 before Telestra
+226,The Nexus,576,1,2,-,7,optional,Mage Hunter Initiate,26728,548.2,60.3,-16.7,spawn,group of 3 on the Telestra platform; its units shoot or pull the party on the way down to the lower ramp
+226,The Nexus,576,1,2,-,8,optional,Mage Hunter Ascendant,26727,520.8,84.9,-16.0,spawn,group of 4 next to Telestra
+226,The Nexus,576,1,2,-,9,boss,Grand Magus Telestra,26731,494.7,89.1,-16,spawn,
+226,The Nexus,576,1,2,-,10,optional,Path Telestra to Anomalus 1,1,522.9,48.6,-50.5,spawn,path anchor on the lower ramp; navmesh route from Telestra to Anomalus is 74 polygons long (offline A* on mmtile polygons)
+226,The Nexus,576,1,2,-,11,optional,Path Telestra to Anomalus 2,1,512.0,34.7,-50.6,spawn,path anchor on the lower ramp; navmesh route from Telestra to Anomalus is 74 polygons long (offline A* on mmtile polygons)
+226,The Nexus,576,1,2,-,12,optional,Path Telestra to Anomalus 3,1,541.0,-34.0,-42.1,spawn,path anchor; top of the lower ramp; without it the path from anchor 2 to the Azure group ends in a straight line through empty space
+226,The Nexus,576,1,2,-,13,optional,Azure Enforcer,26734,632.9,-24.3,-5.9,spawn,group of 8 in the central hall
+226,The Nexus,576,1,2,-,14,boss,Anomalus,26763,637.7,-289.1,-9.1,spawn,first=26918
+226,The Nexus,576,1,2,-,15,optional,Path Anomalus to Ormorok 1,1,652.1,-215.5,-15.0,spawn,path anchor; navmesh route from Anomalus to Ormorok is 88 polygons long (offline A* on mmtile polygons)
+226,The Nexus,576,1,2,-,16,optional,Path Anomalus to Ormorok 2,1,543.2,-202.2,-21.0,spawn,path anchor; navmesh route from Anomalus to Ormorok is 88 polygons long (offline A* on mmtile polygons)
+226,The Nexus,576,1,2,-,17,optional,Path Anomalus to Ormorok 3,1,429.0,-219.8,-14.0,spawn,path anchor; navmesh route from Anomalus to Ormorok is 88 polygons long (offline A* on mmtile polygons)
+226,The Nexus,576,1,2,-,18,optional,Path Anomalus to Ormorok 4,1,332.6,-267.5,-14.4,spawn,path anchor; navmesh route from Anomalus to Ormorok is 88 polygons long (offline A* on mmtile polygons)
+226,The Nexus,576,1,2,-,19,boss,Ormorok the Tree-Shaper,26794,265,-225.4,-9,spawn,
+226,The Nexus,576,1,2,-,20,use,Telestra's Containment Sphere,188526,281.923,-25.4521,-16.9398,gameobject,selectable once Telestra is dead; frees Keristrasza together with the other two spheres; confirm=state
+226,The Nexus,576,1,2,-,21,use,Ormorok's Containment Sphere,188528,281.783,15.2074,-16.621,gameobject,selectable once Ormorok is dead; frees Keristrasza together with the other two spheres; confirm=state
+226,The Nexus,576,1,2,-,22,use,Anomalus' Containment Sphere,188527,322.153,14.6832,-16.8019,gameobject,selectable once Anomalus is dead; the last of the three that frees Keristrasza; confirm=state
+226,The Nexus,576,1,2,-,23,boss,Keristrasza,26723,301.5,-5.5,-15.5,spawn,attackable only after the three spheres are used
 241,Azjol-Nerub,601,1,2,-,1,required,Anub'ar Warrior,28732,541.3,701.8,776.9,spawn,corridor group of 3 (Warrior/Skirmisher/Webspinner) north of the Krik'thir room
 241,Azjol-Nerub,601,1,2,-,2,required,Watcher Silthik,28731,543.8,665.1,776.2,spawn,group of 3 with a Skirmisher and a Shadowcaster; first of the three watcher groups before Krik'thir
 241,Azjol-Nerub,601,1,2,-,3,required,Watcher Gashra,28730,526.7,663.6,775.8,spawn,group of 3 with a Skirmisher and a Warrior; second of the three watcher groups before Krik'thir

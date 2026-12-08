@@ -53,7 +53,7 @@ struct DungeonRouteStep
     // load: whether one of them is alive tells a done boss from a boss that came back. Empty for a
     // boss that is summoned.
     std::vector<uint32> bossSpawnIds;
-    // Boss, required and event rows: the spot named by `stand=<x>/<y>/<z>` in the note, where the party
+    // Boss, required, event and heroic_only rows: the spot named by `stand=<x>/<y>/<z>` in the note, where the party
     // holds this step's fight (DungeonLeadKernel::ParseStandNote). Parsed once at load.
     bool hasStand = false;
     float standX = 0.f, standY = 0.f, standZ = 0.f;

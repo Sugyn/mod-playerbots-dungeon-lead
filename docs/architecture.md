@@ -266,7 +266,7 @@ tank would not pick up is not sent to the party's damage dealers either.
 
 ### Stand spot
 
-A boss, required or event row can name the spot where the party holds its fight with
+A boss, required, event or heroic_only row can name the spot where the party holds its fight with
 `stand=<x>/<y>/<z>` in its note (slashes, since notes live in CSV; `tools/validate_routes.py` accepts
 the token on those kinds only, as three numbers inside the world, on the row's floor and within a pull
 of the row). Without the token nothing changes. With it:

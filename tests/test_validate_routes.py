@@ -266,7 +266,7 @@ class ConfirmStateTest(unittest.TestCase):
 
 
 class StandSpotTest(unittest.TestCase):
-    """`stand=<x>/<y>/<z>` names where the party holds a boss, required or event fight
+    """`stand=<x>/<y>/<z>` names where the party holds a boss, required, event or heroic_only fight
     (DungeonLeadKernel::ParseStandNote, CheckStandPlacement)."""
 
     @staticmethod
@@ -277,15 +277,15 @@ class StandSpotTest(unittest.TestCase):
         _, errors, warnings, _, _ = run_validate([self.with_note(kind, note, **kw)])
         return [e for e in errors if "stand" in e], [w for w in warnings if "stand" in w]
 
-    def test_event_boss_and_required_rows_take_the_token(self):
-        for kind in ("event", "boss", "required"):
+    def test_event_boss_required_and_heroic_only_rows_take_the_token(self):
+        for kind in ("event", "boss", "required", "heroic_only"):
             self.assertEqual(self.check(kind, "waves; stand=-379/-761/28.5"), ([], []), kind)
 
     def test_other_kinds_error(self):
-        for kind in ("optional", "door", "use", "talk", "skip", "heroic_only"):
+        for kind in ("optional", "door", "use", "talk", "skip"):
             errors, _ = self.check(kind, "stand=-379/-761/28.5")
             self.assertEqual(len(errors), 1, (kind, errors))
-            self.assertIn("stand= is for boss, required and event rows", errors[0])
+            self.assertIn("stand= is for boss, required, event and heroic_only rows", errors[0])
 
     def test_malformed_token_errors(self):
         for token in ("stand=1/2", "stand=1,2,3", "stand=a/b/c", "stand=", "stand=-379/-761/", "stand=1/2/3/4",
