@@ -1275,7 +1275,7 @@ namespace DungeonLeadKernel
                event == "boss_state" || event == "boss_state_conflict" || event == "unit_evaded" ||
                event == "recovery_clock_restart" || event == "fight_opener" || event == "first_hit" ||
                event == "mark_hold" || event == "boss_open" || event == "boss_fight_sample" || event == "boss_phase" ||
-               event == "fall_rescue";
+               event == "fall_rescue" || event == "rest_hold";
     }
     // Events that say nothing has moved on do not count as progress: diagnostics, position samples
     // and path decisions of a leader that stands (or re-paths) in place, the player's comings and
@@ -2307,6 +2307,66 @@ namespace DungeonLeadKernel
         if (f.preparingPull)
             return {f.bossPack ? LeadState::BossPrep : LeadState::PrePull, TransitionReason::PullPreparing};
         return {LeadState::Travelling, TransitionReason::PartyReady};
+    }
+
+    // ---------------------------------------------------------------------------------------
+    // A heroic party rests before the next pack
+    // ---------------------------------------------------------------------------------------
+    //
+    // Between two fights the party waits only for members below PostCombatMinHealthPct (50 by
+    // default), because a normal pack does not punish a party that starts it a little hurt. A heroic
+    // pack hits hard from the first seconds, and a member who starts the fight below the healer's own
+    // "almost full" mark dies in it far more often. In a heroic dungeon the pause after a fight is
+    // therefore held, for a bounded time, while any member who can be healed stands below the rest
+    // health (AiPlayerbot.DungeonLead.HeroicRestHealthPct, the healer treats a member below
+    // Playerbots.AlmostFullHealth as one to heal, so the wait is one that ends by itself). A party
+    // that does not come up to it within the bound goes on: this is a pause, never a recovery that
+    // can end the run.
+
+    // The lowest health of the members the pause waits for: alive, on the leader's map, not in a
+    // fight and not a bot that is walking back from far away (its way back is judged by its distance
+    // alone). 100 when there is none.
+    inline float LowestRestHealthPct(PartyFacts const& f)
+    {
+        float lowest = 100.0f;
+        for (PartyMemberFacts const& m : f.members)
+            if (m.alive && m.online && m.sameMap && !m.inCombat && !m.returningFar && m.healthPct < lowest)
+                lowest = m.healthPct;
+        return lowest;
+    }
+
+    // A member below `restHealthPct` (0 = no rest asked for).
+    inline bool NeedsRest(PartyFacts const& f, float restHealthPct)
+    {
+        return restHealthPct > 0.0f && LowestRestHealthPct(f) < restHealthPct;
+    }
+
+    // The shortest pause after a fight: `baseMs` as always, and in a heroic dungeon `restMaxMs` while
+    // a member needs rest (the caller asks again each pass, so the pause ends the pass the party is
+    // rested, and at `restMaxMs` at the latest, counted from the end of the fight).
+    inline uint32_t PostCombatPauseMs(uint32_t baseMs, bool heroicMap, bool needsRest, uint32_t restMaxMs)
+    {
+        return heroicMap && needsRest && restMaxMs > baseMs ? restMaxMs : baseMs;
+    }
+
+    // Whether the party rests now: the session is in the pause after a fight, and that pause is the
+    // longer one of a heroic party with a hurt member. The pull controller asks as well
+    // (PullFacts::resting): it works on its own passes, and a pack in pull range of where the last
+    // fight ended would otherwise be pulled in the middle of the rest.
+    inline bool PartyRests(bool postCombat, uint32_t msInState, uint32_t baseMs, uint32_t pauseMs)
+    {
+        return postCombat && pauseMs > baseMs && msInState < pauseMs;
+    }
+
+    // Why a rest ended, for its record: a fight; the session went elsewhere (the leader died, a
+    // pause, the route's end); nobody needs it any more; or the bound.
+    inline char const* RestEndReason(LeadState next, bool paused, bool needsRest)
+    {
+        if (next == LeadState::Combat || next == LeadState::BossCombat)
+            return "fight";
+        if (paused || next == LeadState::WipeRecovery || next == LeadState::Completing)
+            return "other";
+        return needsRest ? "limit" : "rested";
     }
 
     // ---------------------------------------------------------------------------------------
@@ -3604,6 +3664,7 @@ namespace DungeonLeadKernel
         bool inRangeNoSight = false;  // within PullRange but not in line of sight (behind a wall, a fence)
         uint32_t msNoSightStill = 0;  // how long the leader has stood still in range without sight
         bool partyReady = false;    // EvaluateReadiness(..., Pull) == Ready
+        bool resting = false;       // a heroic party rests after a fight (PartyRests): no new pull yet
         bool patrolNear = false;    // an unengaged patrol (not of the pack) close to the pull target
         uint32_t msPatrolHeld = 0;  // how long this pack's pull has already waited for patrols
         bool targetMarked = false;  // skull is on a living member of the pack
@@ -3654,7 +3715,7 @@ namespace DungeonLeadKernel
             case PullState::Establishing:
                 return f.msInState >= p.establishTimeoutMs ? PullState::Failed : PullState::Establishing;
             case PullState::Marking:
-                if (f.packAlive && f.targetHeld)
+                if ((f.packAlive && f.targetHeld) || f.resting)
                     return PullState::Approaching;
                 if (!f.partyReady)
                     return PullState::WaitingParty;
@@ -3665,6 +3726,9 @@ namespace DungeonLeadKernel
             default:  // None, Approaching, WaitingParty, WaitingPatrol
                 // a unit that cannot be attacked is no pull: wait where the leader is (StandHoldsParty)
                 if (f.packAlive && f.targetHeld)
+                    return PullState::Approaching;
+                // the rest is the brain's pause, with its own bound: no wait of the pull's clocks
+                if (f.resting)
                     return PullState::Approaching;
                 // a fight that isn't this pack (trash, a CC'd leftover) finishes first
                 // standing still, in range, no sight: walking up a spiral stair to the target is not this
@@ -3722,10 +3786,26 @@ namespace DungeonLeadKernel
     constexpr uint32_t kBossOpenLeaderMs = 2000;
     constexpr uint32_t kBossOpenMaxAfterOrderMs = 6000;
 
+    // The same hold for the pull of a trash pack row (AiPlayerbot.DungeonLead.TankOpensPack). A
+    // heroic pack of elites hits hard enough to kill a damage dealer or healer that opened the fight
+    // (and drew the pack) within seconds, where the tank takes the same hits for much longer, so the
+    // rows that are not boss rows are held as well: in heroic dungeons by default, in every
+    // dungeon on request, never with 0. A boss row follows TankOpensBoss alone.
+    constexpr uint32_t kTankOpensPackOff = 0;
+    constexpr uint32_t kTankOpensPackHeroic = 1;
+    constexpr uint32_t kTankOpensPackAll = 2;
+
+    inline bool OpenHoldCovers(bool bossRow, bool tankOpensBoss, uint32_t tankOpensPack, bool heroicMap)
+    {
+        if (bossRow)
+            return tankOpensBoss;
+        return tankOpensPack >= kTankOpensPackAll || (tankOpensPack == kTankOpensPackHeroic && heroicMap);
+    }
+
     struct BossOpenFacts
     {
-        bool enabled = false;          // AiPlayerbot.DungeonLead.TankOpensBoss
-        bool bossRow = false;          // the current pull is a boss row's
+        bool enabled = false;          // the hold covers this row (OpenHoldCovers)
+        bool row = false;              // the current pull has units of its own to hold the party from
         bool leaderAlive = false;
         PullState pull = PullState::None;
         bool orderGiven = false;       // the pull order was given for this try (Initiating or later)
@@ -3761,7 +3841,7 @@ namespace DungeonLeadKernel
 
     inline BossOpen DecideBossOpen(BossOpenFacts const& f)
     {
-        if (!f.enabled || !f.bossRow || !f.leaderAlive)
+        if (!f.enabled || !f.row || !f.leaderAlive)
             return BossOpen::Off;
         switch (f.pull)
         {

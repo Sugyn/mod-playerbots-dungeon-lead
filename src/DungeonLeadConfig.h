@@ -95,6 +95,12 @@ public:
     bool dungeonLeadAvoidAoe;
     // At a boss row the party's damage dealers and healer do not attack the boss before the leader has.
     bool dungeonLeadTankOpensBoss;
+    // The same for the pull of a trash pack row: 0 = never, 1 = in heroic dungeons, 2 = in every dungeon.
+    uint32 dungeonLeadTankOpensPack;
+    // In a heroic dungeon the pause after a fight lasts while a member is below this health %, for at
+    // most this long (0 = no rest asked for).
+    uint32 dungeonLeadHeroicRestHealthPct;
+    uint32 dungeonLeadHeroicRestSeconds;
     bool dungeonLeadBossStateFromInstance;
     uint32 dungeonLeadValidationSimPlayer;
     bool dungeonLeadQueueAutoStart;
@@ -187,6 +193,10 @@ private:
         dungeonLeadPartyChat = Bounded("AiPlayerbot.DungeonLead.PartyChat", 1, 0, 1) != 0;
         dungeonLeadAvoidAoe = Bounded("AiPlayerbot.DungeonLead.AvoidAoe", 1, 0, 1) != 0;
         dungeonLeadTankOpensBoss = Bounded("AiPlayerbot.DungeonLead.TankOpensBoss", 1, 0, 1) != 0;
+        dungeonLeadTankOpensPack = Bounded("AiPlayerbot.DungeonLead.TankOpensPack", DungeonLeadKernel::kTankOpensPackHeroic,
+                                           DungeonLeadKernel::kTankOpensPackOff, DungeonLeadKernel::kTankOpensPackAll);
+        dungeonLeadHeroicRestHealthPct = Bounded("AiPlayerbot.DungeonLead.HeroicRestHealthPct", 85, 0, 100);
+        dungeonLeadHeroicRestSeconds = Bounded("AiPlayerbot.DungeonLead.HeroicRestSeconds", 20, 0, 120);
         dungeonLeadBossStateFromInstance = Bounded("AiPlayerbot.DungeonLead.BossStateFromInstance", 1, 0, 1) != 0;
         dungeonLeadValidationSimPlayer = Bounded("AiPlayerbot.DungeonLead.ValidationSimPlayer", 0, 0, 2);
         dungeonLeadQueueAutoStart = Bounded("AiPlayerbot.DungeonLead.QueueAutoStart", 0, 0, 1) != 0;

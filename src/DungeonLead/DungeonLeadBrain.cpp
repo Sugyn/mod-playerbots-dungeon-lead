@@ -15,6 +15,7 @@
 #include "DungeonRouteMgr.h"
 #include "DungeonTelemetryV2.h"
 #include "Log.h"
+#include "Map.h"
 #include "Player.h"
 #include "Playerbots.h"
 #include "Timer.h"
@@ -108,6 +109,15 @@ void DungeonLeadBrain::TransitionTo(PlayerbotAI* botAI, DungeonLeadState& st, Le
                                  .Done());
 }
 
+uint32_t DungeonLeadBrain::PostCombatPause(Player* bot, DungeonLeadState const& st, DungeonPartySnapshot const& party)
+{
+    bool const heroicMap = bot->GetMap() && bot->GetMap()->IsHeroic();
+    bool const needsRest = heroicMap && st.state == LeadState::PostCombat &&
+                           DungeonLeadKernel::NeedsRest(party.facts, float(sDungeonLeadConfig.dungeonLeadHeroicRestHealthPct));
+    return DungeonLeadKernel::PostCombatPauseMs(sDungeonLeadConfig.dungeonLeadPostCombatMinSeconds * IN_MILLISECONDS, heroicMap,
+                                                needsRest, sDungeonLeadConfig.dungeonLeadHeroicRestSeconds * IN_MILLISECONDS);
+}
+
 bool DungeonLeadBrain::Update(PlayerbotAI* botAI, DungeonPartySnapshot const& party)
 {
     Player* bot = botAI->GetBot();
@@ -124,7 +134,19 @@ bool DungeonLeadBrain::Update(PlayerbotAI* botAI, DungeonPartySnapshot const& pa
     f.walkReady = DungeonPartyState::Readiness(party, DungeonLeadKernel::ReadyPurpose::Walk).status ==
                   DungeonLeadKernel::ReadyStatus::Ready;
     f.msInState = st.stateSinceTs ? GetMSTimeDiffToNow(st.stateSinceTs) : 0;
-    f.postCombatMinMs = sDungeonLeadConfig.dungeonLeadPostCombatMinSeconds * IN_MILLISECONDS;
+    // In a heroic dungeon the pause after a fight lasts, for a bounded time, while a member who can be
+    // healed stands below the rest health (DungeonLeadKernel::PostCombatPauseMs).
+    uint32 const baseMs = sDungeonLeadConfig.dungeonLeadPostCombatMinSeconds * IN_MILLISECONDS;
+    f.postCombatMinMs = PostCombatPause(bot, st, party);
+    bool const resting = DungeonLeadKernel::PartyRests(st.state == LeadState::PostCombat, f.msInState, baseMs, f.postCombatMinMs);
+    if (st.state != LeadState::PostCombat)
+        st.restHeldSince = 0;
+    else if (resting && f.msInState >= baseMs && !st.restHeldSince)
+    {
+        // the pause goes beyond the one every fight gets: how hurt the party was when that began
+        st.restHeldSince = getMSTime();
+        st.restStartHealthPct = DungeonLeadKernel::LowestRestHealthPct(party.facts);
+    }
     f.preparingPull = DungeonLeadKernel::PullHoldsLeader(st.pullState,
                                                          st.pullStateTs ? GetMSTimeDiffToNow(st.pullStateTs) : 0);
     f.recovering = st.recovery.reason != DungeonLeadKernel::RecoveryReason::None;
@@ -162,6 +184,21 @@ bool DungeonLeadBrain::Update(PlayerbotAI* botAI, DungeonPartySnapshot const& pa
     }
 
     DungeonLeadKernel::Transition const t = DungeonLeadKernel::DecideActive(f);
+    if (st.restHeldSince && (!resting || t.next != LeadState::PostCombat))
+    {
+        // the rest is over (the state may stay PostCombat for another reason): how long, and how it ended
+        float const limit = float(sDungeonLeadConfig.dungeonLeadHeroicRestHealthPct);
+        DungeonLead::RecordEventV2(
+            botAI, "rest_hold",
+            DungeonLeadKernel::JsonLine()
+                .Num("held_ms", GetMSTimeDiffToNow(st.restHeldSince))
+                .Str("why", DungeonLeadKernel::RestEndReason(t.next, st.paused, DungeonLeadKernel::NeedsRest(party.facts, limit)))
+                .Num("lowest_health_pct", uint32_t(DungeonLeadKernel::LowestRestHealthPct(party.facts)))
+                .Num("start_health_pct", uint32_t(st.restStartHealthPct))
+                .Num("limit_pct", uint32_t(limit))
+                .Done());
+        st.restHeldSince = 0;
+    }
     if (t.next != st.state)
     {
         // Wipe bookkeeping rides on the transitions in and out of WipeRecovery. wipeCount is
