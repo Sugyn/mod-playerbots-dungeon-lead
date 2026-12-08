@@ -1,6 +1,6 @@
 # Dungeon routes (LFD 3.3.5a) — boss order per LFD entry
 
-Legend: `spawn` = static spawn in `creature` table (entry + x/y/z resolved), `script` = template exists but is spawned by instance script/summon, `unknown` = no template match. Heroic LFD ids share the normal route (same map); `heroic only` steps apply to the heroic id only. Sources per dungeon are in `routes.tsv` comments.
+Legend: `spawn` = static spawn in `creature` table (entry + x/y/z resolved), `script` = template exists but is spawned by instance script/summon, `unknown` = no template match. A heroic run takes its route by its heroic LFD id alone; that route is the normal route below plus the `heroic only` steps, which are listed at the end (`tools/check_route_sql.py` checks it). Sources per dungeon are in `routes.tsv` comments.
 
 ## Vanilla
 
@@ -621,13 +621,13 @@ Legend: `spawn` = static spawn in `creature` table (entry + x/y/z resolved), `sc
 ### Halls of Reflection (LFD 255, map 668, heroic LFD 256)
 
 1. **Halls of Reflection** **[UNSUPPORTED]** — event dungeon: 10 waves, Falric(5) / Marwyn(10), Lich King escape
-## The Burning Crusade
 
-3. **Yor** *(heroic only)* — summon, quest
-2. **Anzu** *(heroic only)* — summon, druid quest
-3. **Blood Guard Porung** *(heroic only)*
-## Wrath of the Lich King
+## Heroic-only steps
 
-6. **Eck the Ferocious** *(heroic only)*
-4. **Amanitar** *(heroic only)*
-1. **Commander Kolurg** *(heroic only)* — Horde sees Kolurg / Alliance sees Commander Stoutbeard
+- Mana-Tombs (heroic LFD 179), step 23: **Yor** *(heroic only)* — summon, quest
+- Sethekk Halls (heroic LFD 180), step 2: **Anzu** *(heroic only)* — summon, druid quest
+- Shattered Halls (heroic LFD 189), step 3: **Blood Guard Porung** *(heroic only)*
+- Gundrak (heroic LFD 217), step 6: **Eck the Ferocious** *(heroic only)*
+- Ahn'kahet: The Old Kingdom (heroic LFD 219), step 4: **Amanitar** *(heroic only)*
+- The Nexus (heroic LFD 226), step 1: **Commander Stoutbeard** *(heroic only)* — entry 26796 @ (424.5, 186.0, -34.9) — heroic only; the Commander of the first hall as a Horde party meets him (an Alliance party meets Commander Kolurg in his place: the next row)
+- The Nexus (heroic LFD 226), step 2: **Commander Kolurg** *(heroic only)* — entry 26798 @ (424.5, 186.0, -34.9) — heroic only; the same spawn as an Alliance party meets it (the instance script turns Commander Stoutbeard into Commander Kolurg for an Alliance team); a Horde party has no unit of this entry and leaves the row

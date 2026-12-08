@@ -70,6 +70,7 @@ with open(f"{data}/routes.tsv") as f:
             report.append(f"  {d['name']:40s} step {step:2d} {boss:35s} -> {how}")
 
 # --- derive heroic (type 5) entries from the normal entry on the same map ---
+# (the first generation only: a heroic route is kept equal to its normal route by tools/heroic_sync.py)
 normal_by_id = {}
 for r in rows:
     normal_by_id.setdefault(r["lfg_id"], []).append(r)

@@ -54,10 +54,13 @@ namespace
         return j.Done();
     }
 
+    // The core roots every passenger of a vehicle for as long as it rides (a rider on its drake): that root
+    // is its seat and not a spell that ends, so it excuses nothing.
     bool CrowdControlled(Unit const* u)
     {
         return u->HasBreakableByDamageCrowdControlAura() ||
-               u->HasUnitState(UNIT_STATE_STUNNED | UNIT_STATE_ROOT | UNIT_STATE_CONFUSED | UNIT_STATE_FLEEING);
+               u->HasUnitState(UNIT_STATE_STUNNED | UNIT_STATE_CONFUSED | UNIT_STATE_FLEEING) ||
+               (u->HasUnitState(UNIT_STATE_ROOT) && !u->GetVehicle());
     }
 
     bool RunningAway(Creature* c)

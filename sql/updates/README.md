@@ -14,7 +14,11 @@ the route table ships as a numbered pair:
 - `NNNN` is the next free four-digit number (`0001`, `0002`, ...); never renumber a published file.
 - The same change goes into `data/dungeon_routes.csv`, `data/routes.tsv` and the base SQL in the
   same pull request. `tools/route_insert.py` writes all of them, including both update files.
-- `python3 tools/check_route_sql.py` must pass (CSV == base SQL). With database access,
+- A heroic dungeon id has its own rows (a heroic run takes its route by the heroic id alone) and they must
+  equal the normal route's rows, apart from the `heroic_only` rows. After a change to a normal route,
+  `tools/heroic_sync.py` copies it to the heroic id in the same pull request (it writes the update pair for
+  the heroic ids); `tools/check_route_sql.py` fails when a heroic route differs.
+- `python3 tools/check_route_sql.py` must pass (CSV == base SQL, heroic routes at parity). With database access,
   `--upgrade-from <rev> --mysql "<cmd>"` also proves that the base SQL of `<rev>` plus the new
   updates equals a fresh install; rollback files are not part of that path.
 - Every file replaces its dungeons' routes in one step (the new rows are staged first, then swapped in
