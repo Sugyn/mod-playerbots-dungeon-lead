@@ -412,6 +412,19 @@ AiPlayerbot.DungeonLead.HeroicRestSeconds = 20
 
 AiPlayerbot.DungeonLead.ConeDodge = 1
 
+#    AiPlayerbot.DungeonLead.EnemyCastTelemetry
+#        Description: Telemetry only: the casts of hostile creatures in a dungeon (a cast time or a channel;
+#                      instant casts are not noted) are counted per fight - started, completed, cancelled by an
+#                      interrupt of a party member (who, with which spell), cancelled by something else
+#                      (a stun, a silence, a knock-back), cancelled by the caster itself, and the caster's death -
+#                      and the completed casts that came shortly before a member's death are marked. One
+#                      `enemy_casts` event is written when a fight ends. No decision depends on it. 0 = off.
+#                      Read at server start.
+#        Range:       0-1
+#        Default:     1
+
+AiPlayerbot.DungeonLead.EnemyCastTelemetry = 1
+
 #    AiPlayerbot.DungeonLead.BossStateFromInstance
 #        Description: 1 = a route boss that the instance's completed-encounter mask credits as done, with
 #                      nothing of it alive, counts as killed, so the party does not walk to and wait for

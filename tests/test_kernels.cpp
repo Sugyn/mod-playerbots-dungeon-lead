@@ -6774,6 +6774,56 @@ void TestBossFightTelemetry()
           "neither record is progress of the session");
 }
 
+void TestEnemyCasts()
+{
+    auto note = [](CastKind k, uint32_t ts, uint32_t entry, uint32_t spell, uint64_t target = 0, CastEnd end = CastEnd::None,
+                   char const* by = "") {
+        CastNote n;
+        n.kind = k;
+        n.ts = ts;
+        n.casterEntry = entry;
+        n.casterGuid = entry * 100;
+        n.spellId = spell;
+        n.targetGuid = target;
+        n.end = end;
+        n.by = by;
+        return n;
+    };
+    Check(CastIsNoted(1500, false) && CastIsNoted(0, true) && !CastIsNoted(0, false), "casts with a cast time and channels are noted, instants are not");
+    std::vector<CastNote> notes;
+    notes.push_back(note(CastKind::Start, 1000, 7, 11));
+    notes.push_back(note(CastKind::Done, 2500, 7, 11, 55));
+    notes.push_back(note(CastKind::Start, 3000, 7, 11));
+    notes.push_back(note(CastKind::Cancel, 3400, 7, 11, 0, CastEnd::Interrupted, "rogue:Kick"));
+    notes.push_back(note(CastKind::Start, 4000, 7, 11));
+    notes.push_back(note(CastKind::Cancel, 4300, 7, 11, 0, CastEnd::Interrupted, "rogue:Kick"));
+    notes.push_back(note(CastKind::Start, 5000, 7, 11));
+    notes.push_back(note(CastKind::Cancel, 5200, 7, 11, 0, CastEnd::Interrupted, "warrior:Pummel"));
+    notes.push_back(note(CastKind::Start, 6000, 8, 22));
+    notes.push_back(note(CastKind::Cancel, 6100, 8, 22, 0, CastEnd::Self));
+    notes.push_back(note(CastKind::Start, 7000, 8, 22));
+    notes.push_back(note(CastKind::Done, 8500, 8, 22, 0));
+    notes.push_back(note(CastKind::Done, 20000, 8, 22, 0));
+    MarkCastsBeforeDeath(notes, 55, 9000);
+    Check(!notes[1].preDeath, "a cast that was aimed at the member but is older than the window is not before the death");
+    MarkCastsBeforeDeath(notes, 55, 5500);
+    Check(notes[1].preDeath, "a completed cast at the member within the window is before its death");
+    MarkCastsBeforeDeath(notes, 66, 9000);
+    Check(notes[11].preDeath && !notes[12].preDeath, "an area cast counts for any member's death, one that came after does not");
+    Check(!notes[2].preDeath && !notes[3].preDeath, "starts and cancels are never marked");
+    std::vector<CastRow> const rows = AggregateCasts(notes);
+    Check(rows.size() == 2 && rows[0].casterEntry == 7 && rows[0].started == 4, "the rows are by caster and spell, the most started first");
+    Check(rows[0].completed == 1 && rows[0].interrupted == 3 && rows[0].by.size() == 2 && rows[0].by[0].first == "rogue:Kick" &&
+              rows[0].by[0].second == 2 && rows[0].by[1].second == 1,
+          "interrupts are counted by who made them and with what");
+    Check(rows[1].started == 2 && rows[1].self == 1 && rows[1].completed == 2 && rows[1].preDeath == 1, "other casts are counted apart");
+    std::vector<CastNote> many;
+    for (uint32_t i = 0; i < 40; ++i)
+        many.push_back(note(CastKind::Start, i, 100 + i, 1));
+    Check(AggregateCasts(many).size() == kCastRowsMax, "the record is bounded");
+    Check(LivenessRepeatEvent("enemy_casts") && !LivenessCountsEvent("enemy_casts"), "the record is no progress of the session");
+}
+
 void TestEvadingUnits()
 {
     // the verdict on a unit
@@ -7596,6 +7646,7 @@ int main()
     TestConeDodge();
     TestBossFightTelemetry();
     TestEvadingUnits();
+    TestEnemyCasts();
     TestLivenessMove();
     TestSkipAfterWipe();
     TestBossState();

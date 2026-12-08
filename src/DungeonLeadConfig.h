@@ -103,6 +103,7 @@ public:
     uint32 dungeonLeadHeroicRestSeconds;
     // A boss's cast frontal cone: 0 = nobody moves for it, 1 = the named spells (DungeonLeadKernel::kNamedCones).
     uint32 dungeonLeadConeDodge;
+    bool dungeonLeadEnemyCastTelemetry;
     bool dungeonLeadBossStateFromInstance;
     uint32 dungeonLeadValidationSimPlayer;
     bool dungeonLeadQueueAutoStart;
@@ -201,6 +202,7 @@ private:
         dungeonLeadHeroicRestSeconds = Bounded("AiPlayerbot.DungeonLead.HeroicRestSeconds", 20, 0, 120);
         dungeonLeadConeDodge = Bounded("AiPlayerbot.DungeonLead.ConeDodge", DungeonLeadKernel::kConeDodgeNamed, 0,
                                        DungeonLeadKernel::kConeDodgeModeMax);
+        dungeonLeadEnemyCastTelemetry = Bounded("AiPlayerbot.DungeonLead.EnemyCastTelemetry", 1, 0, 1) != 0;
         dungeonLeadBossStateFromInstance = Bounded("AiPlayerbot.DungeonLead.BossStateFromInstance", 1, 0, 1) != 0;
         dungeonLeadValidationSimPlayer = Bounded("AiPlayerbot.DungeonLead.ValidationSimPlayer", 0, 0, 2);
         dungeonLeadQueueAutoStart = Bounded("AiPlayerbot.DungeonLead.QueueAutoStart", 0, 0, 1) != 0;

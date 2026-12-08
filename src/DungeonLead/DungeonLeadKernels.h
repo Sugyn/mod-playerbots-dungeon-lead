@@ -1275,7 +1275,7 @@ namespace DungeonLeadKernel
                event == "boss_state" || event == "boss_state_conflict" || event == "unit_evaded" ||
                event == "recovery_clock_restart" || event == "fight_opener" || event == "first_hit" ||
                event == "mark_hold" || event == "boss_open" || event == "boss_fight_sample" || event == "boss_phase" ||
-               event == "fall_rescue" || event == "rest_hold" || event == "cone_dodge";
+               event == "fall_rescue" || event == "rest_hold" || event == "cone_dodge" || event == "enemy_casts";
     }
     // Events that say nothing has moved on do not count as progress: diagnostics, position samples
     // and path decisions of a leader that stands (or re-paths) in place, the player's comings and
@@ -7234,6 +7234,129 @@ namespace DungeonLeadKernel
     {
         memo.tickMs = tickMs;
         memo.verdict = verdict;
+    }
+
+    // ---------------------------------------------------------------------------------------
+    // What the enemies cast in a fight
+    // ---------------------------------------------------------------------------------------
+    // A creature's cast with a cast time (or a channel) in a dungeon is noted when it begins, when it completes
+    // (the spell goes off, a channel starts) and when it is cancelled: by an interrupt of a party member (who, with
+    // which spell), by something else (a stun, a silence, the caster's death), or by the caster itself (it moved,
+    // lost its target, evaded). The notes are kept for the fight and written as one `enemy_casts` event at its end,
+    // with the completed casts that came shortly before a member's death marked. Instant casts are not noted:
+    // nothing can interrupt them and they would be most of the notes.
+    enum class CastKind : uint8_t { Start, Done, Cancel };
+    enum class CastEnd : uint8_t { None, Interrupted, Other, Self, CasterDied };
+
+    constexpr uint32_t kCastNotesMax = 2048;        // per server; the oldest go first
+    constexpr uint32_t kCastNoteMaxAgeMs = 600000;  // notes of a fight that nobody wrote down
+    constexpr uint32_t kCastInterruptMatchMs = 1500;  // an interrupt spell and the cancel it caused
+    constexpr uint32_t kCastBeforeDeathMs = 4500;   // a completed cast this close before a death is "before a death"
+    constexpr uint32_t kCastRowsMax = 12;
+
+    struct CastNote
+    {
+        uint32_t ts = 0;
+        CastKind kind = CastKind::Start;
+        CastEnd end = CastEnd::None;
+        uint32_t casterEntry = 0;
+        uint64_t casterGuid = 0;
+        uint32_t spellId = 0;
+        uint64_t targetGuid = 0;  // the spell's explicit unit target, 0 = none (an area, the caster itself)
+        std::string by;           // "class:spell" of the interrupter, only for Interrupted
+        bool preDeath = false;
+    };
+
+    // A member died at `deathTs`: the completed casts of the last kCastBeforeDeathMs that were aimed at the member,
+    // or at nobody in particular (an area), are marked.
+    inline void MarkCastsBeforeDeath(std::vector<CastNote>& notes, uint64_t memberGuid, uint32_t deathTs)
+    {
+        for (CastNote& n : notes)
+            if (n.kind == CastKind::Done && !n.preDeath && int32_t(deathTs - n.ts) >= 0 &&
+                deathTs - n.ts <= kCastBeforeDeathMs && (n.targetGuid == memberGuid || n.targetGuid == 0))
+                n.preDeath = true;
+    }
+
+    struct CastRow
+    {
+        uint32_t casterEntry = 0;
+        uint32_t spellId = 0;
+        uint32_t started = 0;
+        uint32_t completed = 0;
+        uint32_t interrupted = 0;
+        uint32_t other = 0;
+        uint32_t self = 0;
+        uint32_t died = 0;
+        uint32_t preDeath = 0;
+        std::vector<std::pair<std::string, uint32_t>> by;  // interrupters: "class:spell" and how often
+    };
+
+    inline std::vector<CastRow> AggregateCasts(std::vector<CastNote> const& notes)
+    {
+        std::vector<CastRow> rows;
+        for (CastNote const& n : notes)
+        {
+            auto it = std::find_if(rows.begin(), rows.end(),
+                                   [&](CastRow const& r) { return r.casterEntry == n.casterEntry && r.spellId == n.spellId; });
+            if (it == rows.end())
+            {
+                rows.push_back({});
+                it = rows.end() - 1;
+                it->casterEntry = n.casterEntry;
+                it->spellId = n.spellId;
+            }
+            switch (n.kind)
+            {
+                case CastKind::Start:
+                    ++it->started;
+                    break;
+                case CastKind::Done:
+                    ++it->completed;
+                    it->preDeath += n.preDeath;
+                    break;
+                case CastKind::Cancel:
+                    switch (n.end)
+                    {
+                        case CastEnd::Interrupted:
+                        {
+                            ++it->interrupted;
+                            auto b = std::find_if(it->by.begin(), it->by.end(), [&](auto const& e) { return e.first == n.by; });
+                            if (b == it->by.end())
+                                it->by.push_back({n.by, 1});
+                            else
+                                ++b->second;
+                            break;
+                        }
+                        case CastEnd::Other:      ++it->other; break;
+                        case CastEnd::Self:       ++it->self; break;
+                        case CastEnd::CasterDied: ++it->died; break;
+                        case CastEnd::None:       break;
+                    }
+                    break;
+            }
+        }
+        std::stable_sort(rows.begin(), rows.end(), [](CastRow const& a, CastRow const& b) {
+            return a.started != b.started ? a.started > b.started : a.completed > b.completed;
+        });
+        if (rows.size() > kCastRowsMax)
+            rows.resize(kCastRowsMax);
+        return rows;
+    }
+
+    // What counts as a note: a cast that takes time, or a channel.
+    inline bool CastIsNoted(int32_t castTimeMs, bool channeled) { return castTimeMs > 0 || channeled; }
+
+    inline char const* ToString(CastEnd e)
+    {
+        switch (e)
+        {
+            case CastEnd::None:        return "none";
+            case CastEnd::Interrupted: return "interrupted";
+            case CastEnd::Other:       return "other";
+            case CastEnd::Self:        return "self";
+            case CastEnd::CasterDied:  return "caster_died";
+        }
+        return "none";
     }
 }
 
