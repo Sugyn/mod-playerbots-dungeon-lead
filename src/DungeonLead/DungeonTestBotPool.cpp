@@ -184,11 +184,15 @@ namespace
     // gives a class (the factory teaches every other spell of the pull tools: Icy Touch, Hand of
     // Reckoning and Faerie Fire (Feral) from the trainers, the shoot spells with the weapon skills).
     constexpr uint32 kDeathGrip = 49576;
+    constexpr uint32 kBearForm = 5487;
+    constexpr uint32 kCatForm = 768;
+    constexpr uint32 kThickHide = 16931;  // rank 3, the aura of Thick Hide 3/3
 
     // The ranged pull tool of a tank, mod-playerbots' "pull" of its class (Ai/Class/*/Strategy/
     // *PullStrategy.cpp): a warrior a ranged weapon with its ammunition (or Heroic Throw at 80), a
     // paladin Hand of Reckoning (Avenger's Shield from its talent row is the first choice where known),
-    // a druid Faerie Fire (Feral), a death knight Death Grip. Empty when the tank has it, else what is missing.
+    // a druid Faerie Fire (Feral) (Growl below level 18), a death knight Death Grip. Empty when the tank has
+    // it, else what is missing.
     std::string PullToolMissing(Player* bot, PlayerbotAI* botAI)
     {
         switch (bot->getClass())
@@ -206,7 +210,13 @@ namespace
             case CLASS_PALADIN:
                 return botAI->HasSpell("hand of reckoning") ? std::string() : "Hand of Reckoning";
             case CLASS_DRUID:
-                return botAI->HasSpell("faerie fire (feral)") ? std::string() : "Faerie Fire (Feral)";
+                // Faerie Fire (Feral) from level 18; below it the bear has Growl (the controller sends it in with
+                // the attack order, DungeonLeadKernel::BearPullsByAttack) - and both need a bear form
+                if (!bot->HasSpell(kBearForm))
+                    return "Bear Form";
+                if (botAI->HasSpell("faerie fire (feral)"))
+                    return std::string();
+                return bot->GetLevel() < 18 && botAI->HasSpell("growl") ? std::string() : "Faerie Fire (Feral)";
             case CLASS_DEATH_KNIGHT:
                 return botAI->HasSpell("death grip") ? std::string() : "Death Grip";
             default:
@@ -265,13 +275,24 @@ namespace
 
         if (lease.partySeat)
         {
+            // a Feral druid is a bear by what AiFactory makes of it, not by IsTank (which needs the form or Thick Hide)
+            bool const tanking = bot->getClass() == CLASS_DRUID
+                                     ? DungeonLeadKernel::DruidBears(bot->HasSpell(kCatForm), bot->HasAura(kThickHide))
+                                     : PlayerbotAI::IsTank(bot, /*bySpec*/ true);
             if (lease.specNo != DungeonLeadKernel::kKeepSpec &&
-                !DungeonLeadKernel::SeatSpecMet(bot->getClass(), lease.specNo, AiFactory::GetPlayerSpecTab(bot),
-                                                PlayerbotAI::IsTank(bot, /*bySpec*/ true)))
+                !DungeonLeadKernel::SeatSpecMet(bot->getClass(), lease.specNo, AiFactory::GetPlayerSpecTab(bot), tanking))
             {
                 LOG_INFO("playerbots.dungeonlead", "[DungeonLead][TestBotPool] {} seat ({}): spec set to premade {}",
                          bot->GetName(), RoleName(role), lease.specNo);
-                PlayerbotFactory::InitTalentsBySpecNo(bot, lease.specNo, /*reset*/ true);
+                std::string const link = bot->getClass() == CLASS_DRUID && lease.specNo == 1
+                                             ? DungeonLeadKernel::BearTalentLink(bot->GetLevel())
+                                             : std::string();
+                if (!link.empty())
+                    // level 20 and 21: the premade build has no Thick Hide 3/3 yet, and without it the bear is a cat
+                    PlayerbotFactory::InitTalentsByParsedSpecLink(
+                        bot, PlayerbotAIConfig::ParseTempTalentsOrder(bot->getClass(), link), /*reset*/ true);
+                else
+                    PlayerbotFactory::InitTalentsBySpecNo(bot, lease.specNo, /*reset*/ true);
                 FitOutForSpec(factory, bot);
             }
             if (bot->getClass() == CLASS_DEATH_KNIGHT && !bot->HasSpell(kDeathGrip))
@@ -315,7 +336,12 @@ namespace
     // (hunter, mage, rogue, warlock) is judged as a damage dealer of the legacy party is.
     bool VerifySeatReady(Player* bot, PlayerbotAI* botAI, TestBotLease const& lease)
     {
-        bool const tank = PlayerbotAI::IsTank(bot, /*bySpec*/ true);
+        // a bear tanks by the strategy mod-playerbots gave it (its pull is that strategy's), which is final here
+        // (PrepareProfile reset the strategies last); IsTank by spec wants the form or Thick Hide
+        bool const tank = bot->getClass() == CLASS_DRUID
+                              ? AiFactory::GetPlayerSpecTab(bot) == 1 && botAI->HasStrategy("bear", BOT_STATE_COMBAT) &&
+                                    PlayerbotAI::IsTank(bot)
+                              : PlayerbotAI::IsTank(bot, /*bySpec*/ true);
         bool const healer = PlayerbotAI::IsHeal(bot, /*bySpec*/ true);
         if (lease.role == DungeonLead::TestBotRole::Tank)
         {

@@ -4076,7 +4076,8 @@ namespace
         // levels
         Check(PartyUsableAt(1, 15) && PartyUsableAt(4, 15), "P1 and P4 at level 15");
         Check(!PartyUsableAt(2, 15) && PartyUsableAt(2, 16), "P2: Hand of Reckoning from 16");
-        Check(!PartyUsableAt(3, 21) && PartyUsableAt(3, 22), "P3: the bear is a tank from 22");
+        Check(!PartyUsableAt(3, 15) && PartyUsableAt(3, 16) && PartyUsableAt(3, 20) && PartyUsableAt(3, 21),
+              "P3: the bear tanks from 16, through 20 and 21 too");
         Check(!PartyUsableAt(5, 54) && PartyUsableAt(5, 55), "P5: death knights from 55");
 
         // rotation: 16 passes give every usable slot the same number of runs, whatever the dungeon
@@ -4093,9 +4094,12 @@ namespace
         {
             int count[kPartyMax + 1] = {};
             for (uint32_t pass = 1; pass <= 16; ++pass)
-                ++count[PartyForRun(four, 19, pass, 5)];
-            Check(count[3] == 0 && count[1] + count[2] + count[4] == 16 && count[1] >= 5 && count[2] >= 5 && count[4] >= 5,
-                  "level 19: P3 is out, P1, P2 and P4 take 5 or 6 each");
+                ++count[PartyForRun(four, 15, pass, 5)];
+            Check(count[2] == 0 && count[3] == 0 && count[1] == 8 && count[4] == 8, "level 15: P2 and P3 are out, P1 and P4 take 8 each");
+            int at16[kPartyMax + 1] = {};
+            for (uint32_t pass = 1; pass <= 16; ++pass)
+                ++at16[PartyForRun(four, 16, pass, 5)];
+            Check(at16[1] == 4 && at16[2] == 4 && at16[3] == 4 && at16[4] == 4, "level 16: the four parties take four runs each");
         }
         // P5 takes the place of P4 where death knights exist, and only there
         std::vector<PartySlot> const withDk = ParsePartySet("1 2 3 4/5");
@@ -4136,6 +4140,22 @@ namespace
         Check(SeatSpecMet(11, 1, 1, true) && !SeatSpecMet(11, 1, 1, false), "a Feral druid is a bear only as a tank");
         Check(!SeatSpecMet(11, 1, 2, false) && SeatSpecMet(11, 2, 2, false), "druid Restoration by tab");
         Check(SeatSpecMet(3, kKeepSpec, 1, false), "a seat that keeps the randomizer's spec is always met");
+
+        // a Feral druid is a bear unless it knows Cat Form without Thick Hide, and at 20 and 21 gets its talents from a link
+        Check(DruidBears(false, false) && DruidBears(false, true) && DruidBears(true, true) && !DruidBears(true, false),
+              "a Feral druid plays the cat from level 20 unless it has Thick Hide");
+        Check(BearTalentLink(19).empty() && BearTalentLink(22).empty() && BearTalentLink(80).empty(),
+              "the premade build is the bear's below 20 and from 22");
+        for (uint32_t level : {20u, 21u})
+        {
+            std::string const link = BearTalentLink(level);
+            // "-" then the Feral tab's digits: Ferocity, Feral Aggression, Feral Instinct, Savage Fury, Thick Hide
+            uint32_t points = 0;
+            for (char c : link.substr(1))
+                points += uint32_t(c - '0');
+            Check(link.size() == 6 && link[0] == '-' && points == level - 9, "the link spends all the points of the level");
+            Check(link[1] == '5' && link[5] == '3', "Ferocity 5 opens the row of Thick Hide 3/3");
+        }
     }
 
     void TestBearPull()

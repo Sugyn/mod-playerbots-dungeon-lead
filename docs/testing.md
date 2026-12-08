@@ -54,7 +54,7 @@ faction, at the level of the dungeon finder entry:
 |---|---|---|---|---|
 | P1 | warrior (Protection) | priest (Holy) | warrior (Arms), mage, rogue | - |
 | P2 | paladin (Protection) | shaman (Restoration) | hunter, warlock, warrior (Fury) | 16: Hand of Reckoning |
-| P3 | druid (bear) | paladin (Holy) | druid (Balance), rogue, priest (Shadow) | 22: a bear tanks by Thick Hide |
+| P3 | druid (bear) | paladin (Holy) | druid (Balance), rogue, priest (Shadow) | 16: the lowest level of the campaigns; the bear is a bear to mod-playerbots (no Cat Form below 20, Thick Hide 3/3 at 20 and 21 by a talent link) |
 | P4 | warrior (Protection) | druid (Restoration) | paladin (Retribution), shaman (Enhancement), warrior (Arms) | - |
 | P5 | death knight (Blood) | shaman (Restoration) | hunter, mage, death knight (Unholy) | 55: death knights start there |
 
@@ -62,9 +62,9 @@ A slot of the set is a party number, or `a/b` for party b where it can be formed
 party of a run is a function of the run: the slots that can be formed at the dungeon's level are taken
 in turn by the run's pass number, shifted by the dungeon's place in the campaign's list. With
 `ValidationRepeat` 16 and `"1 2 3 4"` every party has four runs of every dungeon, in whatever order the
-runs end, and a run that is tried again once keeps its party. Where a party cannot be formed (P3
-below level 22, say) the others share its turns, so a dungeon of level 19 has 5 or 6 runs each of
-P1, P2 and P4. `"1 2 3 4/5"` puts P5 in the place of P4 from level 55 (the turns of that dungeon are
+runs end, and a run that is tried again once keeps its party. Where a party cannot be formed (P2 and P3
+below level 16, say) the others share its turns, so a dungeon of level 15 has 8 runs each of P1 and
+P4. `"1 2 3 4/5"` puts P5 in the place of P4 from level 55 (the turns of that dungeon are
 then P1, P2, P3 and P5, four runs each).
 
 Every seat names its premade spec (the class's `Playerbots.PremadeSpecLink` index); the bot is set to
@@ -74,8 +74,10 @@ warlock's soul shards are the factory's. `ValidationDpsSpec` does not apply to a
 Every tank has a ranged pull tool, the one mod-playerbots' own pull uses for its class: a warrior a
 ranged weapon with ammunition (Heroic Throw from level 80), a paladin Avenger's Shield or Hand of
 Reckoning, a druid Faerie Fire (Feral), a death knight Death Grip or Icy Touch; a tank without it is
-not used. All five roles of a party are taken from the pool's characters of the class and faction
-(Alliance shamans are draenei, Horde paladins blood elves, druids night elves or tauren).
+not used. A bear under level 18 has no Faerie Fire (Feral) yet and so no ranged pull: it needs Growl
+and is sent in with the attack order, as a bear of that level would be. All five roles of a party are
+taken from the pool's characters of the class and faction (Alliance shamans are draenei, Horde
+paladins blood elves, druids night elves or tauren).
 
 The party is recorded as `P1`-`P5`: in the `scenario_id` of every event (`lfg<id>-lvl<level>-p2-bot5-lfg-target-level`),
 in `party_id` of the `start` and `party_roster` events and of the campaign's `run_result` and

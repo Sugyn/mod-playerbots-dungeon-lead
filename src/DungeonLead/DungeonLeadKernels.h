@@ -6887,10 +6887,12 @@ namespace DungeonLeadKernel
     }
 
     // The lowest level a party can be formed at: a seat's spec or pull tool does not exist below it.
-    // P2: a Protection paladin has Righteous Fury and Hand of Reckoning from 16. P3: a bear is a tank
-    // by Thick Hide (3 points, level 22 in the premade build) - a Feral druid without it plays the cat
-    // from level 20. P5: death knights start at 55.
-    constexpr uint32_t kPartyMinLevel[kPartyMax + 1] = {0, 0, 16, 22, 0, 55};
+    // P2: a Protection paladin has Righteous Fury and Hand of Reckoning from 16. P3: the bear is learned
+    // at 10, and 16 is the lowest level a dungeon of the campaigns is run at; below level 20 there is no
+    // cat form and a Feral druid is a bear for mod-playerbots, at 20 and 21 the talents are set so that
+    // Thick Hide keeps it one (BearTalentLink), from 22 the premade build has it. P5: death knights
+    // start at 55.
+    constexpr uint32_t kPartyMinLevel[kPartyMax + 1] = {0, 0, 16, 16, 0, 55};
 
     inline bool PartyUsableAt(int party, uint32_t level)
     {
@@ -6983,7 +6985,7 @@ namespace DungeonLeadKernel
 
     // Whether a bot whose spec points are mostly in `tab` already has the seat's spec, so the spec is
     // not set again (and the gear for it not made again). The bear and the cat share the Feral tab:
-    // the bear needs its tank state (PlayerbotAI::IsTank with bySpec).
+    // the bear needs to be one (DruidBears), the other seats to be a tank (PlayerbotAI::IsTank with bySpec).
     inline bool SeatSpecMet(uint8_t classId, int specNo, int tab, bool tanking)
     {
         if (specNo < 0)
@@ -6991,6 +6993,27 @@ namespace DungeonLeadKernel
         if (classId == 11 && specNo == 1)  // druid bear
             return tab == 1 && tanking;
         return tab == specNo;
+    }
+
+    // Whether mod-playerbots makes a Feral druid a bear (AiFactory::AddDefaultCombatStrategies): it plays the cat
+    // when it knows Cat Form (level 20) and has not got Thick Hide 3/3 (aura 16931), the bear otherwise.
+    inline bool DruidBears(bool knowsCatForm, bool hasThickHide)
+    {
+        return !knowsCatForm || hasThickHide;
+    }
+
+    // Thick Hide 3/3 (Feral tab, row 1, column 2, behind five points in the tab) comes at 13 talent points (level
+    // 22) in the premade bear build. At 20 and 21 (11 and 12 points) the build is set from this link instead:
+    // Ferocity 5, Feral Instinct 3, (Savage Fury 1 at 21), Thick Hide 3, in PlayerbotAIConfig::
+    // ParseTempTalentsOrder's order, the Feral tab sorted by row and column (Ferocity, Feral Aggression, Feral
+    // Instinct, Savage Fury, Thick Hide, ...). Empty where the premade build does it.
+    inline std::string BearTalentLink(uint32_t level)
+    {
+        if (level == 20)
+            return "-50303";
+        if (level == 21)
+            return "-50313";
+        return std::string();
     }
 
     // A damage dealer that is ready: neither a tank nor a healer by its spec.
