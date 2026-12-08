@@ -1275,7 +1275,7 @@ namespace DungeonLeadKernel
                event == "boss_state" || event == "boss_state_conflict" || event == "unit_evaded" ||
                event == "recovery_clock_restart" || event == "fight_opener" || event == "first_hit" ||
                event == "mark_hold" || event == "boss_open" || event == "boss_fight_sample" || event == "boss_phase" ||
-               event == "fall_rescue" || event == "rest_hold";
+               event == "fall_rescue" || event == "rest_hold" || event == "cone_dodge";
     }
     // Events that say nothing has moved on do not count as progress: diagnostics, position samples
     // and path decisions of a leader that stands (or re-paths) in place, the player's comings and
@@ -2367,6 +2367,304 @@ namespace DungeonLeadKernel
         if (paused || next == LeadState::WipeRecovery || next == LeadState::Completing)
             return "other";
         return needsRest ? "limit" : "rested";
+    }
+
+    // ---------------------------------------------------------------------------------------
+    // A boss's cast frontal cone: members leave it for the cast
+    // ---------------------------------------------------------------------------------------
+    //
+    // Utgarde Keep's Ingvar casts Smash (his second form Dark Smash) at a cone in front of him: a
+    // 3.75 s cast, the damage is taken when it ends, and he is rooted and cannot turn meanwhile
+    // (boss_ingvar_the_plunderer.cpp). The core picks a cast's targets when the cast ends
+    // (Spell::SelectImplicitConeTargets), so a member who is out of the cone by then takes nothing;
+    // a cone target sees the caster's own radius too: whoever stands within MIN_MELEE_REACH (2 yd)
+    // of the caster is hit at any angle (WorldObjectSpellConeTargetCheck, IsWithinBoundaryRadius).
+    // The zone below is that cone and that ring with a margin, because the angle of the core's own
+    // table is narrower than where members died in the telemetry (the whole 60 degrees of its
+    // `front` sector) and positions are read between two ticks.
+    //
+    // Which casts: the named spells below, on the maps they are cast on, and nothing else. The game
+    // side asks for the map first and looks for a caster only on such a map, so a dungeon without
+    // such a cast costs a comparison. The decisions are functions of the cast's geometry, the
+    // member's position and state and the time left; the game side reads the cast from the creature
+    // and moves the member (DungeonConeDodge).
+
+    // AiPlayerbot.DungeonLead.ConeDodge
+    constexpr uint32_t kConeDodgeOff = 0;    // nobody moves for a cast
+    constexpr uint32_t kConeDodgeNamed = 1;  // the named spells below
+    constexpr uint32_t kConeDodgeModeMax = kConeDodgeNamed;
+
+    // The named casts: Smash and Dark Smash of Ingvar the Plunderer, normal and heroic, in Utgarde Keep.
+    struct NamedCone
+    {
+        uint32_t spellId;
+        uint32_t mapId;
+    };
+    constexpr NamedCone kNamedCones[] = {{42669, 574}, {59706, 574}, {42723, 574}, {59709, 574}};
+
+    inline bool IsNamedConeSpell(uint32_t spellId)
+    {
+        for (NamedCone const& n : kNamedCones)
+            if (n.spellId == spellId)
+                return true;
+        return false;
+    }
+
+    // Whether a named cast can happen on the map at all (the cheap question that comes first).
+    inline bool ConeMapHasNamedCast(uint32_t mapId)
+    {
+        for (NamedCone const& n : kNamedCones)
+            if (n.mapId == mapId)
+                return true;
+        return false;
+    }
+
+    inline bool ConeCastApplies(uint32_t mode, uint32_t mapId, uint32_t spellId)
+    {
+        if (mode == kConeDodgeOff)
+            return false;
+        for (NamedCone const& n : kNamedCones)
+            if (n.spellId == spellId && n.mapId == mapId)
+                return true;
+        return false;
+    }
+
+    constexpr uint32_t kConeMinLeftMs = 400;   // less than this is left of the cast: walking cannot help
+
+    // The cone's full angle the core uses for a cone target (Spell::SelectImplicitConeTargets): the
+    // spell_cone table's row when there is one (`tableDegrees` > 0), else the target type's own.
+    inline float ConeDegreesFor(uint32_t targetType, int tableDegrees)
+    {
+        if (tableDegrees != 0)
+            return float(tableDegrees < 0 ? -tableDegrees : tableDegrees);
+        switch (targetType)
+        {
+            case 24:  return 24.0f;   // TARGET_UNIT_CONE_ENEMY_24
+            case 54:  return 54.0f;   // TARGET_UNIT_CONE_ENEMY_54
+            case 104: return 104.0f;  // TARGET_UNIT_CONE_ENEMY_104
+            default:  return 60.0f;
+        }
+    }
+
+    constexpr float kConeLeewayYd = 3.0f;      // margin around the spell's radius
+    constexpr float kConeRingYd = 3.0f;        // a target within 2 yd of the caster is hit at any angle; 1 yd of margin
+    constexpr float kConeMarginDeg = 30.0f;    // added to the half angle
+    constexpr float kConeMinHalfDeg = 60.0f;   // the telemetry's `front` sector
+    constexpr float kConeSideStepDeg = 15.0f;  // beyond the zone's edge, where a member waits out the cast
+    constexpr float kConeMinStandYd = 4.0f;    // from the caster: outside the ring, inside melee range of a large boss
+    constexpr float kConeHoldNearYd = 8.0f;    // a member this much beyond the zone's radius still holds its place
+
+    struct ConeZone
+    {
+        float x = 0.0f;
+        float y = 0.0f;
+        float facing = 0.0f;   // radians, the caster's orientation
+        float radius = 0.0f;   // yards, the spell's radius with the leeway
+        float halfDeg = 60.0f;
+    };
+
+    inline ConeZone MakeConeZone(float x, float y, float facing, float spellRadiusYd, float coneDeg)
+    {
+        ConeZone z;
+        z.x = x;
+        z.y = y;
+        z.facing = facing;
+        z.radius = spellRadiusYd + kConeLeewayYd;
+        z.halfDeg = std::min(180.0f, std::max(coneDeg * 0.5f + kConeMarginDeg, kConeMinHalfDeg));
+        return z;
+    }
+
+    // The angle in degrees from the caster's facing to the point (-180..180, positive to its left).
+    inline float ConeAngleDeg(ConeZone const& z, float px, float py)
+    {
+        constexpr float kPi = 3.14159265358979f;
+        float a = (std::atan2(py - z.y, px - z.x) - z.facing) * (180.0f / kPi);
+        while (a > 180.0f)
+            a -= 360.0f;
+        while (a < -180.0f)
+            a += 360.0f;
+        return a;
+    }
+
+    inline float ConeDistance(ConeZone const& z, float px, float py)
+    {
+        return std::hypot(px - z.x, py - z.y);
+    }
+
+    inline bool InConeZone(ConeZone const& z, float px, float py)
+    {
+        float const d = ConeDistance(z, px, py);
+        if (d < kConeRingYd)
+            return true;
+        if (d > z.radius)
+            return false;
+        return std::fabs(ConeAngleDeg(z, px, py)) <= z.halfDeg;
+    }
+
+    struct ConePoint
+    {
+        float x = 0.0f;
+        float y = 0.0f;
+    };
+
+    // Where a member in the zone can wait out the cast, nearest first: at its own distance from the
+    // caster (not inside the ring, not beyond the radius) on the left or right of the zone, then
+    // farther around behind it. Every point is outside the zone; whether the way to it is open is the
+    // game side's to say.
+    inline std::vector<ConePoint> ConeDodgeCandidates(ConeZone const& z, float px, float py)
+    {
+        constexpr float kPi = 3.14159265358979f;
+        float const own = ConeDistance(z, px, py);
+        float const hi = std::max(kConeMinStandYd, z.radius);
+        float const r = std::min(hi, std::max(kConeMinStandYd, own));
+        float const edge = z.halfDeg + kConeSideStepDeg;
+        std::vector<ConePoint> out;
+        for (float step : {0.0f, 35.0f, 70.0f})
+        {
+            float const a = std::min(180.0f, edge + step);
+            for (float sign : {1.0f, -1.0f})
+            {
+                float const rad = z.facing + sign * a * (kPi / 180.0f);
+                ConePoint p;
+                p.x = z.x + std::cos(rad) * r;
+                p.y = z.y + std::sin(rad) * r;
+                if (!InConeZone(z, p.x, p.y))
+                    out.push_back(p);
+                if (a >= 180.0f)
+                    break;
+            }
+        }
+        std::stable_sort(out.begin(), out.end(), [&](ConePoint const& a, ConePoint const& b) {
+            float const da = (a.x - px) * (a.x - px) + (a.y - py) * (a.y - py);
+            float const db = (b.x - px) * (b.x - px) + (b.y - py) * (b.y - py);
+            return da < db;
+        });
+        return out;
+    }
+
+    enum class ConeStep : uint8_t
+    {
+        Nothing,  // not a cast the member has to do anything about
+        Leave,    // in the zone and able to get out: move
+        Hold,     // out of the zone: no other movement for the cast
+    };
+
+    // A member that was sent and is still in the zone, or that no open way out was found for, is
+    // given up: from then on the dodge neither moves it nor holds it (it is the class AI's again). A
+    // member still walking after its last order (slowed, or with a long way) is not.
+    constexpr uint8_t kConeMaxMoves = 3;       // walk orders per member and cast
+    constexpr uint32_t kConeMoveRepeatMs = 600;  // a walk order is repeated no sooner than this
+    constexpr uint8_t kConeMaxSearches = 2;    // searches for an open spot that found none
+
+    inline bool ConeGivenUp(uint8_t moves, uint32_t msSinceMove, uint8_t failedSearches, bool moving)
+    {
+        return failedSearches >= kConeMaxSearches || (moves >= kConeMaxMoves && msSinceMove >= kConeMoveRepeatMs && !moving);
+    }
+
+    struct ConeFacts
+    {
+        bool applies = false;   // ConeCastApplies
+        bool alive = false;
+        bool canMove = false;   // free to walk: not rooted, stunned, feared, charmed, in a vehicle, jumping, charging
+        bool inZone = false;
+        bool givenUp = false;   // ConeGivenUp
+        float distToCaster = 0.0f;
+        float radius = 0.0f;    // ConeZone::radius
+        uint32_t leftMs = 0;    // of the cast
+    };
+
+    inline ConeStep DecideConeStep(ConeFacts const& f)
+    {
+        if (!f.applies || !f.alive || f.leftMs == 0)
+            return ConeStep::Nothing;
+        if (!f.inZone)
+            return f.distToCaster <= f.radius + kConeHoldNearYd ? ConeStep::Hold : ConeStep::Nothing;
+        if (!f.canMove || f.givenUp || f.leftMs < kConeMinLeftMs)
+            return ConeStep::Nothing;
+        return ConeStep::Leave;
+    }
+
+    // What the member's own tick does when the step is to leave: a channel is ended first (the walk
+    // order of a channelling caster is held up by the channel and would count as sent), a cast that
+    // is still being prepared never reaches the tick (the engine waits for it), see
+    // ConeInterruptsAtPrepare.
+    enum class ConeAct : uint8_t
+    {
+        None,
+        Walk,
+        InterruptAndWalk,
+    };
+
+    inline ConeAct DecideConeAct(ConeFacts const& f, bool channelling)
+    {
+        if (DecideConeStep(f) != ConeStep::Leave)
+            return ConeAct::None;
+        return channelling ? ConeAct::InterruptAndWalk : ConeAct::Walk;
+    }
+
+    // At the moment the boss starts its cast: a member in the zone, able to walk, that is in the
+    // middle of a cast or a channel has it stopped, so that its next tick reaches the engine.
+    inline bool ConeInterruptsAtPrepare(ConeFacts const& f, bool casting)
+    {
+        return casting && DecideConeStep(f) == ConeStep::Leave;
+    }
+
+    // Actions the engine may pick for a member that the dodge keeps from it, by what they are: the
+    // upstream dodge for this boss, any movement, a jump or charge to the target, a spell with a cast time.
+    struct ConeActionKind
+    {
+        bool upstreamDodge = false;
+        bool movement = false;
+        bool gapCloser = false;
+        bool timedCast = false;
+    };
+
+    // Names of the actions of mod-playerbots that close the distance to the target in a jump or charge (a
+    // melee member holding outside the ring would be put back at the boss).
+    inline bool IsGapCloserAction(std::string const& name)
+    {
+        return name == "charge" || name == "intercept" || name == "feral charge" || name == "feral charge - bear" ||
+               name == "feral charge - cat" || name == "demon charge" || name == "shadowstep" || name == "killing spree" ||
+               name == "heroic leap";
+    }
+
+    // mod-playerbots' own Utgarde Keep tank dodge, which ends 2 yd behind the boss, on the ring's edge.
+    inline bool IsUpstreamConeDodge(std::string const& name)
+    {
+        return name == "ingvar dodge smash" || name == "ingvar smash return";
+    }
+
+    // Whether the multiplier keeps an action from a member (value 0). Nothing is kept from a member the
+    // dodge has given up, and nothing at all when the cast is no concern of the dodge's.
+    inline bool ConeBlocksAction(ConeFacts const& f, ConeActionKind const& k, bool moving)
+    {
+        if (!f.applies || (f.givenUp && f.inZone))
+            return false;
+        if (k.upstreamDodge)
+            return true;
+        ConeStep const step = DecideConeStep(f);
+        if (step == ConeStep::Nothing)
+            return false;
+        if (k.movement || k.gapCloser)
+            return true;
+        return k.timedCast && (step == ConeStep::Leave || moving);
+    }
+
+    // How a member stood to a cast, for its record, judged when the cast ends from where it was
+    // first seen and where it was last seen: `clear` (not in the zone at either sight), `entered`
+    // (out of it at the first sight, in it at the last), `out` (in it when the cast began, out of it
+    // at the end), `in_zone` (still in it at the end after a walk was ordered), `no_spot` (in it, and
+    // no walk was ordered: no free way out, too little time, or not able to walk), `died` (not alive
+    // at the end).
+    inline char const* ConeOutcome(bool inZoneAtStart, bool inZoneAtEnd, bool alive, bool tried)
+    {
+        if (!alive)
+            return "died";
+        if (!inZoneAtStart)
+            return inZoneAtEnd ? "entered" : "clear";
+        if (!inZoneAtEnd)
+            return "out";
+        return tried ? "in_zone" : "no_spot";
     }
 
     // ---------------------------------------------------------------------------------------
@@ -5959,6 +6257,15 @@ namespace DungeonLeadKernel
     {
         if (keep)
             owned.push_back({"avoid aoe", true});
+        return owned;
+    }
+
+    // The combat strategy that moves a member out of a boss's cast cone (DungeonConeDodge): on every
+    // party bot of a session when ConeDodge is not 0, never otherwise.
+    inline std::vector<OwnedStrategy> WithConeDodge(std::vector<OwnedStrategy> owned, uint32_t mode)
+    {
+        if (mode != kConeDodgeOff)
+            owned.push_back({"dungeon lead dodge", true});
         return owned;
     }
 
