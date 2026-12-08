@@ -120,9 +120,16 @@ namespace DungeonLead
     // asked permission, nothing to tell).
     // Returns true when the session was accepted: Active right away if `bot` already leads the
     // group, otherwise Starting until GuardActiveSessions() confirms the leadership transfer (or
-    // gives up on it). False only when the bot or another member already has a session.
+    // gives up on it). False only when the bot or another member already has a session, or when a
+    // requested dungeon difficulty is not the one the instance runs on (see below).
+    // `requestedLfgId` / `expectedDifficulty`: a directly formed test party names the dungeon finder
+    // entry it was formed for and the difficulty that entry stands for
+    // (DungeonLeadKernel::ExpectedDungeonDifficulty). The route is then the one of that entry, and a
+    // session whose instance runs on another difficulty is ended at once as failed
+    // (difficulty_mismatch) instead of running the wrong mode. 0 / kNoExpectedDifficulty = none asked.
     bool StartSession(PlayerbotAI* botAI, Group* group, DungeonLeadSessionOrigin origin, Player* master,
-                       bool testMode = false);
+                       bool testMode = false, uint32 requestedLfgId = 0,
+                       int expectedDifficulty = DungeonLeadKernel::kNoExpectedDifficulty);
     // The chat shortcuts run in the leader's own AI tick (a map update thread). A session changes
     // the strategies, formations and marks of several bots and the group, which is the world thread's
     // work: these hand the request over; RunDeferredRequests() carries it out. The facts are decided

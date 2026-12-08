@@ -2186,6 +2186,42 @@ namespace
         Check(DecideAssembly(party, 180000, 30.0f, 180000) == AssemblyStep::Abort, "never assembled -> abort, not a partial start");
         Check(DecideAssembly({}, 0, 30.0f, 180000) == AssemblyStep::Wait, "no members -> never a start");
     }
+
+    void TestDungeonDifficulty()
+    {
+        // which difficulty a dungeon finder entry stands for: lfg 136 Hellfire Ramparts (type 1, difficulty 0),
+        // lfg 188 its heroic (type 5, difficulty 1), lfg 242 Utgarde Keep heroic (type 5, difficulty 1)
+        Check(ExpectedDungeonDifficulty(1, 0) == 0, "a normal dungeon entry asks for normal");
+        Check(ExpectedDungeonDifficulty(5, 1) == 1, "a heroic dungeon entry asks for heroic");
+        Check(ExpectedDungeonDifficulty(1, 1) == 1, "a dungeon entry with the heroic field asks for heroic");
+        Check(ExpectedDungeonDifficulty(5, 0) == 0, "the difficulty field decides, not the type alone");
+        Check(ExpectedDungeonDifficulty(2, 1) == kNoExpectedDifficulty, "a raid entry's field is a raid difficulty: nothing asked");
+        Check(ExpectedDungeonDifficulty(6, 1) == kNoExpectedDifficulty, "a random entry asks for nothing");
+        Check(ExpectedDungeonDifficulty(4, 0) == kNoExpectedDifficulty, "a zone entry asks for nothing");
+        Check(ExpectedDungeonDifficulty(0, 0) == kNoExpectedDifficulty, "no type asks for nothing");
+        Check(ExpectedDungeonDifficulty(5, 2) == kNoExpectedDifficulty, "a field outside normal and heroic asks for nothing");
+
+        // verify or fail
+        Check(VerifyDungeonDifficulty(1, 1) == DifficultyVerdict::Match, "a heroic instance for a heroic request matches");
+        Check(VerifyDungeonDifficulty(0, 0) == DifficultyVerdict::Match, "a normal instance for a normal request matches");
+        Check(VerifyDungeonDifficulty(1, 0) == DifficultyVerdict::Mismatch,
+              "a normal instance for a heroic request ends the run, it is never labelled heroic");
+        Check(VerifyDungeonDifficulty(0, 1) == DifficultyVerdict::Mismatch, "a heroic instance for a normal request ends the run");
+        Check(VerifyDungeonDifficulty(kNoExpectedDifficulty, 0) == DifficultyVerdict::NotRequested, "nothing asked: not checked");
+        Check(VerifyDungeonDifficulty(kNoExpectedDifficulty, 1) == DifficultyVerdict::NotRequested,
+              "nothing asked: a heroic instance is not checked either");
+        Check(VerifyDungeonDifficulty(1, 2) == DifficultyVerdict::Mismatch, "an epic instance is no heroic one");
+
+        // the end to end of the two: a heroic id on an instance that came up normal fails
+        Check(VerifyDungeonDifficulty(ExpectedDungeonDifficulty(5, 1), 0) == DifficultyVerdict::Mismatch,
+              "lfg 188 in a normal instance: mismatch");
+        Check(VerifyDungeonDifficulty(ExpectedDungeonDifficulty(5, 1), 1) == DifficultyVerdict::Match, "lfg 188 in a heroic instance: match");
+        Check(VerifyDungeonDifficulty(ExpectedDungeonDifficulty(1, 0), 0) == DifficultyVerdict::Match, "lfg 136 in a normal instance: match");
+
+        Check(std::string(DungeonDifficultyName(0)) == "normal" && std::string(DungeonDifficultyName(1)) == "heroic" &&
+                  std::string(DungeonDifficultyName(2)) == "other",
+              "difficulty names");
+    }
 }
 
 namespace
@@ -7192,6 +7228,7 @@ int main()
     TestStragglerLimits();
     TestCheckpoint();
     TestAssembly();
+    TestDungeonDifficulty();
     TestTelemetryBuffer();
     TestSinkHealth();
     TestTelemetryV2();

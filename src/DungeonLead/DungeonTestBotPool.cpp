@@ -8,6 +8,7 @@
 
 #include "DungeonTestBotPool.h"
 #include "AiFactory.h"
+#include "DBCStores.h"
 #include "DungeonSimPlayer.h"
 #include "LFGMgr.h"
 #include "DungeonLeadActions.h"
@@ -32,6 +33,11 @@
 #include "Playerbots.h"
 #include "RandomPlayerbotMgr.h"
 #include "Timer.h"
+
+// the kernel mirrors two dungeon finder types; keep them tied to the core enum
+static_assert(DungeonLeadKernel::kLfgTypeDungeon == uint32(lfg::LFG_TYPE_DUNGEON) &&
+                  DungeonLeadKernel::kLfgTypeHeroic == uint32(lfg::LFG_TYPE_HEROIC),
+              "dungeon finder types differ from the core");
 
 #include <algorithm>
 #include <map>
@@ -141,14 +147,37 @@ namespace
         return classId == CLASS_MAGE ? 118 /*Polymorph (rank 1)*/ : 0;
     }
 
+    // What PlayerbotFactory::Randomize() does after it has chosen a spec, once more for a spec set
+    // afterwards, in the same order. The strategies come first: the factory scores gear, enchants
+    // and gems for the role the bot's strategies name (IsTank/IsHeal without bySpec), and until the
+    // reset those are the ones of the spec it was rolled with. Then the trainer ranks of the spec's
+    // own spells, gear for the spec, the enchants and gems on it (new gear comes without them), and
+    // the consumables and glyphs that depend on the spec.
+    void FitOutForSpec(PlayerbotFactory& factory, Player* bot)
+    {
+        if (PlayerbotAI* botAI = GET_PLAYERBOT_AI(bot))
+        {
+            PlayerbotRepository::instance().Reset(botAI);
+            botAI->ResetStrategies(false);
+        }
+        factory.InitAvailableSpells();
+        factory.InitSpecialSpells();
+        factory.InitEquipment(false, false);
+        factory.InitAmmo();
+        if (bot->GetLevel() >= sPlayerbotAIConfig.MinEnchantingBotLevel)
+            factory.ApplyEnchantAndGemsNew();
+        factory.InitConsumables();
+        factory.InitGlyphs();
+    }
+
     // Deterministic profile prep. Reuses PlayerbotFactory::Randomize() for the proven level/
     // skills/spells/quests/equipment pipeline (see PlayerbotFactory.cpp) rather than
     // re-implementing its dozens of sub-steps. For Tank/Healer, overrides just the one piece that
-    // needs to be deterministic instead of random (the talent spec) and re-runs InitEquipment()
-    // once more so gear matches the FINAL spec. For Dps, keeps Randomize()'s spec when it is a damage
-    // spec; one that tanks or heals (a Protection warrior, a Holy priest) is replaced by a damage
-    // spec of the class (DpsSpecNoFor) unless ValidationDpsSpec is 0, which leaves the randomizer's
-    // choice as it was.
+    // needs to be deterministic instead of random (the talent spec) and fits the bot out once more
+    // (FitOutForSpec) so spells, gear, enchants and glyphs match the FINAL spec. For Dps, keeps
+    // Randomize()'s spec when it is a damage spec; one that tanks or heals (a Protection warrior, a
+    // Holy priest) is replaced by a damage spec of the class (DpsSpecNoFor) unless ValidationDpsSpec
+    // is 0, which leaves the randomizer's choice as it was.
     void PrepareProfile(Player* bot, DungeonLead::TestBotRole role, uint32 targetLevel)
     {
         PlayerbotFactory factory(bot, targetLevel);
@@ -158,7 +187,7 @@ namespace
         {
             RoleClassSpec const rc = ClassSpecFor(role);
             PlayerbotFactory::InitTalentsBySpecNo(bot, rc.specNo, /*reset*/ true);
-            factory.InitEquipment(false, false);
+            FitOutForSpec(factory, bot);
         }
         else if (sDungeonLeadConfig.dungeonLeadValidationDpsSpec)
         {
@@ -169,7 +198,7 @@ namespace
                 LOG_INFO("playerbots.dungeonlead", "[DungeonLead][TestBotPool] {} dps slot: spec set to premade {}",
                          bot->GetName(), specNo);
                 PlayerbotFactory::InitTalentsBySpecNo(bot, specNo, /*reset*/ true);
-                factory.InitEquipment(false, false);
+                FitOutForSpec(factory, bot);
             }
         }
 
@@ -254,6 +283,7 @@ namespace
         ObjectGuid sim;                   // the simulated player of this party (ValidationSimPlayer), if any
         uint32 mapId = 0;
         uint32 lfgId = 0;
+        int difficulty = DungeonLeadKernel::kNoExpectedDifficulty;  // the dungeon difficulty lfgId stands for
         uint32 since = 0;
     };
     std::vector<PendingStart> g_pendingStarts;
@@ -609,10 +639,11 @@ void DungeonLead::TestBotPoolTick()
                 if (PlayerbotAI* simAI = GET_PLAYERBOT_AI(sim))
                     simAI->SetMaster(tank);
             }
+            // the session names the entry the party was formed for and checks the instance's difficulty
             bool const ok = tankAI && group &&
                             DungeonLead::StartSession(tankAI, group,
                                                       sim ? DungeonLeadSessionOrigin::Manual : DungeonLeadSessionOrigin::AutoCanary,
-                                                      sim, /*testMode*/ true);
+                                                      sim, /*testMode*/ true, it->lfgId, it->difficulty);
             LOG_INFO("playerbots.dungeonlead",
                      "[DungeonLead][TestBotPool] party of {} assembled in map {} instance {} after {} ms - StartSession={}",
                      tank->GetName(), it->mapId, tank->GetInstanceId(), GetMSTimeDiffToNow(it->since), ok);
@@ -768,6 +799,8 @@ std::string DungeonLead::RunTestParty(uint32 lfgId, std::vector<std::string> con
     if (!sDungeonRouteMgr.GetEntrance(*route, entrancePos))
         return "Route for lfgId " + std::to_string(lfgId) + " has no entrance teleport and no walkable step.";
     DungeonRouteMgr::Entrance const* entrance = &entrancePos;
+    // the dungeon finder's entry of the id: its type and difficulty give the dungeon difficulty the party runs on
+    LFGDungeonEntry const* const lfgEntry = sLFGDungeonStore.LookupEntry(lfgId);
 
     struct Candidate { size_t leaseIdx; Player* bot; PlayerbotAI* botAI; };
     std::vector<Candidate> tanks, heals, dps;
@@ -919,6 +952,24 @@ std::string DungeonLead::RunTestParty(uint32 lfgId, std::vector<std::string> con
         for (size_t m = 1; m < members.size(); ++m)
             group->AddMember(members[m]->bot);
 
+        // A group formed here is not the dungeon finder's, which would set its dungeon difficulty
+        // from the dungeon's entry: without this it keeps the tank's own, normally normal (and a
+        // tank that last ran a heroic would carry that into a normal dungeon). Set the difficulty
+        // of the requested entry on the group, which hands it to every member (the instance a
+        // member enters is made from the member's own setting), before anyone is teleported.
+        // The binds below are dropped for every difficulty, so no member is sent back to an old
+        // instance of either one; a heroic save is a bind of its own difficulty.
+        int const wantedDifficulty =
+            lfgEntry ? DungeonLeadKernel::ExpectedDungeonDifficulty(lfgEntry->TypeID, lfgEntry->Difficulty)
+                     : DungeonLeadKernel::kNoExpectedDifficulty;
+        if (wantedDifficulty != DungeonLeadKernel::kNoExpectedDifficulty)
+        {
+            group->SetDungeonDifficulty(Difficulty(wantedDifficulty));
+            LOG_INFO("playerbots.dungeonlead",
+                     "[DungeonLead][TestBotPool] party of {} for lfg {}: dungeon difficulty set to {}",
+                     tank.bot->GetName(), lfgId, DungeonLeadKernel::DungeonDifficultyName(uint32(wantedDifficulty)));
+        }
+
         // The tank goes in first and alone. Everyone else is left pending and follows from
         // TestBotPoolTick() once the tank has actually landed - the group's instance binding
         // (which is what makes them land together) does not exist until someone is already
@@ -981,6 +1032,7 @@ std::string DungeonLead::RunTestParty(uint32 lfgId, std::vector<std::string> con
             pending.members.push_back(c->bot->GetGUID());
         pending.mapId = route->mapId;
         pending.lfgId = lfgId;
+        pending.difficulty = wantedDifficulty;
         pending.since = getMSTime();
         g_pendingStarts.push_back(pending);
         ++started;

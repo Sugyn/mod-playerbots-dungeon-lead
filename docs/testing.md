@@ -34,6 +34,15 @@ the worldserver console.
 `<lfgId>` is the dungeon's number in the dungeon finder; the route table
 (`data/dungeon_routes.md`) shows it for every dungeon.
 
+A heroic dungeon's id (for example 188, Hellfire Ramparts heroic) runs on heroic in both ways a
+validation party is formed. A party sent in directly (the default, `ValidationQueue` 0) is set to the
+difficulty of its dungeon before it goes in, with the saves of every difficulty dropped first, and runs
+the route of that id; a party that goes through the dungeon finder (`ValidationQueue` 1) gets it from
+the finder. When the instance still comes up on another difficulty, the run is not started: it is
+recorded as failed with the failure reason `difficulty_mismatch` instead of running the wrong mode. The
+run's `start` and `party_roster` events carry the difficulty the instance runs on
+([telemetry-schema-v2.md](telemetry-schema-v2.md)).
+
 A player can also whisper the tank bot `startdungeon test`. It works like `startdungeon` and reports
 one result line when the run ends.
 
