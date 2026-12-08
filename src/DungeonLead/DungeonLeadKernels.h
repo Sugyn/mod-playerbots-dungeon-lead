@@ -7258,7 +7258,7 @@ namespace DungeonLeadKernel
     constexpr uint32_t kCastBeforeDeathMs = 4500;     // a completed cast this close before a death is "before a death"
     constexpr uint32_t kCastChannelSpanMaxMs = 30000;
     constexpr uint32_t kCastRowsMax = 12;
-    constexpr uint32_t kCastSlots = 32;               // instances with a session that are looked at at the same time
+    constexpr uint32_t kCastSlots = 128;              // instances with a session that are looked at at the same time
 
     // The core's Spell states, as the cancel hook sees them (the state the spell was in when it was cancelled).
     constexpr uint32_t kSpellStatePreparing = 1;  // the cast bar
