@@ -397,7 +397,7 @@ enemies that hold it in the event.
 Most such fights are held by one enemy the core lets no hit through: a creature that cannot path to
 its target takes no damage from anything while it stays so, and the party's healing keeps it on the
 threat list. `DungeonStuckEnemy` finds it long before the watch does. Each enemy of a watched fight has
-its own clocks: any drop in its health is damage (for a unit that cannot reach its target only a new low, since the core heals it back between the hits that get through), and the clocks hold while it is crowd controlled,
+its own clocks: any drop in its health is damage (for a unit that cannot reach its target only a new low, since the core heals it back between the hits that get through), and the clocks hold while it is crowd controlled (the root of a vehicle's passenger is its seat and does not count),
 shielded, immune, evading, running away or not attackable, while the party is still closing in, while
 the party swings at it and it is not the core's unreachable case, and while another enemy is still
 being fought. A unit that is the last one for 45 s (it cannot reach its target) or 120 s (it can) without

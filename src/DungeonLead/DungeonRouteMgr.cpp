@@ -531,6 +531,7 @@ char const* ToString(DungeonFailureReason v)
         case DungeonFailureReason::LeaderDisconnected: return "leader_disconnected";
         case DungeonFailureReason::StragglerLimit:    return "straggler_limit";
         case DungeonFailureReason::RecoveryTimeout:   return "recovery_timeout";
+        case DungeonFailureReason::DifficultyMismatch: return "difficulty_mismatch";
     }
     return "unknown";
 }

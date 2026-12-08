@@ -683,7 +683,7 @@ class _Builder:
         oc = last.get("outcome") or {}
         terminal = next((e for e in reversed(self.events)
                          if e["event_type"] in ("stop", "canary_stop", "test_result", "route_complete",
-                                                "leader_disconnected")), None)
+                                                "leader_disconnected", "difficulty_mismatch")), None)
         return {
             "outcome": oc.get("outcome"),
             "failure_domain": oc.get("failure_domain"),
