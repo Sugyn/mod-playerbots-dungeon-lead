@@ -726,7 +726,8 @@ namespace
             auto canCreate = [memberAI](char const* n) { return memberAI->GetAiObjectContext()->GetStrategy(n) != nullptr; };
             std::vector<OwnedStrategy> const followerNonCombat = AvailableStrategies(FollowerNonCombatStrategies(), canCreate);
             std::vector<OwnedStrategy> const followerCombat =
-                AvailableStrategies(WithAvoidAoe(FollowerCombatStrategies(), keepAvoidAoe), canCreate);
+                AvailableStrategies(WithConeDodge(WithAvoidAoe(FollowerCombatStrategies(), keepAvoidAoe),
+                                                  sDungeonLeadConfig.dungeonLeadConeDodge), canCreate);
             std::vector<OwnedStrategy> const followerDead = AvailableStrategies(DeadStrategies(), canCreate);
             bool const formationWiped = fv && fv->Save() != "leader";
             std::string const nonCombat = logWipeDetection
@@ -773,7 +774,8 @@ namespace
         auto leaderCanCreate = [botAI](char const* n) { return botAI->GetAiObjectContext()->GetStrategy(n) != nullptr; };
         std::vector<OwnedStrategy> const ownNonCombat = AvailableStrategies(LeaderNonCombatStrategies(), leaderCanCreate);
         std::vector<OwnedStrategy> const ownCombat =
-            AvailableStrategies(WithAvoidAoe(LeaderCombatStrategies(), keepAvoidAoe), leaderCanCreate);
+            AvailableStrategies(WithConeDodge(WithAvoidAoe(LeaderCombatStrategies(), keepAvoidAoe),
+                                              sDungeonLeadConfig.dungeonLeadConeDodge), leaderCanCreate);
         std::vector<OwnedStrategy> const ownDead = AvailableStrategies(DeadStrategies(), leaderCanCreate);
         std::string const leaderNonCombat = logWipeDetection
             ? StrategyDelta(ownNonCombat, leaderHas(BOT_STATE_NON_COMBAT))

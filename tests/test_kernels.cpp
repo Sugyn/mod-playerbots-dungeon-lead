@@ -6512,6 +6512,192 @@ void TestHeroicRest()
     Check(LivenessRepeatEvent("rest_hold") && !LivenessCountsEvent("rest_hold"), "the record is no progress of the session");
 }
 
+void TestConeDodge()
+{
+    // which casts
+    uint32_t const off = kConeDodgeOff, named = kConeDodgeNamed;
+    Check(kConeDodgeModeMax == 1, "the modes are off and the named spells");
+    Check(ConeCastApplies(named, 574, 42669) && ConeCastApplies(named, 574, 59706) && ConeCastApplies(named, 574, 42723) &&
+              ConeCastApplies(named, 574, 59709),
+          "Smash and Dark Smash, normal and heroic, in Utgarde Keep");
+    Check(!ConeCastApplies(off, 574, 42669), "mode 0: nobody moves");
+    Check(!ConeCastApplies(named, 575, 42669) && !ConeCastApplies(named, 33, 59709), "the same spell id on another map is no concern");
+    Check(!ConeCastApplies(named, 574, 12345), "another cast is left to the class AI, as before");
+    Check(ConeMapHasNamedCast(574) && !ConeMapHasNamedCast(0) && !ConeMapHasNamedCast(540) && !ConeMapHasNamedCast(575),
+          "only the map of a named cast looks for one");
+    Check(IsNamedConeSpell(42669) && !IsNamedConeSpell(1), "the named list");
+    Check(ConeDegreesFor(24, 0) == 24.0f && ConeDegreesFor(54, 0) == 54.0f && ConeDegreesFor(104, 0) == 104.0f &&
+              ConeDegreesFor(7, 0) == 60.0f,
+          "the core's angle per cone target type");
+    Check(ConeDegreesFor(24, 90) == 90.0f && ConeDegreesFor(24, -45) == 45.0f, "a spell_cone row wins");
+
+    // the zone: a 24 degree cone of 10 yd, the boss at the origin facing +x
+    ConeZone const z = MakeConeZone(0.0f, 0.0f, 0.0f, 10.0f, 24.0f);
+    Check(z.radius == 10.0f + kConeLeewayYd && z.halfDeg == kConeMinHalfDeg, "the margin widens a narrow cone to the front sector");
+    Check(ConeZone(MakeConeZone(0, 0, 0, 10.0f, 104.0f)).halfDeg == 52.0f + kConeMarginDeg, "a wide cone keeps its own angle plus the margin");
+    Check(MakeConeZone(0, 0, 0, 10.0f, 360.0f).halfDeg == 180.0f, "the half angle never passes 180");
+    Check(InConeZone(z, 6.0f, 0.0f), "straight ahead at 6 yd: in");
+    Check(InConeZone(z, 5.0f, 5.0f * 1.5f) && !InConeZone(z, 5.0f, 5.0f * 2.0f), "within 60 degrees: in; beyond: out");
+    Check(InConeZone(z, 5.0f, -5.0f * 1.5f) && !InConeZone(z, 5.0f, -5.0f * 2.0f), "the same to the right");
+    Check(InConeZone(z, 12.9f, 0.0f) && !InConeZone(z, 13.1f, 0.0f), "ahead: in up to the radius and the leeway, out beyond");
+    Check(!InConeZone(z, -6.0f, 0.0f), "behind at 6 yd: out");
+    Check(!InConeZone(z, 0.0f, 6.0f), "to the side at 6 yd: out");
+    Check(InConeZone(z, -1.0f, 0.0f) && InConeZone(z, 0.0f, 2.5f) && InConeZone(z, -2.9f, 0.0f),
+          "within the ring of the caster: in at any angle");
+    Check(!InConeZone(z, -3.2f, 0.0f), "just outside the ring behind it: out");
+    ConeZone const turned = MakeConeZone(10.0f, 10.0f, 1.5707963f, 10.0f, 24.0f);  // facing +y
+    Check(InConeZone(turned, 10.0f, 18.0f) && !InConeZone(turned, 18.0f, 10.0f) && !InConeZone(turned, 10.0f, 2.0f),
+          "the zone turns and moves with the caster");
+    Check(std::fabs(ConeAngleDeg(z, 0.0f, 5.0f) - 90.0f) < 0.01f && std::fabs(ConeAngleDeg(z, 0.0f, -5.0f) + 90.0f) < 0.01f &&
+              std::fabs(std::fabs(ConeAngleDeg(z, -5.0f, 0.0f)) - 180.0f) < 0.01f,
+          "angles are signed degrees from the facing");
+
+    // where to wait the cast out
+    std::vector<ConePoint> c = ConeDodgeCandidates(z, 6.0f, 1.0f);  // a ranged member ahead of the boss
+    Check(!c.empty() && c.size() <= 6, "candidates are offered");
+    bool allOut = true;
+    for (ConePoint const& p : c)
+        allOut = allOut && !InConeZone(z, p.x, p.y);
+    Check(allOut, "every candidate is outside the zone");
+    Check(std::fabs(ConeDistance(z, c[0].x, c[0].y) - ConeDistance(z, 6.0f, 1.0f)) < 0.01f,
+          "it keeps its own distance from the boss");
+    float const dFirst = std::hypot(c[0].x - 6.0f, c[0].y - 1.0f);
+    bool nearestFirst = true;
+    for (ConePoint const& p : c)
+        nearestFirst = nearestFirst && dFirst <= std::hypot(p.x - 6.0f, p.y - 1.0f) + 0.001f;
+    Check(nearestFirst && c[0].y > 0.0f, "the nearest first: to the side it stands on (left of the boss's facing)");
+    c = ConeDodgeCandidates(z, 6.0f, -1.0f);
+    Check(!c.empty() && c[0].y < 0.0f, "and to the right for a member on the right");
+    c = ConeDodgeCandidates(z, -1.0f, 0.5f);  // a melee member that stands inside the ring
+    Check(!c.empty() && ConeDistance(z, c[0].x, c[0].y) >= kConeMinStandYd - 0.01f,
+          "a member in the ring ends outside it, still within reach of a large boss");
+    c = ConeDodgeCandidates(z, 11.5f, 2.0f);
+    Check(!c.empty() && ConeDistance(z, c[0].x, c[0].y) <= z.radius + 0.01f, "never beyond the radius it came from");
+    Check(ConeDodgeCandidates(MakeConeZone(0, 0, 0, 10.0f, 360.0f), 5.0f, 0.0f).empty(),
+          "a zone that is all round has no spot: the member is left as it is");
+
+    // the decision
+    ConeFacts f;
+    f.applies = true;
+    f.alive = true;
+    f.canMove = true;
+    f.inZone = true;
+    f.distToCaster = 5.0f;
+    f.radius = z.radius;
+    f.leftMs = 3000;
+    Check(DecideConeStep(f) == ConeStep::Leave, "in the zone, able, time left: leave");
+    f.leftMs = kConeMinLeftMs - 1;
+    Check(DecideConeStep(f) == ConeStep::Nothing, "too little time left: walking cannot help");
+    f.leftMs = 0;
+    Check(DecideConeStep(f) == ConeStep::Nothing, "the cast is over");
+    f.leftMs = 3000;
+    f.canMove = false;
+    Check(DecideConeStep(f) == ConeStep::Nothing, "a rooted member is left as it is");
+    f.canMove = true;
+    f.alive = false;
+    Check(DecideConeStep(f) == ConeStep::Nothing, "a dead one too");
+    f.alive = true;
+    f.applies = false;
+    Check(DecideConeStep(f) == ConeStep::Nothing, "a cast the dodge does not apply to: decided as before");
+    f.applies = true;
+    f.inZone = false;
+    Check(DecideConeStep(f) == ConeStep::Hold, "out of the zone near the caster: keep the place for the cast");
+    f.distToCaster = f.radius + kConeHoldNearYd + 1.0f;
+    Check(DecideConeStep(f) == ConeStep::Nothing, "far from the caster: nothing of it is the dodge's");
+
+    // a member given up on is the class AI's again
+    Check(!ConeGivenUp(0, 0, 0, false) && !ConeGivenUp(1, 100, 1, false) && !ConeGivenUp(2, 5000, 1, false),
+          "a member is not given up on while it has orders or searches left");
+    Check(ConeGivenUp(0, 0, kConeMaxSearches, false), "no open spot found twice: given up");
+    Check(!ConeGivenUp(kConeMaxMoves, kConeMoveRepeatMs - 1, 0, false) && ConeGivenUp(kConeMaxMoves, kConeMoveRepeatMs, 0, false),
+          "the walk orders used up: given up once the last one has had its time");
+    Check(!ConeGivenUp(kConeMaxMoves, 5000, 0, true), "... but not while it is still walking out");
+    Check(ConeGivenUp(0, 0, kConeMaxSearches, true), "no open spot: given up, moving or not");
+    ConeFacts g;
+    g.applies = g.alive = g.canMove = g.inZone = true;
+    g.distToCaster = 5.0f;
+    g.radius = z.radius;
+    g.leftMs = 3000;
+    Check(DecideConeStep(g) == ConeStep::Leave, "in the zone: leave");
+    g.givenUp = true;
+    Check(DecideConeStep(g) == ConeStep::Nothing, "given up: neither moved nor held");
+    g.inZone = false;
+    Check(DecideConeStep(g) == ConeStep::Hold, "out of the zone after all: held as any member out of it");
+    g.inZone = true;
+    g.givenUp = false;
+
+    // what the member's own tick does
+    Check(DecideConeAct(g, false) == ConeAct::Walk && DecideConeAct(g, true) == ConeAct::InterruptAndWalk,
+          "a channel is ended before the walk");
+    g.canMove = false;
+    Check(DecideConeAct(g, true) == ConeAct::None, "a member that cannot walk keeps its channel");
+    g.canMove = true;
+    g.inZone = false;
+    Check(DecideConeAct(g, true) == ConeAct::None, "a member out of the zone keeps its channel");
+    g.inZone = true;
+    Check(ConeInterruptsAtPrepare(g, true) && !ConeInterruptsAtPrepare(g, false),
+          "at the boss's cast, a member in the zone that is mid-cast has it stopped");
+    g.inZone = false;
+    Check(!ConeInterruptsAtPrepare(g, true), "one outside the zone does not");
+    g.inZone = true;
+    g.canMove = false;
+    Check(!ConeInterruptsAtPrepare(g, true), "nor one that could not walk anyway");
+    g.canMove = true;
+
+    // what is kept from a member
+    ConeActionKind other, walk, jump, timed, upstream;
+    walk.movement = true;
+    jump.gapCloser = true;
+    timed.timedCast = true;
+    upstream.upstreamDodge = true;
+    Check(IsGapCloserAction("charge") && IsGapCloserAction("intercept") && IsGapCloserAction("shadowstep") &&
+              IsGapCloserAction("feral charge - cat") && !IsGapCloserAction("heroic strike") && !IsGapCloserAction(""),
+          "the jumps and charges are known by name");
+    Check(IsUpstreamConeDodge("ingvar dodge smash") && IsUpstreamConeDodge("ingvar smash return") && !IsUpstreamConeDodge("flee"),
+          "the upstream tank dodge is known by name");
+    Check(ConeBlocksAction(g, walk, false) && ConeBlocksAction(g, jump, false) && ConeBlocksAction(g, upstream, false),
+          "a member in the zone: no other walking, no jump to the target, no upstream dodge");
+    Check(ConeBlocksAction(g, timed, false) && !ConeBlocksAction(g, other, false),
+          "a cast with a cast time waits while it leaves; any other action runs");
+    g.inZone = false;
+    Check(ConeBlocksAction(g, walk, false) && ConeBlocksAction(g, jump, false),
+          "a member holding its place is not walked back, nor put back at the boss by a charge");
+    Check(!ConeBlocksAction(g, timed, false) && ConeBlocksAction(g, timed, true),
+          "it casts while it stands, not while it still walks");
+    g.distToCaster = g.radius + kConeHoldNearYd + 1.0f;
+    Check(!ConeBlocksAction(g, walk, false) && !ConeBlocksAction(g, jump, false) && ConeBlocksAction(g, upstream, false),
+          "far from the caster: nothing kept but the upstream dodge");
+    g.distToCaster = 5.0f;
+    g.inZone = true;
+    g.givenUp = true;
+    Check(!ConeBlocksAction(g, walk, false) && !ConeBlocksAction(g, jump, false) && !ConeBlocksAction(g, timed, true) &&
+              !ConeBlocksAction(g, upstream, false),
+          "a member given up on: nothing is kept from it any more");
+    g.givenUp = false;
+    g.applies = false;
+    Check(!ConeBlocksAction(g, walk, false) && !ConeBlocksAction(g, upstream, false), "no cast of the dodge's: nothing is kept");
+
+    // the strategy that does it
+    Check(WithConeDodge(FollowerCombatStrategies(), 0).size() == FollowerCombatStrategies().size() &&
+              WithConeDodge(LeaderCombatStrategies(), 0).size() == LeaderCombatStrategies().size(),
+          "mode 0: the bots' strategy sets are what they were");
+    Check(StrategyAll(WithConeDodge(FollowerCombatStrategies(), 1)) == "+cc,+dungeon lead dodge" &&
+              StrategyAll(WithConeDodge(LeaderCombatStrategies(), 1)) == "+dungeon lead,+cc,+mark rti,+dungeon lead dodge",
+          "mode 1: followers and the leader own it in combat");
+    Check(StrategyAll(WithConeDodge(WithAvoidAoe(FollowerCombatStrategies(), true), 1)) == "+cc,+avoid aoe,+dungeon lead dodge",
+          "next to avoid aoe");
+
+    // the record
+    Check(std::string(ConeOutcome(false, false, true, false)) == "clear" && std::string(ConeOutcome(false, true, true, false)) == "entered",
+          "outside at the first sight: clear, or entered when inside at the last");
+    Check(std::string(ConeOutcome(true, false, true, true)) == "out", "in it at the start, out at the end: out");
+    Check(std::string(ConeOutcome(true, true, true, true)) == "in_zone", "tried and still in it: in_zone");
+    Check(std::string(ConeOutcome(true, true, true, false)) == "no_spot", "never tried: no_spot");
+    Check(std::string(ConeOutcome(true, false, false, true)) == "died" && std::string(ConeOutcome(false, false, false, false)) == "died",
+          "not alive at the end: died");
+    Check(LivenessRepeatEvent("cone_dodge") && !LivenessCountsEvent("cone_dodge"), "the record is no progress of the session");
+}
+
 void TestBossFightTelemetry()
 {
     // the sample cadence: the first pass that sees the boss, then every 10 s
@@ -7407,6 +7593,7 @@ int main()
     TestTankOpensBoss();
     TestTankOpensPack();
     TestHeroicRest();
+    TestConeDodge();
     TestBossFightTelemetry();
     TestEvadingUnits();
     TestLivenessMove();

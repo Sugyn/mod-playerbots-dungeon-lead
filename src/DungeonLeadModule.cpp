@@ -22,6 +22,7 @@
 #include "ChatCommandTrigger.h"
 #include "DKAiObjectContext.h"
 #include "DruidAiObjectContext.h"
+#include "DungeonLead/DungeonConeDodge.h"
 #include "DungeonLead/DungeonLeadActions.h"
 #include "DungeonLead/DungeonLeadCanary.h"
 #include "DungeonLead/DungeonLeadStrategy.h"
@@ -77,12 +78,14 @@ namespace
             creators["dungeon lead"] = &dungeon_lead;
             creators["dungeon lead commands"] = &dungeon_lead_commands;
             creators["dungeon lead run back"] = &dungeon_lead_run_back;
+            creators["dungeon lead dodge"] = &dungeon_lead_dodge;
         }
 
     private:
         static Strategy* dungeon_lead(PlayerbotAI* botAI) { return new DungeonLeadStrategy(botAI); }
         static Strategy* dungeon_lead_commands(PlayerbotAI* botAI) { return new DungeonLeadCommandsStrategy(botAI); }
         static Strategy* dungeon_lead_run_back(PlayerbotAI* botAI) { return new DungeonLeadRunBackStrategy(botAI); }
+        static Strategy* dungeon_lead_dodge(PlayerbotAI* botAI) { return new DungeonLeadConeDodgeStrategy(botAI); }
     };
 
     class DungeonLeadTriggerContext : public NamedObjectContext<Trigger>
@@ -133,6 +136,7 @@ namespace
             creators["dungeon lead mark"] = &mark;
             creators["dungeon lead cc watch"] = &cc_watch;
             creators["dungeon lead stop"] = &stop;
+            creators["dungeon lead cone dodge"] = &cone_dodge;
             creators["startdungeon chat shortcut"] = &startdungeon;
             creators["stopdungeon chat shortcut"] = &stopdungeon;
             creators["canarytest chat shortcut"] = &canarytest;
@@ -143,6 +147,7 @@ namespace
         static Action* mark(PlayerbotAI* botAI) { return new DungeonLeadMarkAction(botAI); }
         static Action* cc_watch(PlayerbotAI* botAI) { return new DungeonLeadCcWatchAction(botAI); }
         static Action* stop(PlayerbotAI* botAI) { return new DungeonLeadStopAction(botAI); }
+        static Action* cone_dodge(PlayerbotAI* botAI) { return new DungeonLeadConeDodgeAction(botAI); }
         static Action* startdungeon(PlayerbotAI* botAI) { return new StartDungChatShortcutAction(botAI); }
         static Action* stopdungeon(PlayerbotAI* botAI) { return new StopDungChatShortcutAction(botAI); }
         static Action* canarytest(PlayerbotAI* botAI) { return new CanaryTestChatShortcutAction(botAI); }
@@ -256,14 +261,18 @@ namespace
             bool const avoidAoe = !DungeonLeadKernel::SessionKeepsAvoidAoe(sDungeonLeadConfig.dungeonLeadAvoidAoe,
                                                                           sPlayerbotAIConfig.AutoAvoidAoe) ||
                                   ctx->GetStrategy("avoid aoe") != nullptr;
-            bool const all = strategy && action && trigger && formation && avoidAoe;
+            // the cone dodge strategy and its action, when the switch is on
+            bool const dodge = !sDungeonLeadConfig.dungeonLeadConeDodge ||
+                               (ctx->GetStrategy("dungeon lead dodge") != nullptr &&
+                                ctx->GetAction("dungeon lead cone dodge") != nullptr);
+            bool const all = strategy && action && trigger && formation && avoidAoe && dodge;
             (all ? ok : failed)++;
             if (all)
                 LOG_INFO("playerbots", "[DungeonLead] registration probe {} ({}): ok", names[cls], p->GetName());
             else
                 LOG_ERROR("playerbots", "[DungeonLead] registration probe {} ({}): strategy={} action={} "
-                          "unknown_dungeon_override={} formation_override={} avoid_aoe={}",
-                          names[cls], p->GetName(), strategy, action, trigger, formation, avoidAoe);
+                          "unknown_dungeon_override={} formation_override={} avoid_aoe={} cone_dodge={}",
+                          names[cls], p->GetName(), strategy, action, trigger, formation, avoidAoe, dodge);
         }
         std::string missing;
         for (uint8 c = 1; c < 12; ++c)
@@ -325,6 +334,7 @@ namespace
             DungeonLead::SimPlayersTick();
             DungeonLead::TestBotPoolTick();
             DungeonLead::ValidationTick();
+            DungeonLead::FlushConeDodgeEvents();
             DungeonLead::FlushTelemetry();
         }
     };
@@ -408,4 +418,5 @@ void AddDungeonLeadScripts()
     new DungeonLeadMapScript();
     new DungeonLeadPlayerScript();
     new DungeonLeadUnitScript();
+    DungeonLead::AddConeDodgeScripts();
 }

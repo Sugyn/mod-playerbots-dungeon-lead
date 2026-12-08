@@ -393,6 +393,25 @@ AiPlayerbot.DungeonLead.HeroicRestHealthPct = 85
 
 AiPlayerbot.DungeonLead.HeroicRestSeconds = 20
 
+#    AiPlayerbot.DungeonLead.ConeDodge
+#        Description: Some boss casts hit a cone in front of the boss and take their targets when the
+#                      cast ends (Utgarde Keep: Ingvar's Smash, and Dark Smash in his second form;
+#                      normal and heroic). 1 = a party member in the cone, or in the ring of about
+#                      3 yd around the boss, walks to the nearest open spot outside it as soon as the
+#                      cast is seen (ending a channel first), and nothing moves it back, jumps or
+#                      charges it to the boss until the cast ends (nor starts a spell with a cast
+#                      time while it is in the zone or walking);
+#                      a member no open spot is found for, or that is still in the zone after three
+#                      walk orders, is left to the class AI again. This sets aside mod-playerbots'
+#                      own Utgarde Keep tank dodge, which ends 2 yd behind the boss, inside the ring.
+#                      A cast that a member is in the middle of when the boss starts is stopped.
+#                      0 = nobody moves for a cast, the bots are left as mod-playerbots has them. A
+#                      dungeon without such a cast is decided exactly as before. Read at server start.
+#        Range:       0-1
+#        Default:     1
+
+AiPlayerbot.DungeonLead.ConeDodge = 1
+
 #    AiPlayerbot.DungeonLead.BossStateFromInstance
 #        Description: 1 = a route boss that the instance's completed-encounter mask credits as done, with
 #                      nothing of it alive, counts as killed, so the party does not walk to and wait for
