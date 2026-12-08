@@ -205,16 +205,19 @@ normal run is the base's), it orders mod-playerbots' ranged pull for the creatur
 (`DoSpecificAction("pull my target", Event("attack anything", guid))`, a source `PullMyTargetAction` takes the creature from) and
 the action is done; otherwise the base attack runs at once. The multiplier's gates (readiness, range, evade, talk NPC, stand step)
 are those of the action as before: the subclass runs after them. The ranged pull is not made, and the base attack follows at
-once, for a creature of any row of the route (the controller's), a creature that attacks the party, a fight that is on or a
-member in a fight, a pull of the strategy that is under way, a leader that is no tank, no ranged weapon or pull spell
-(`CanDoPullAction`), no line of sight, an order the pull refuses, and the same creature pulled that way within the last
-minute (there is no retry loop; the pull's own 15 s end bounds a pull that goes nowhere). The unengaged hostile creatures
-within 12 yd of the target are the pack: the controller's hold for the party's members is published for them from the
-leader's AI, for 5 s at most (the limit of every published hold), until a creature has a victim; in a heroic dungeon a melee
-damage dealer's `reach melee` is set aside for a held creature as well - for the pulls of the controller too - which keeps the
-melee from running to a pack on its way to the tank. Ending the pull from the module when a pack creature attacks another member,
-and holding the members until the pull has ended, are not done. The `own_pull` event records each own pull (how, whether it was
-accepted, whether the leader left the spot within 3 s).
+once, for a creature of the row the step is on (the controller's: its entry is the row's and it spawned within 12 yd of the
+row's position - rows of other steps are no reason), a creature that attacks the party, a fight that is on or a member in a
+fight, a pull of the strategy that is under way, a leader that is no tank, no ranged weapon or pull spell (`CanDoPullAction`),
+no line of sight, an order the pull refuses, and for a minute after a ranged pull of this leader that led to no fight - for
+any creature, not only the one it was made for (the pull is over, with the leader not in combat, or 20 s have passed without
+one; there is no retry loop, and the pull's own 15 s end bounds a pull that goes nowhere). The party's members are held through
+the hold of a boss row, for the pack the leader's AI sees when it gives the order: the target and up to 15 other living hostile
+creatures within 12 yd of it that are not in combat yet (no pets, totems or triggers); creatures that join later are not held.
+The hold is on the members' `dps assist` and ends for a creature as soon as it has a victim, and at the latest 5 s after the
+order (the limit of every published hold). While the leader's own pull is under way the controller gives no pull order of its
+own. The early end of the pull (above) covers the leader's own pull as well. What the leader keeps for its own pulls is
+dropped when its session ends. The `own_pull` event records each own pull (how, whether it was accepted, whether the leader
+left the spot within 3 s).
 
 In a heroic dungeon the pause after a fight is held longer while a member is hurt (`HeroicRestHealthPct`, 85 by default, for
 `HeroicRestSeconds`, 20 by default, at most). Between two fights the leader waits only for the pause every fight gets

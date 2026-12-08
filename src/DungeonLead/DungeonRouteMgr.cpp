@@ -6,6 +6,7 @@
  * License, version 2, or (at your option) any later version - see LICENSE in this repository.
  */
 
+#include "DungeonPullController.h"
 #include "DungeonRouteMgr.h"
 
 #include "Log.h"
@@ -333,6 +334,7 @@ void DungeonRouteMgr::ResetState(ObjectGuid guid)
         }
         states.erase(it);
     }
+    DungeonPullController::ForgetLeader(guid);
     if (observer)
         observer(guid, tag);
 }

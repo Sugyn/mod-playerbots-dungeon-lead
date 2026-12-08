@@ -405,12 +405,12 @@ AiPlayerbot.DungeonLead.TankWaitsForPull = 1
 #                      With this the tank pulls it with the ranged pull the controller makes for a row
 #                      (a shot or spell from where it stands, the pack comes to it). When the pull
 #                      cannot be made (no ranged weapon or pull spell, no line of sight, the order is
-#                      refused), or the same creature was pulled that way within the last minute and is
-#                      still not engaged, the tank attacks as before at once: there is no wait and no
+#                      refused), or the last ranged pull of the tank led to no fight less than a minute
+#                      ago (for any creature), the tank attacks as before at once: there is no wait and no
 #                      retry. The readiness, range, evade, talk NPC and stand spot checks of the tank's
 #                      own pull are untouched. The party's damage dealers and healer stay back for up to
-#                      5 seconds, until a creature of the pack has a victim, and in a heroic dungeon the
-#                      melee damage dealers do not run in meanwhile. 0 = never, 1 = in heroic dungeons
+#                      5 seconds, until a creature of the pack has a victim. The pull is ended early as for
+#                      a row (AiPlayerbot.DungeonLead.TankWaitsForPull). 0 = never, 1 = in heroic dungeons
 #                      (a normal dungeon is left exactly as it was), 2 = in every dungeon. Read at server
 #                      start.
 #        Range:       0-2

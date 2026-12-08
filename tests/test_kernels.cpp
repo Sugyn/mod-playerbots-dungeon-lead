@@ -6612,14 +6612,21 @@ void TestOwnRangedPull()
     f.inSight = true;
 
     // no retry loop: the same unit is pulled at range once a minute
-    f.msSinceTried = 0;
-    Check(DecideOwnPullHow(f) == OwnPullHow::Retried, "just tried: the attack");
-    f.msSinceTried = kOwnPullRetryMs - 1;
-    Check(DecideOwnPullHow(f) == OwnPullHow::Retried, "a minute is not over");
-    f.msSinceTried = kOwnPullRetryMs;
+    f.msSinceFailed = 0;
+    Check(DecideOwnPullHow(f) == OwnPullHow::AfterFailure, "the last ranged pull led to no fight: the attack, for any unit");
+    f.msSinceFailed = kOwnPullFailedMs - 1;
+    Check(DecideOwnPullHow(f) == OwnPullHow::AfterFailure, "a minute is not over");
+    f.msSinceFailed = kOwnPullFailedMs;
     Check(DecideOwnPullHow(f) == OwnPullHow::Ranged, "a minute later it may be pulled again");
-    f.msSinceTried = UINT32_MAX;
-    Check(DecideOwnPullHow(f) == OwnPullHow::Ranged, "never tried");
+    f.msSinceFailed = UINT32_MAX;
+    Check(DecideOwnPullHow(f) == OwnPullHow::Ranged, "no failure");
+
+    // the outcome of an order
+    Check(JudgeOwnPull(true, false, 0) == OwnPullOutcome::Fight && JudgeOwnPull(true, true, 99999) == OwnPullOutcome::Fight,
+          "in combat: a fight came of it");
+    Check(JudgeOwnPull(false, false, 1000) == OwnPullOutcome::Waiting, "the pull is under way and no fight yet: wait");
+    Check(JudgeOwnPull(false, true, 1000) == OwnPullOutcome::NoFight, "the pull is over and no fight: it failed");
+    Check(JudgeOwnPull(false, false, kOwnPullJudgeMaxMs) == OwnPullOutcome::NoFight, "the judgment has a bound");
 
     // the pull is ended early
     {
@@ -6652,6 +6659,21 @@ void TestOwnRangedPull()
     Check(MemberFightHoldsMarks(true, true, false) && !MemberFightHoldsMarks(false, true, false) &&
               !MemberFightHoldsMarks(true, false, false) && !MemberFightHoldsMarks(true, true, true),
           "marks of ours are held back only where the leader waits, while a member fights and the leader does not");
+
+    // the controller's pull gives no order over the leader's own
+    {
+        PullFacts p;
+        PullPolicy pol;
+        p.pullablePack = p.packAlive = p.inPullRange = p.partyReady = true;
+        p.current = PullState::Approaching;
+        p.pullBusy = true;
+        Check(DecidePull(p, pol) == PullState::Approaching, "an own pull is under way: no order");
+        p.current = PullState::Marking;
+        Check(DecidePull(p, pol) == PullState::Approaching, "a marking is taken back as well");
+        p.pullBusy = false;
+        p.current = PullState::Approaching;
+        Check(DecidePull(p, pol) == PullState::Marking, "over: the pull goes on");
+    }
 
     // the record: once per unit and gap
     Check(OwnPullIsNewRecord(false, 0) && !OwnPullIsNewRecord(true, 0) && !OwnPullIsNewRecord(true, kOwnPullRecordGapMs - 1) &&

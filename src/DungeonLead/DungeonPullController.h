@@ -20,6 +20,8 @@
 #ifndef MOD_DUNGEONLEAD_PULLCONTROLLER_H
 #define MOD_DUNGEONLEAD_PULLCONTROLLER_H
 
+#include "ObjectGuid.h"
+
 class Player;
 class PlayerbotAI;
 class Unit;
@@ -64,6 +66,8 @@ namespace DungeonPullController
     // setting does not concern the case (nothing is recorded), else the reason the attack follows
     // (docs/architecture.md). The damage dealers and the healer are held from the pack for a few seconds.
     bool TryOwnRangedPull(PlayerbotAI* botAI, Unit* target, char const*& why);
+    // A leader's session has ended: what is kept for it (its own pull, the early end of its pull, its hold) goes.
+    void ForgetLeader(ObjectGuid leader);
     // The stock attack was made after TryOwnRangedPull: records it (own_pull) when `why` names a reason.
     void NoteOwnAttack(PlayerbotAI* botAI, Unit* target, char const* why, bool accepted);
 }

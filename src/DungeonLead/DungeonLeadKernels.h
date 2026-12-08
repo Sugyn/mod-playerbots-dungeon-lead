@@ -3673,6 +3673,7 @@ namespace DungeonLeadKernel
         bool orderRefused = false;  // the attack order for this attempt was not accepted
         bool targetHeld = false;    // the pack's unit cannot be attacked and the party waits for what comes to it
         bool memberFights = false;  // a member of the party fights something (set only where the leader is held)
+        bool pullBusy = false;      // the leader's own pull (OwnRangedPull) is under way: no order of the controller's
         uint8_t attempts = 0;       // pulls initiated so far for this pack
     };
 
@@ -3717,7 +3718,7 @@ namespace DungeonLeadKernel
             case PullState::Establishing:
                 return f.msInState >= p.establishTimeoutMs ? PullState::Failed : PullState::Establishing;
             case PullState::Marking:
-                if ((f.packAlive && f.targetHeld) || f.resting || f.memberFights)
+                if ((f.packAlive && f.targetHeld) || f.resting || f.memberFights || f.pullBusy)
                     return PullState::Approaching;
                 if (!f.partyReady)
                     return PullState::WaitingParty;
@@ -3738,7 +3739,7 @@ namespace DungeonLeadKernel
                     f.msNoSightStill >= p.approachNoSightTimeoutMs)
                     return PullState::Failed;
                 // (a member fighting something outside the row is such a fight too, where the leader waits)
-                if (!f.packAlive || !f.inPullRange || f.leaderInCombat || f.memberFights)
+                if (!f.packAlive || !f.inPullRange || f.leaderInCombat || f.memberFights || f.pullBusy)
                     return PullState::Approaching;
                 if (!f.partyReady)
                     return f.current == PullState::WaitingParty && f.msInState >= p.partyWaitMaxMs
@@ -4082,13 +4083,13 @@ namespace DungeonLeadKernel
     // healer. In a heroic dungeon the tank pulls it the way the controller pulls a row, with the ranged
     // pull of mod-playerbots ("pull my target" for the unit "attack anything" chose), and the damage
     // dealers and the healer stay back for a few seconds, until the pack has the tank as its victim (the
-    // hold of a boss row: DungeonPullController::BossOpenHolds). The ranged pull is tried once per
-    // unit: when it cannot be made, or the same unit was pulled that way a minute ago and is still not
-    // engaged, the tank attacks it as it always did, at once - no wait, no retry loop.
+    // hold of a boss row: DungeonPullController::BossOpenHolds). When the ranged pull
+    // cannot be made, or the leader's last one led to no fight less than a minute ago (for any unit),
+    // the tank attacks as it always did, at once - no wait, no retry loop.
     constexpr uint32_t kOwnRangedPullOff = 0;
     constexpr uint32_t kOwnRangedPullHeroic = 1;
     constexpr uint32_t kOwnRangedPullAll = 2;
-    constexpr uint32_t kOwnPullRetryMs = 60000;      // the same unit is pulled at range once in this time
+    constexpr uint32_t kOwnPullFailedMs = 60000;     // after a ranged pull that led to no fight, no unit is pulled at range
     constexpr uint32_t kOwnPullHoldMs = 5000;        // the party's hold of the pulled pack ends at the latest then
     constexpr uint32_t kOwnPullRecordGapMs = 10000;  // an own pull of the same unit is recorded once in this time
 
@@ -4105,7 +4106,7 @@ namespace DungeonLeadKernel
         Engaged,     // the unit beats the party already, or a fight is on: the stock attack, unrecorded
         Busy,        // a pull is under way (it holds the other actions anyway): the stock attack, unrecorded
         NotTank,     // the leader is not a tank: it has no pull
-        Retried,     // the same unit was pulled at range a short while ago and is still not engaged
+        AfterFailure,  // the leader's last ranged pull led to no fight a short while ago: any unit is attacked
         NoRanged,    // no ranged weapon or pull spell
         NoSight,     // the unit is not in line of sight
     };
@@ -4120,7 +4121,7 @@ namespace DungeonLeadKernel
             case OwnPullHow::Engaged:  return "engaged";
             case OwnPullHow::Busy:     return "busy";
             case OwnPullHow::NotTank:  return "not_tank";
-            case OwnPullHow::Retried:  return "retried";
+            case OwnPullHow::AfterFailure: return "after_failure";
             case OwnPullHow::NoRanged: return "no_ranged";
             case OwnPullHow::NoSight:  return "no_sight";
         }
@@ -4137,7 +4138,7 @@ namespace DungeonLeadKernel
         bool isTank = false;
         bool canPull = false;        // the pull strategy exists and can pull this unit (a ranged weapon or spell)
         bool inSight = false;        // the unit is in the leader's line of sight
-        uint32_t msSinceTried = UINT32_MAX;  // since the last ranged pull of this very unit, UINT32_MAX = never
+        uint32_t msSinceFailed = UINT32_MAX;  // since the leader's last ranged pull that led to no fight, UINT32_MAX = none
     };
 
     inline OwnPullHow DecideOwnPullHow(OwnPullHowFacts const& f)
@@ -4152,8 +4153,8 @@ namespace DungeonLeadKernel
             return OwnPullHow::Busy;
         if (!f.isTank)
             return OwnPullHow::NotTank;
-        if (f.msSinceTried < kOwnPullRetryMs)
-            return OwnPullHow::Retried;
+        if (f.msSinceFailed < kOwnPullFailedMs)
+            return OwnPullHow::AfterFailure;
         if (!f.canPull)
             return OwnPullHow::NoRanged;
         if (!f.inSight)
@@ -4165,7 +4166,7 @@ namespace DungeonLeadKernel
     // stock behaviour in a case the setting does not concern.
     inline bool OwnPullRecorded(OwnPullHow v)
     {
-        return v == OwnPullHow::Ranged || v == OwnPullHow::NotTank || v == OwnPullHow::Retried ||
+        return v == OwnPullHow::Ranged || v == OwnPullHow::NotTank || v == OwnPullHow::AfterFailure ||
                v == OwnPullHow::NoRanged || v == OwnPullHow::NoSight;
     }
 
@@ -4173,6 +4174,20 @@ namespace DungeonLeadKernel
     inline bool OwnPullIsNewRecord(bool sameUnit, uint32_t msSinceRecord)
     {
         return !sameUnit || msSinceRecord >= kOwnPullRecordGapMs;
+    }
+
+    // Whether an accepted ranged pull led to a fight: it did once the leader is in combat; it did not once
+    // the pull of mod-playerbots is over (or kOwnPullJudgeMaxMs have passed) and the leader is not.
+    constexpr uint32_t kOwnPullJudgeMaxMs = 20000;
+    enum class OwnPullOutcome : uint8_t { Waiting, Fight, NoFight };
+
+    inline OwnPullOutcome JudgeOwnPull(bool leaderInCombat, bool pullIdle, uint32_t msSinceOrder)
+    {
+        if (leaderInCombat)
+            return OwnPullOutcome::Fight;
+        if (pullIdle || msSinceOrder >= kOwnPullJudgeMaxMs)
+            return OwnPullOutcome::NoFight;
+        return OwnPullOutcome::Waiting;
     }
 
     // ---------------------------------------------------------------------------------------

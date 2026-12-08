@@ -262,17 +262,6 @@ float DungeonLeadRunBackMultiplier::GetValue(Action* action)
         Unit* target = action->GetTarget();
         return target && DungeonPullController::BossOpenHolds(botAI->GetBot(), target) ? 0.0f : 1.0f;
     }
-    // ... and a melee damage dealer does not run in to the pack while it is on its way to the tank: the
-    // same hold (a row's pull, the leader's own ranged pull), in heroic dungeons only, for the few seconds
-    // the hold lasts (no live hold, a creature with a victim, a published hold not refreshed for 5 s: none)
-    if (name == "reach melee")
-    {
-        Player* bot = botAI->GetBot();
-        if (!bot->GetMap() || !bot->GetMap()->IsHeroic() || !DungeonPullController::BossOpenLive(bot))
-            return 1.0f;
-        Unit* target = action->GetTarget();
-        return target && DungeonPullController::BossOpenHolds(bot, target) ? 0.0f : 1.0f;
-    }
     bool const release = name == "auto release" || name == "repop";
     bool const corpseRun = name == "find corpse" || name == "spirit healer" || name == "revive from corpse";
     bool const follow = name == "follow";

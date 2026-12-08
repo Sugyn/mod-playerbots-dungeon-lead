@@ -345,27 +345,31 @@ namespace
         uint32 held = 0;        // units of the pack the party was held from
         bool accepted = false;
         float x = 0.f, y = 0.f, z = 0.f, maxDist = 0.f;
-        uint64 triedTarget = 0;
-        uint32 triedTs = 0;
+        uint32 failedTs = 0;    // the last ranged pull of this leader that led to no fight (0 = none)
+        uint32 orderTs = 0;     // the last ranged order, while it is not yet judged (0 = judged)
     };
     std::mutex g_ownPullMtx;
     std::unordered_map<uint64, OwnPullEntry> g_ownPulls;
 
-    uint32 OwnPullTriedMs(Player* leader, Unit const* target)
+    uint32 OwnPullFailedMs(Player* leader)
     {
         std::lock_guard<std::mutex> lock(g_ownPullMtx);
         auto const it = g_ownPulls.find(leader->GetGUID().GetRawValue());
-        if (it == g_ownPulls.end() || !it->second.triedTs || it->second.triedTarget != target->GetGUID().GetRawValue())
+        if (it == g_ownPulls.end() || !it->second.failedTs)
             return UINT32_MAX;
-        return getMSTimeDiff(it->second.triedTs, getMSTime());
+        return getMSTimeDiff(it->second.failedTs, getMSTime());
     }
 
-    void NoteOwnPullTried(Player* leader, Unit const* target)
+    // A ranged order of the leader's own: judged on the passes that follow (JudgeOwnPull); `ordered` false
+    // is a refused order - a failed pull at once.
+    void NoteOwnPullOrder(Player* leader, bool ordered)
     {
         std::lock_guard<std::mutex> lock(g_ownPullMtx);
         OwnPullEntry& e = g_ownPulls[leader->GetGUID().GetRawValue()];
-        e.triedTarget = target->GetGUID().GetRawValue();
-        e.triedTs = getMSTime();
+        if (ordered)
+            e.orderTs = getMSTime();
+        else
+            e.failedTs = getMSTime();
     }
 
     // Whether the strategy of mod-playerbots has a pull pending or under way.
@@ -373,6 +377,33 @@ namespace
     {
         PullStrategy const* strategy = PullStrategy::Get(botAI);
         return strategy && (strategy->IsPullPendingToStart() || strategy->HasPullStarted() || strategy->HasTarget());
+    }
+
+    // The outcome of the leader's ranged order: a fight (the leader is in combat), or none once the pull is over.
+    // A pull that led to no fight keeps the leader from pulling at range for kOwnPullFailedMs.
+    void JudgeOwnPull(PlayerbotAI* botAI)
+    {
+        Player* bot = botAI->GetBot();
+        uint32 orderTs;
+        {
+            std::lock_guard<std::mutex> lock(g_ownPullMtx);
+            auto const it = g_ownPulls.find(bot->GetGUID().GetRawValue());
+            if (it == g_ownPulls.end() || !it->second.orderTs)
+                return;
+            orderTs = it->second.orderTs;
+        }
+        uint32 const ms = getMSTimeDiff(orderTs, getMSTime());
+        DungeonLeadKernel::OwnPullOutcome const outcome =
+            DungeonLeadKernel::JudgeOwnPull(DungeonPartyState::LeaderFightsEnemy(bot), !PullStrategyBusy(botAI), ms);
+        if (outcome == DungeonLeadKernel::OwnPullOutcome::Waiting)
+            return;
+        std::lock_guard<std::mutex> lock(g_ownPullMtx);
+        auto const it = g_ownPulls.find(bot->GetGUID().GetRawValue());
+        if (it == g_ownPulls.end() || it->second.orderTs != orderTs)
+            return;
+        it->second.orderTs = 0;
+        if (outcome == DungeonLeadKernel::OwnPullOutcome::NoFight)
+            it->second.failedTs = getMSTime();
     }
 
     // The module ends a ranged pull of mod-playerbots early (DungeonLeadKernel::DecidePullEnd): armed with
@@ -545,20 +576,16 @@ namespace
                                        .Done());
     }
 
-    // Whether the unit is one of a row of the route: its entry is a row's and it stands where the row's
-    // creatures stand (a boss row's entry alone). Such a unit is the pull controller's.
-    bool InAnyRow(DungeonRoute const& route, Creature const* c)
+    // Whether the unit belongs to the row the step is on: its entry is the row's and it spawned within the
+    // distance a row's creatures spawn from its position (DungeonPacks::kMemberRadius). Such a unit is the
+    // pull controller's.
+    bool InCurrentRow(DungeonRoute const& route, DungeonLeadState const& st, Creature const* c)
     {
-        for (uint32 i = 0; i < route.steps.size(); ++i)
-        {
-            DungeonPack const p = DungeonPacks::ForStep(route, i);
-            if (!p.Exists() ||
-                std::find(p.expectedEntries.begin(), p.expectedEntries.end(), c->GetEntry()) == p.expectedEntries.end())
-                continue;
-            if (p.bossPack || c->GetExactDist(p.x, p.y, p.z) <= p.probeRadius)
-                return true;
-        }
-        return false;
+        DungeonPack const p = st.stepIndex < route.steps.size() ? DungeonPacks::ForStep(route, st.stepIndex, st.spotIndex)
+                                                               : DungeonPack();
+        return p.Exists() &&
+               std::find(p.expectedEntries.begin(), p.expectedEntries.end(), c->GetEntry()) != p.expectedEntries.end() &&
+               c->GetHomePosition().GetExactDist(p.x, p.y, p.z) <= DungeonPacks::kMemberRadius;
     }
 
     // The creatures the pack of an own pull is made of: the target and the unengaged hostile creatures
@@ -725,6 +752,7 @@ void DungeonPullController::Update(PlayerbotAI* botAI, DungeonPartySnapshot cons
     DungeonLeadState& st = sDungeonRouteMgr.State(bot->GetGUID());
     Group* group = bot->GetGroup();
     LookAtOwnPull(botAI);
+    JudgeOwnPull(botAI);
     WatchPullEnd(botAI);
     uint32 const stepBefore = st.stepIndex;
 
@@ -831,6 +859,9 @@ void DungeonPullController::Update(PlayerbotAI* botAI, DungeonPartySnapshot cons
     // The skull and the cross of ours come off meanwhile (DungeonTargetManager), as on the way to a stand spot:
     // the skull counts as an attacker, so the tank's assist would charge the row.
     st.pullMemberFights = DungeonLeadKernel::MemberFightHoldsMarks(holdCovers, f.memberFights, f.leaderInCombat);
+    // the leader's own ranged pull of mod-playerbots is under way: no order of the controller's over it
+    f.pullBusy = DungeonLeadKernel::OwnRangedPullCovers(sDungeonLeadConfig.dungeonLeadOwnRangedPull, heroicMap) &&
+                 PullStrategyBusy(botAI);
     f.orderRefused = st.pullOrderRefused;
     // Patrols only matter once the pull is about to be made (in range, party ready).
     Creature* patrol = nullptr;
@@ -1120,7 +1151,7 @@ bool DungeonPullController::TryOwnRangedPull(PlayerbotAI* botAI, Unit* target, c
     DungeonLeadKernel::OwnPullHowFacts f;
     f.mode = sDungeonLeadConfig.dungeonLeadOwnRangedPull;
     f.heroicMap = heroic;
-    f.rowUnit = creature && route && InAnyRow(*route, creature);
+    f.rowUnit = creature && route && InCurrentRow(*route, st, creature);
     // a unit that beats the party already, a fight that is on, a member fighting something: the stock attack
     // (the tank engages it, wherever it stands)
     bool attacksParty = false;
@@ -1132,7 +1163,7 @@ bool DungeonPullController::TryOwnRangedPull(PlayerbotAI* botAI, Unit* target, c
     f.isTank = PlayerbotAI::IsTank(bot);
     f.canPull = creature && strategy && strategy->CanDoPullAction(target);
     f.inSight = bot->IsWithinLOSInMap(target);
-    f.msSinceTried = OwnPullTriedMs(bot, target);
+    f.msSinceFailed = OwnPullFailedMs(bot);
 
     DungeonLeadKernel::OwnPullHow const verdict = DungeonLeadKernel::DecideOwnPullHow(f);
     if (!DungeonLeadKernel::OwnPullRecorded(verdict))
@@ -1142,12 +1173,14 @@ bool DungeonPullController::TryOwnRangedPull(PlayerbotAI* botAI, Unit* target, c
         return false;  // the stock attack follows at once, and NoteOwnAttack records it
 
     // "pull my target" takes the unit from an event whose source is "attack anything"
-    NoteOwnPullTried(bot, target);
-    if (!botAI->DoSpecificAction("pull my target", Event("attack anything", target->GetGUID()), /*silent*/ true))
+    bool const ordered = botAI->DoSpecificAction("pull my target", Event("attack anything", target->GetGUID()), /*silent*/ true);
+    NoteOwnPullOrder(bot, ordered);
+    if (!ordered)
     {
         why = "refused";
         return false;
     }
+    ArmPullEnd(bot, /*own*/ true);
     // the damage dealers and the healer stay back until the pack has the tank as its victim, for a few seconds
     std::vector<uint64> const pack = OwnPullPack(bot, target);
     PublishBossHold(bot, bot->GetGroup(), pack, DungeonLeadKernel::kOwnPullHoldMs);
@@ -1162,4 +1195,19 @@ void DungeonPullController::NoteOwnAttack(PlayerbotAI* botAI, Unit* target, char
     if (!target || !why || !*why)
         return;
     BeginOwnPullRecord(botAI->GetBot(), target, "attack", why, accepted, 0);
+}
+
+void DungeonPullController::ForgetLeader(ObjectGuid leader)
+{
+    uint64 const key = leader.GetRawValue();
+    {
+        std::lock_guard<std::mutex> lock(g_ownPullMtx);
+        g_ownPulls.erase(key);
+    }
+    {
+        std::lock_guard<std::mutex> lock(g_pullEndMtx);
+        g_pullEnds.erase(key);
+    }
+    std::lock_guard<std::mutex> lock(g_leaderHoldMtx);
+    g_leaderHolds.erase(key);
 }
