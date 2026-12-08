@@ -73,11 +73,15 @@ consumables). A hunter, mage, rogue or warlock keeps the randomizer's spec, so a
 warlock's soul shards are the factory's. `ValidationDpsSpec` does not apply to a party of the set.
 Every tank has a ranged pull tool, the one mod-playerbots' own pull uses for its class: a warrior a
 ranged weapon with ammunition (Heroic Throw from level 80), a paladin Avenger's Shield or Hand of
-Reckoning, a druid Faerie Fire (Feral), a death knight Death Grip or Icy Touch; a tank without it is
-not used. A bear under level 18 has no Faerie Fire (Feral) yet and so no ranged pull: it needs Growl
-and is sent in with the attack order, as a bear of that level would be. All five roles of a party are
-taken from the pool's characters of the class and faction (Alliance shamans are draenei, Horde
-paladins blood elves, druids night elves or tauren).
+Reckoning, a druid Faerie Fire (Feral), a death knight Death Grip (the test tool teaches it: no
+trainer or quest of the server's data does); a tank without it is not used. A bear under level 18
+has no Faerie Fire (Feral) yet and so no ranged pull: it needs Growl and is sent in with the attack
+order, as a bear of that level would be. The five seats of a party are characters of the pool, all of
+one faction: the faction that has more parties' worth of free characters of the party's classes. On
+the Alliance side every shaman is a draenei, on the Horde side every paladin a blood elf, and a druid
+is a night elf or a tauren, so P2, P3, P4 and P5 can be formed in either faction. When none of the
+set's parties can be formed at a dungeon's level, the single party is sent in, and its records say
+`legacy` as `party_id`.
 
 The party is recorded as `P1`-`P5`: in the `scenario_id` of every event (`lfg<id>-lvl<level>-p2-bot5-lfg-target-level`),
 in `party_id` of the `start` and `party_roster` events and of the campaign's `run_result` and

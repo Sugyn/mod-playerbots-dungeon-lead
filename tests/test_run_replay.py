@@ -1035,6 +1035,20 @@ class SummaryTest(unittest.TestCase):
             self.assertIn("| P2 | 2 (0 unknown) | 1 | 50% |", md)
             self.assertIn("| Shadowfang Keep | 1 / 1 | 1 / 2 |", md)
 
+    def test_a_run_of_a_party_set_that_got_the_single_party_is_named_so(self):
+        from tools.run_replay import summary
+        with tempfile.TemporaryDirectory() as d:
+            a = write_campaign(d, "camp-l", [
+                campaign_run("1", "camp-l", minutes=30, profile="p1-bot5-lfg-target-level"),
+                campaign_run("2", "camp-l", lfg=4, minutes=25)],
+                validation_profile="bot5-party-set-lfg-target-level")
+            s = summary.build([a])
+            self.assertEqual(sorted((r["run_id"], r["party"]) for r in s["runs"]), [("1", "P1"), ("2", "legacy")])
+            self.assertEqual([g["party"] for g in s["parties"]], ["P1", "legacy"])
+            # a campaign without a set has no party at all
+            b = write_campaign(d, "camp-m", [campaign_run("3", "camp-m")])
+            self.assertEqual([r["party"] for r in summary.build([b])["runs"]], [None])
+
     def test_party_of_a_scenario(self):
         from tools.run_replay import summary
         self.assertEqual(summary._party("lfg8-lvl20-p3-bot5-lfg-target-level"), "P3")

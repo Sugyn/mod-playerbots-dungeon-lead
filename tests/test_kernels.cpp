@@ -4131,6 +4131,9 @@ namespace
 
         // names
         Check(PartyName(3) == "P3" && PartyName(0).empty() && PartyName(9).empty(), "party names");
+        Check(PartyId(3, true) == "P3" && PartyId(3, false) == "P3", "the id of a party of the set");
+        Check(PartyId(0, true) == "legacy" && PartyId(0, false).empty(),
+              "the single party sent in by a campaign with a set is named, without a set it has no id");
         Check(PartyOfProfile(PartyProfile(4)) == 4 && PartyOfProfile(PartyProfile(0)) == 0, "profile round trip");
         Check(PartyProfile(0) == "bot5-wtank-phealer-wmr-dps-lfg-target-level", "the legacy profile name is kept");
         Check(PartyOfProfile("p6-bot5") == 0 && PartyOfProfile("p2x") == 0 && PartyOfProfile("") == 0, "not a party profile");

@@ -45,6 +45,9 @@ def _profile(scenario_id):
     return parts[2] if len(parts) == 3 and parts[0].startswith("lfg") and parts[1].startswith("lvl") else None
 
 
+PARTY_SET_PROFILE = "bot5-party-set-lfg-target-level"  # the profile a campaign with a party set names
+
+
 def _party(scenario_id):
     # "lfg8-lvl20-p2-bot5-lfg-target-level" -> "P2" (a party of the validation party set); None for the
     # single party every campaign had before the set
@@ -66,7 +69,9 @@ def _row(m, v, campaign_id, profile, source):
         "context_id": (ctx or {}).get("context_id"),
         "context": {k: ctx.get(k) for k in CONTEXT_PARTS + ("incomplete",)} if ctx else None,
         "profile": profile or _profile(md.get("scenario_id")),
-        "party": _party(md.get("scenario_id")),
+        # a run of a campaign with a party set whose scenario names no party: no party of the set fitted its level
+        # and the single party was sent in
+        "party": _party(md.get("scenario_id")) or ("legacy" if profile == PARTY_SET_PROFILE else None),
         "started_at": md.get("started_at"), "complete_record": md.get("complete_record"),
         "result": v["result"], "health": v["health"], "warnings": v.get("warnings", []),
         "duration_ms": md["duration_ms"], "wipes": mt["wipes"], "deaths": mt["deaths"],

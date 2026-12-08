@@ -6905,6 +6905,13 @@ namespace DungeonLeadKernel
         return party >= 1 && party <= kPartyMax ? "P" + std::to_string(party) : std::string();
     }
 
+    // party_id of a run's records: P1-P5, "legacy" for a campaign that has a party set when none of its slots
+    // could be formed at the dungeon's level (the single party was sent in), empty for a campaign without a set.
+    inline std::string PartyId(int party, bool setNamed)
+    {
+        return party >= 1 && party <= kPartyMax ? PartyName(party) : setNamed ? std::string("legacy") : std::string();
+    }
+
     // scenario_id's profile part: the legacy party keeps its name, so a campaign without a party set
     // reads as before.
     inline std::string PartyProfile(int party)

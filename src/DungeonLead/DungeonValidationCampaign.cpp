@@ -95,6 +95,12 @@ namespace
         return out;
     }
 
+    // party_id of a run's records (DungeonLeadKernel::PartyId): "legacy" when the set had no party for the level
+    std::string PartyIdOf(Slot const& slot)
+    {
+        return DungeonLeadKernel::PartyId(slot.party, !sDungeonLeadConfig.dungeonLeadValidationPartySlots.empty());
+    }
+
     std::string CampaignProfile()
     {
         return sDungeonLeadConfig.dungeonLeadValidationPartySlots.empty() ? DungeonLeadKernel::PartyProfile(0)
@@ -299,7 +305,7 @@ namespace
                                                     .Str("campaign_id", g_campaignId)
                                                     .Num("lfg_id", uint32_t(slot.lfg))
                                                     .Num("pass", uint32_t(slot.pass))
-                                                    .Str("party_id", DungeonLeadKernel::PartyName(slot.party))
+                                                    .Str("party_id", PartyIdOf(slot))
                                                     .Str("reason", "party_never_started")
                                                     .Done());
                     g_queue.push_back({slot.lfg, slot.pass, true});
@@ -314,7 +320,7 @@ namespace
                                                 .Str("campaign_id", g_campaignId)
                                                 .Num("lfg_id", uint32_t(slot.lfg))
                                                 .Num("pass", uint32_t(slot.pass))
-                                                .Str("party_id", DungeonLeadKernel::PartyName(slot.party))
+                                                .Str("party_id", PartyIdOf(slot))
                                                 .Str("run_started_at", slot.startedAt)
                                                 .Str("tank", slot.bots.empty() ? "" : slot.bots.front())
                                                 .Bool("started", slot.started)
@@ -492,7 +498,7 @@ void DungeonLead::ValidationLineage(std::string const& tankName, std::string& ca
             campaignId = g_campaignId;
             scenarioId = "lfg" + std::to_string(slot.lfg) + "-lvl" + std::to_string(TargetLevel(slot.lfg)) + "-" +
                          DungeonLeadKernel::PartyProfile(slot.party);
-            partyId = DungeonLeadKernel::PartyName(slot.party);
+            partyId = PartyIdOf(slot);
             return;
         }
 }

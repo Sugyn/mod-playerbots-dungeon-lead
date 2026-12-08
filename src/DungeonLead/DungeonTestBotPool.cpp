@@ -611,6 +611,9 @@ void DungeonLead::TestBotPoolTick()
         return;
     lastRun = now;
 
+    // The preparation of the bots that have logged in runs here, on the world thread, one after the other: a
+    // campaign that sends in many parties at once makes one long pass. Said when it takes more than 100 ms.
+    uint32 prepared = 0;
     for (TestBotLease& lease : g_leases)
     {
         if (lease.state != TestBotLeaseState::LoggingIn)
@@ -624,6 +627,7 @@ void DungeonLead::TestBotPoolTick()
             LOG_INFO("playerbots.dungeonlead", "[DungeonLead][TestBotPool] {} logged in, preparing profile ({})",
                      lease.name, RoleName(lease.role));
             PrepareProfile(bot, lease);
+            ++prepared;
             bool const ok = VerifyReady(bot, lease);
             lease.state = ok ? TestBotLeaseState::Ready : TestBotLeaseState::Failed;
             lease.stateTs = now;
@@ -643,6 +647,11 @@ void DungeonLead::TestBotPoolTick()
                      lease.name, LOGIN_TIMEOUT_MS);
         }
     }
+
+    if (prepared)
+        if (uint32 const ms = GetMSTimeDiffToNow(now); ms > 100)
+            LOG_INFO("playerbots.dungeonlead", "[DungeonLead][TestBotPool] prepared {} bots in one pass: {} ms on the world thread",
+                     prepared, ms);
 
     // Straggler check: a party member RunTestParty() teleported into the dungeon but who never
     // actually landed there (see the TestBotLease struct comment). entryMapId is cleared once a
