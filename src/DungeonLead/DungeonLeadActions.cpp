@@ -10,6 +10,7 @@
 #include "DungeonLeadConfig.h"
 #include "DungeonLeadCanary.h"
 #include "DungeonLeadBrain.h"
+#include "DungeonExtraPackLive.h"
 #include "DungeonLeadKernels.h"
 #include "DungeonPack.h"
 #include "DungeonInteractionController.h"
@@ -1557,6 +1558,9 @@ void DungeonLead::ObserveCombatEvidence(PlayerbotAI* botAI, DungeonLeadState& st
                           .Num("healer_mana_pct", brought.healerManaPct)
                           .Num("other_mana_pct", brought.otherManaPct)
                           .Num("since_wipe_ms", DungeonLeadKernel::SinceWipeMs(st.wipeCount, st.lastWipeTs, getMSTime()))
+                          .Num("pull_x", bot->GetPositionX())
+                          .Num("pull_y", bot->GetPositionY())
+                          .Num("pull_z", bot->GetPositionZ())
                           .Done());
         // the first unit is the attacker nearest the leader (the order of `attackers` is the party's
         // order, not the fight's)
@@ -1565,6 +1569,18 @@ void DungeonLead::ObserveCombatEvidence(PlayerbotAI* botAI, DungeonLeadState& st
             if (bot->GetExactDist(c) < bot->GetExactDist(first))
                 first = c;
         RecordFightOpener(botAI, st, group, first);
+        st.extraPack.Open(DungeonExtraPack::NearbyNodes(bot, first), first->GetGUID().GetRawValue(), bot->GetPositionX(),
+                          bot->GetPositionY());
+    }
+    // the tank's position and the units that ran for help, for the joins of this pass (extra pack telemetry)
+    uint32 const fightMs = st.fightStartTs ? GetMSTimeDiffToNow(st.fightStartTs) : 0;
+    if (st.extraPack.IsOpen())
+    {
+        st.extraPack.NoteLeader(fightMs, bot->GetPositionX(), bot->GetPositionY());
+        for (std::size_t i = st.extraPack.FleeCursor(); i < st.fleeReported.size(); ++i)
+            if (Creature* fleeing = ObjectAccessor::GetCreature(*bot, st.fleeReported[i]))
+                st.extraPack.NoteFlee(fightMs, fleeing->GetPositionX(), fleeing->GetPositionY());
+        st.extraPack.SetFleeCursor(st.fleeReported.size());
     }
     DungeonRoute const* const fightRoute = st.lfgId ? sDungeonRouteMgr.GetByLfgId(st.lfgId) : nullptr;
     for (auto const& [c, victim] : attackers)
@@ -1583,16 +1599,27 @@ void DungeonLead::ObserveCombatEvidence(PlayerbotAI* botAI, DungeonLeadState& st
             st.fightBosses.push_back(boss);
         }
         bool const inPack = std::find(st.packLocked.begin(), st.packLocked.end(), c->GetGUID()) != st.packLocked.end();
-        RecordEventV2(botAI, "combat_unit_joined",
-                      JsonLine()
-                          .Num("fight_id", uint32_t(st.fightId))
-                          .Raw("unit", UnitJson(c))
-                          .Num("level", uint32_t(c->GetLevel()))
-                          .Bool("elite", c->isElite())
-                          .Bool("in_pack", inPack)
-                          .Num("pack_id", uint32_t(st.packId))
-                          .Str("victim", victim->GetName())
-                          .Done());
+        JsonLine joined;
+        joined.Num("fight_id", uint32_t(st.fightId))
+            .Raw("unit", UnitJson(c))
+            .Num("level", uint32_t(c->GetLevel()))
+            .Bool("elite", c->isElite())
+            .Bool("in_pack", inPack)
+            .Num("pack_id", uint32_t(st.packId))
+            .Str("victim", victim->GetName());
+        if (st.extraPack.IsOpen())
+        {
+            DungeonExtraPack::JoinFacts const facts = DungeonExtraPack::MakeJoin(bot, c, victim, fightMs);
+            DungeonExtraPack::Verdict const verdict = st.extraPack.Join(facts);
+            joined.Str("pack_role", DungeonExtraPack::RoleName(verdict.role));
+            if (verdict.role == DungeonExtraPack::Role::Extra)
+                joined.Str("extra_reason", DungeonExtraPack::ReasonName(verdict.reason));
+            joined.Num("from_home_yd", facts.fromHomeYd)
+                .Str("victim_role", PlayerbotAI::IsTank(victim) ? "tank" : PlayerbotAI::IsHeal(victim) ? "healer" : "dps")
+                .Num("victim_dist_yd", c->GetExactDist(victim))
+                .Num("leader_home_yd", DungeonExtraPack::Dist2(bot->GetPositionX(), bot->GetPositionY(), facts.home.x, facts.home.y));
+        }
+        RecordEventV2(botAI, "combat_unit_joined", joined.Done());
     }
     // deaths of this fight's units (still in memory: the corpse stays while the fight lasts)
     for (ObjectGuid const& g : st.fightUnits)
@@ -1603,6 +1630,7 @@ void DungeonLead::ObserveCombatEvidence(PlayerbotAI* botAI, DungeonLeadState& st
         if (c && !c->IsAlive())
         {
             st.fightDead.push_back(g);
+            st.extraPack.NoteDeath(g.GetRawValue());
             st.walkKillSeen = true;  // a kill restarts the walk's stuck measurement (DecideWalkClockAtTravel)
             RecordEventV2(botAI, "mob_died", JsonLine().Num("fight_id", uint32_t(st.fightId)).Raw("unit", UnitJson(c)).Done());
             // A route boss killed while the party worked on another step (it came down to a nearby
@@ -1666,6 +1694,16 @@ void DungeonLead::ObserveCombatEvidence(PlayerbotAI* botAI, DungeonLeadState& st
             .Num("units", uint32_t(st.fightUnits.size()))
             .Num("killed", uint32_t(st.fightDead.size()))
             .Bool("leader_alive", bot->IsAlive());
+        if (st.extraPack.IsOpen())
+        {
+            DungeonExtraPack::Summary const& pack = st.extraPack.Totals();
+            ended.Num("own_pack", pack.ownPack)
+                .Num("own_summons", pack.ownSummons)
+                .Num("extras", pack.extras)
+                .Num("peak_alive", pack.peakAlive)
+                .Num("first_extra_ms", pack.firstExtraMs)
+                .Raw("extra_reasons", DungeonExtraPack::ReasonsJson(pack));
+        }
         if (!bosses.empty())
             ended.Raw("bosses", "[" + bosses + "]");
         RecordEventV2(botAI, "fight_ended", ended.Done());
@@ -1673,6 +1711,7 @@ void DungeonLead::ObserveCombatEvidence(PlayerbotAI* botAI, DungeonLeadState& st
         st.fightUnits.clear();
         st.fightDead.clear();
         st.fleeReported.clear();
+        st.extraPack.Reset();
     }
     // members who left the group take their samples with them
     st.memberWatch.erase(std::remove_if(st.memberWatch.begin(), st.memberWatch.end(),

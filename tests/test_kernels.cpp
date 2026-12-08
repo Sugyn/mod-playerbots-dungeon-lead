@@ -1,6 +1,7 @@
 // Unit tests for src/DungeonLead/DungeonLeadKernels.h - no worldserver needed.
 // Run: tools/run_tests.sh
 
+#include "DungeonExtraPack.h"
 #include "DungeonLeadKernels.h"
 #include "DungeonRouteTypes.h"
 #include "DungeonTelemetryBuffer.h"
@@ -7519,6 +7520,92 @@ namespace
     }
 }
 
+void TestExtraPack()
+{
+    using namespace DungeonExtraPack;
+    auto node = [](uint64_t id, float x, float y, uint64_t formation = 0) { Node n; n.id = id; n.x = x; n.y = y; n.formation = formation; return n; };
+    // the chain: 1 - 2 - 3 (9 yd apart each), 4 far away, 5 and 6 one formation far from the rest
+    std::vector<Node> const nodes = {node(1, 0, 0), node(2, 9, 0), node(3, 18, 0), node(4, 60, 0), node(5, 0, 100, 7), node(6, 0, 140, 7)};
+    std::vector<uint64_t> const chain = ChainClosure(nodes, 0);
+    Check(chain.size() == 3 && std::find(chain.begin(), chain.end(), 3) != chain.end() && std::find(chain.begin(), chain.end(), 4) == chain.end(),
+          "the pack is the chain of homes within 10 yd, also past the units that never join");
+    Check(ChainClosure(nodes, 4).size() == 2, "units of one formation are one pack");
+    Check(ChainClosure(nodes, 99).empty(), "no seed, no pack");
+    std::vector<Node> many;
+    for (int i = 0; i < 200; ++i)
+        many.push_back(node(uint64_t(i + 1), float(i), 0));
+    Check(ChainClosure(many, 0).size() == kMaxNodes, "the closure looks at no more than the node limit");
+    Check(AggroYd(70, 70) == 20.0f && AggroYd(75, 70) == 25.0f && AggroYd(40, 70) == 5.0f && AggroYd(200, 70) == 45.0f, "the detection range");
+
+    auto join = [&](uint64_t id, Node home, uint32_t ms, float from = 0) { JoinFacts j; j.id = id; j.hasSpawn = true; j.home = home; j.ms = ms; j.fromHomeYd = from; return j; };
+    Tracker t;
+    Check(!t.IsOpen() && t.Join(join(1, nodes[0], 0)).role == Role::OwnPack && t.Totals().ownPack == 0, "a tracker that was not opened counts nothing");
+    t.Open(nodes, 1, 0, -15);
+    Check(t.IsOpen(), "opened");
+    Check(t.Join(join(1, nodes[0], 0)).role == Role::OwnPack, "the opener is the pack");
+    Check(t.Join(join(3, nodes[2], 100)).role == Role::OwnPack, "a member that is only in the chain joins the pack");
+    JoinFacts summon = join(900, node(0, 0, 0), 500);
+    summon.hasSpawn = false;
+    Check(t.Join(summon).role == Role::OwnSummon, "a unit with no spawn is a summon");
+    Check(t.Join(join(1, nodes[0], 900)).role == Role::OwnPack && t.Totals().ownPack == 2, "a unit that is already known is not counted twice");
+    // a patrol and a far unit, at the pull
+    JoinFacts patrol = join(10, node(10, 30, 0), 1000);
+    patrol.waypoint = true;
+    Verdict v = t.Join(patrol);
+    Check(v.role == Role::Extra && v.reason == Reason::Patrol, "a waypoint unit is a patrol");
+    v = t.Join(join(11, node(11, 40, 0), 1200, 35));
+    Check(v.reason == Reason::AwayFromHome, "a unit far from its home when it joined");
+    // joins with the pull: in range of the leader at the start (home 25 yd from (0,-15)) or not
+    v = t.Join(join(12, node(12, 15, -15), 1500));
+    Check(v.reason == Reason::PullInRange, "with the pull and in range of the leader");
+    v = t.Join(join(13, node(13, 70, -15), 2000));
+    Check(v.reason == Reason::PullLinked, "with the pull and out of range of the leader");
+    // later: the leader walks toward 14, stays out of range of 15
+    t.NoteLeader(5000, 60, -10);
+    v = t.Join(join(14, node(14, 75, -10), 6000));
+    Check(v.reason == Reason::TankMovedIn, "the leader came into range later");
+    v = t.Join(join(15, node(15, 0, -20), 6500));
+    Check(v.reason == Reason::InRangeLate, "in range from the start, joined late");
+    JoinFacts member = join(16, node(16, -90, -15), 9000);
+    member.victimIsMember = true;
+    v = t.Join(member);
+    Check(v.reason == Reason::MemberOrPet, "a member that is not the tank was its victim");
+    member = join(17, node(17, -90, 100), 9000);
+    member.victimIsMember = true;
+    member.victimIsTank = true;
+    v = t.Join(member);
+    Check(v.reason == Reason::Unexplained, "nothing explains a unit that attacked the tank from afar");
+    v = t.Join(join(18, node(18, -90, 108), 9500));
+    Check(v.reason == Reason::CallChain, "a unit next to one that is in the fight called it");
+    t.NoteFlee(9600, 200, 200);
+    v = t.Join(join(19, node(19, 210, 200), 12000));
+    Check(v.reason == Reason::FleeHelp, "a unit that ran for help brought it");
+    v = t.Join(join(20, node(20, 210, 200), 40000));
+    Check(v.reason != Reason::FleeHelp, "a flee note counts for 12 s only");
+    Summary const& total = t.Totals();
+    Check(total.ownPack == 2 && total.ownSummons == 1 && total.extras == 11, "totals by role");
+    Check(total.firstExtraMs == 1000 && total.byReason[size_t(Reason::Patrol)] == 1, "first extra and reasons");
+    Check(total.peakAlive == 14, "peak alive");
+    t.NoteDeath(10);
+    t.NoteDeath(10);
+    t.Join(join(21, node(21, 0, 300), 41000));
+    Check(ReasonsJson(total).find("\"patrol\":1") != std::string::npos && ReasonsJson(Summary()) == "{}", "reasons as json");
+    // bounds
+    Tracker big;
+    big.Open(nodes, 1, 0, 0);
+    for (uint64_t i = 100; i < 400; ++i)
+        big.Join(join(i, node(i, 500.0f + float(i) * 20, 0), 1000));
+    Check(big.Totals().extras == 300 && big.Totals().peakAlive == 300, "many units are counted, the memory is bounded");
+    for (int i = 0; i < 100; ++i)
+        big.NoteLeader(uint32_t(i), 0, 0);
+    for (int i = 0; i < 100; ++i)
+        big.NoteFlee(uint32_t(i), 0, 0);
+    Check(big.Join(join(9999, node(9999, 0, 0), 5000)).role == Role::Extra, "a long list of samples does not break a join");
+    Check(std::string(ReasonName(Reason::TankMovedIn)) == "tank_moved_in" && std::string(RoleName(Role::OwnPack)) == "own" &&
+              std::string(ReasonName(Reason::Count)).empty(),
+          "names");
+}
+
 int main()
 {
     TestDropDecision();
@@ -7598,6 +7685,7 @@ int main()
     TestEvadingUnits();
     TestLivenessMove();
     TestSkipAfterWipe();
+    TestExtraPack();
     TestBossState();
     TestStandSpot();
     TestKillFirst();
