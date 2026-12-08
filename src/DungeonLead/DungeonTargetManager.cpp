@@ -331,12 +331,15 @@ bool DungeonTargetManager::Update(PlayerbotAI* botAI)
     // (a unit left marked by an earlier round) are taken off, and the plan stays as it is: the pull
     // controller and the walk read it, and the marks follow once the leader holds the spot.
     bool changed = false;
-    bool const holdMarks = StandMarksHeld(botAI, st);
+    // (and while a member fights something where the leader waits for the pull: DungeonLeadKernel::
+    // MemberFightHoldsMarks - the skull counts as an attacker, the tank's assist would charge the row)
+    bool const standHeld = StandMarksHeld(botAI, st);
+    bool const holdMarks = standHeld || st.pullMemberFights;
     if (holdMarks)
     {
         changed |= SyncMark(botAI, group, RtiTargetValue::skullIndex, ObjectGuid::Empty, st.skullGuid);
         changed |= SyncMark(botAI, group, RtiTargetValue::crossIndex, ObjectGuid::Empty, st.crossGuid);
-        if (!st.markHoldTold && (!primary.IsEmpty() || !secondary.IsEmpty()))
+        if (standHeld && !st.markHoldTold && (!primary.IsEmpty() || !secondary.IsEmpty()))
         {
             st.markHoldTold = true;
             DungeonRouteStep const& step = route->steps[st.stepIndex];  // StandMarksHeld found it

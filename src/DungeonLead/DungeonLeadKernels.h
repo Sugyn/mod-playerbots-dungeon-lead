@@ -1266,7 +1266,7 @@ namespace DungeonLeadKernel
     // healer out of reach - is watched like any other state.
     inline bool LivenessRepeatEvent(std::string_view event)
     {
-        return event == "waiting" || event == "leader_hold" || event == "pull_stay" || event == "own_pull" || event == "pack_state" ||
+        return event == "waiting" || event == "leader_hold" || event == "pull_stay" || event == "own_pull" || event == "pull_end_early" || event == "pack_state" ||
                event == "pack_resolution" || event == "pull_state" ||
                event == "leash_hold" || event == "pickup_hold" || event == "pickup_hold_end" ||
                event == "target_plan" || event == "mark_moon" ||
@@ -3980,7 +3980,8 @@ namespace DungeonLeadKernel
 
     inline LeaderHold DecideLeaderHold(LeaderHoldFacts const& f)
     {
-        if (!f.enabled || !f.row || !f.leaderAlive || f.released)
+        // (a stand row has no melee fallback: a release is never final there)
+        if (!f.enabled || !f.row || !f.leaderAlive || (f.released && !f.standRow))
             return LeaderHold::Off;
         switch (f.pull)
         {
@@ -4004,7 +4005,8 @@ namespace DungeonLeadKernel
         }
         if (f.leaderInCombat || f.packEngaged)
             return LeaderHold::Fight;
-        if (f.memberFights)
+        // (a stand row keeps its units held: the tank must not charge the den for a fight elsewhere)
+        if (f.memberFights && !f.standRow)
             return LeaderHold::MemberFight;
         if (!f.standRow && f.pull == PullState::WaitingParty && f.msWaitingParty >= kLeaderHoldPartyWaitMs)
             return LeaderHold::PartyWait;
@@ -4043,9 +4045,10 @@ namespace DungeonLeadKernel
     // A member that fights something (an add that beats the healer) is a fight that has begun as well: the
     // skull always counts as an attacker, so the unit the tank assist chooses can be the held one while a
     // member needs the tank elsewhere.
-    inline bool LeaderHoldBlocksAttack(bool unitHeld, bool leaderInCombat, bool unitAttacksParty, bool memberFights)
+    inline bool LeaderHoldBlocksAttack(bool unitHeld, bool leaderInCombat, bool unitAttacksParty, bool memberFights,
+                                       bool standRow)
     {
-        return unitHeld && !leaderInCombat && !unitAttacksParty && !memberFights;
+        return unitHeld && !leaderInCombat && !unitAttacksParty && (!memberFights || standRow);
     }
 
     // A member counts as fighting something when it is in combat and has a victim or an attacker: a combat
@@ -4170,6 +4173,61 @@ namespace DungeonLeadKernel
     inline bool OwnPullIsNewRecord(bool sameUnit, uint32_t msSinceRecord)
     {
         return !sameUnit || msSinceRecord >= kOwnPullRecordGapMs;
+    }
+
+    // ---------------------------------------------------------------------------------------
+    // The tank does not stand idle at a ranged pull
+    // ---------------------------------------------------------------------------------------
+    // mod-playerbots' pull keeps every other action off the tank until the pull target is in melee reach,
+    // casts, or 15 s have passed ("pull end"). Against archers, which stay where they are, the tank stood
+    // idle for the 15 s while the pack's other members hit the party. After a ranged order of ours, where the
+    // leader is held (TankWaitsForPull) or pulls on its own (OwnRangedPull), the pull is ended by the
+    // module - "pull end" lifts the lock - when a creature in the fight attacks another member (the tank
+    // has its taunt), or when the leader has been in combat kPullEndNoMeleeMs and the pull target is still
+    // not in melee reach. Never at a stand spot: the tank's own attack would walk it into the den the spot
+    // keeps the party out of; the pull keeps its 15 s there.
+    constexpr uint32_t kPullEndNoMeleeMs = 4000;
+    constexpr uint32_t kPullEndWatchMaxMs = 20000;  // an order is watched for this long at most
+
+    enum class PullEnd : uint8_t { None, MemberAttacked, NoMelee };
+
+    inline char const* ToString(PullEnd v)
+    {
+        switch (v)
+        {
+            case PullEnd::None:           return "none";
+            case PullEnd::MemberAttacked: return "member_attacked";
+            case PullEnd::NoMelee:        return "no_melee";
+        }
+        return "none";
+    }
+
+    struct PullEndFacts
+    {
+        bool armed = false;          // a ranged order of ours is under way
+        bool standRow = false;
+        bool memberAttacked = false;  // a creature attacks a member of the party other than the leader
+        uint32_t msLeaderCombat = 0;  // how long the leader has been in combat since the order (0 = not in combat)
+        bool targetInMelee = false;
+    };
+
+    inline PullEnd DecidePullEnd(PullEndFacts const& f)
+    {
+        if (!f.armed || f.standRow)
+            return PullEnd::None;
+        if (f.memberAttacked)
+            return PullEnd::MemberAttacked;
+        if (f.msLeaderCombat >= kPullEndNoMeleeMs && !f.targetInMelee)
+            return PullEnd::NoMelee;
+        return PullEnd::None;
+    }
+
+    // The pull is to be ended where the hold covers the row (or for the leader's own ranged pull).
+    // Marks of ours come off, and the pull gives no order, while a member fights something and the leader
+    // does not: the skull counts as an attacker, so the tank's assist would charge the row.
+    inline bool MemberFightHoldsMarks(bool holdCovers, bool memberFights, bool leaderInCombat)
+    {
+        return holdCovers && memberFights && !leaderInCombat;
     }
 
     // While a stand row's unit cannot be attacked, the party fights its adds, not the pack: the unit

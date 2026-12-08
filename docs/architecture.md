@@ -167,19 +167,34 @@ and the tank runs in from there - and `return to pull position` brings the tank 
 order is refused, when a fight has begun (the leader's, the pack's, or any living member's: the skull always counts as an
 attacker, so the creature the tank assist chooses can be the held one while a patrol beats the healer - the leader's AI asks
 for a member in combat with a victim or an attacker at the moment it would attack, and the controller gives no pull order while
-a member fights, its stale combat flag not counted; the hold is back when that fight is over), and, for a row with no stand
+a member fights, its stale combat flag not counted; the hold is back when that fight is over. Meanwhile the skull and the
+cross of the module come off, as on the way to a stand spot, since the skull counts as an attacker and the tank's assist would
+charge the row. At a row with a stand spot nothing of this releases the held units: the tank must not charge the den for a
+fight elsewhere, and the row keeps its no-melee rule), and, for a row with no stand
 spot, for good (the old behaviour returns for the rest of that pull) after 8 s with the party ready and the creature in range
-and no order, after about 30 s of waiting for the party at the pack (a healer out of reach was the most common reason), and on
+and no order, after about 30 s of waiting for the party at the pack (a healer out of reach, for one), and on
 any change of the pull to Failed - an accepted order that started no fight (no ammunition, a spell that cannot be cast, sight
-lost), a marking that timed out, an approach in range without sight - so the retry is not held again. A row with a stand spot
+lost), a marking that timed out, an approach in range without sight - so the retry is not held again. The release is
+recorded for the row the step is on only: when the last failed try moves the route on (the step is skipped), the rest of
+that pass is left out, so the next row is not marked as released. A row with a stand spot
 has no melee fallback and keeps its own bound (the walk's 4 minutes), so it is held for as long as the controller works it, in
 any mode but 0, its retry included. The party's own hold (above) covers every row where the leader is held: with
 `TankWaitsForPull` 1 a stand row of a normal dungeon, with 2 any pack row, besides the rows `TankOpensBoss` and `TankOpensPack`
 name. The hold of a row ends with the row: a step change ends it with its record, and its count of set-aside attacks starts at
 zero for the next. A boss row with no stand spot is pulled by an attack order and is not held; with
 `RangedPull` off nothing but a stand row is held. The members stay held until a creature of the pack has a victim (or 6 s after
-the order), not until the pull ends: ending the pull from the module when a pack creature attacks another member, so that the
-tank has its taunt, is not done. The `leader_hold` event records each hold when it ends, and `pull_stay` records
+the order), not until the pull ends.
+
+The pull of mod-playerbots keeps every other action off the tank until it ends, and against archers, which stay where they
+are, that was up to 15 s of a tank standing idle. After a ranged order of the controller's where the leader is held (not at a
+stand row), the module ends the pull itself - `DoSpecificAction("pull end")`: `PullEndAction` clears the strategy's target and
+pull time, so `PullMultiplier` no longer holds the tank's other actions, and it only reads the pull strategy and the bot's own
+state - when a creature attacks a member other than the leader (the tank has its taunt) or when the leader has been in combat
+for about 4 s and the pull target is still not in melee reach (`DecidePullEnd`). The 2 s pass watches it; the order is let go
+once the pull is over by itself or after 20 s. At a stand row neither rule applies: ending the pull hands the tank to its own
+attack, which would walk it from the spot into the den the spot keeps the party out of, so the pull keeps its 15 s there
+(the pack comes to the tank, or the pull ends by itself when the target casts or is in reach). The `pull_end_early` event
+records why. The `leader_hold` event records each hold when it ends, and `pull_stay` records
 whether the leader stood where it was when the pull was ordered.
 
 Trash that no row names is opened by the leader's own grind attack ("attack anything"), a melee charge into the pack. The module

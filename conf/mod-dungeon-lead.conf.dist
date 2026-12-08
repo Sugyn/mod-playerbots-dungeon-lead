@@ -381,7 +381,11 @@ AiPlayerbot.DungeonLead.TankOpensPack = 1
 #                      waiting for the party at the pack, when the order is refused and when the pull
 #                      fails (an order that started no fight): the old behaviour then returns for that
 #                      pull. The wait is also lifted while a member of the party fights something (a
-#                      patrol on the healer), and the controller orders no pull then. The party's
+#                      patrol on the healer; not at a row with a stand spot), and the controller orders
+#                      no pull then. After a ranged order the tank does not stand idle: the pull of
+#                      mod-playerbots is ended when a creature attacks another member, or when the tank
+#                      has been in combat about 4 seconds and the target is still not in melee reach
+#                      (never at a row with a stand spot). The party's
 #                      damage dealers and healer wait at every row the tank waits at. A row with a stand spot
 #                      has no melee fallback and keeps its own bound, so it is held while the
 #                      controller works it. A boss row without a stand spot is pulled by an attack

@@ -6430,6 +6430,8 @@ void TestLeaderHold()
         r.released = true;  // what the controller records for the pull
         r.pull = PullState::Approaching;
         Check(DecideLeaderHold(r) == LeaderHold::Off, "the retry is not held");
+        r.standRow = true;
+        Check(DecideLeaderHold(r) == LeaderHold::Hold, "a stand row ignores a release: it has no melee fallback");
         // the same on the failure of an approach in range without sight, and of a marking that times out
         LeaderHoldFacts a;
         a.enabled = a.row = a.leaderAlive = true;
@@ -6450,7 +6452,7 @@ void TestLeaderHold()
         Check(DecideLeaderHold(m) == LeaderHold::MemberFight, "a member in combat releases the hold");
         Check(!LeaderHoldFinal(LeaderHold::MemberFight, false), "but not for good");
         m.standRow = true;
-        Check(DecideLeaderHold(m) == LeaderHold::MemberFight, "a stand row as well");
+        Check(DecideLeaderHold(m) == LeaderHold::Hold, "a stand row keeps its units held: the tank must not charge the den");
         m.standRow = false;
         m.memberFights = false;
         Check(DecideLeaderHold(m) == LeaderHold::Hold, "the fight is over: held again");
@@ -6547,11 +6549,12 @@ void TestLeaderHold()
         Check(IsLeaderOpeningAction(a), "an action that opens an attack");
     for (char const* a : {"melee", "pull rti target", "pull my target", "follow", "reach melee", "dungeon lead next", ""})
         Check(!IsLeaderOpeningAction(a), "any other action is left to the engine");
-    Check(LeaderHoldBlocksAttack(true, false, false, false), "a held unit that beats nobody of the party, no fight: blocked");
-    Check(!LeaderHoldBlocksAttack(false, false, false, false), "a unit that is not held");
-    Check(!LeaderHoldBlocksAttack(true, true, false, false), "nothing changes in a running fight");
-    Check(!LeaderHoldBlocksAttack(true, false, true, false), "a creature that attacks the party is always engaged");
-    Check(!LeaderHoldBlocksAttack(true, false, false, true), "a member in a fight of its own: the skull's unit is not the tank's first");
+    Check(LeaderHoldBlocksAttack(true, false, false, false, false), "a held unit that beats nobody of the party, no fight: blocked");
+    Check(!LeaderHoldBlocksAttack(false, false, false, false, false), "a unit that is not held");
+    Check(!LeaderHoldBlocksAttack(true, true, false, false, false), "nothing changes in a running fight");
+    Check(!LeaderHoldBlocksAttack(true, false, true, false, false), "a creature that attacks the party is always engaged");
+    Check(!LeaderHoldBlocksAttack(true, false, false, true, false), "a member in a fight of its own: the skull's unit is not the tank's first");
+    Check(LeaderHoldBlocksAttack(true, false, false, true, true), "a stand row's unit stays held whatever a member fights");
 
     // the look at the position
     Check(!LeaderLeftPullSpot(0.0f) && !LeaderLeftPullSpot(kPullStayYd) && LeaderLeftPullSpot(kPullStayYd + 0.1f),
@@ -6617,6 +6620,38 @@ void TestOwnRangedPull()
     Check(DecideOwnPullHow(f) == OwnPullHow::Ranged, "a minute later it may be pulled again");
     f.msSinceTried = UINT32_MAX;
     Check(DecideOwnPullHow(f) == OwnPullHow::Ranged, "never tried");
+
+    // the pull is ended early
+    {
+        PullEndFacts e;
+        Check(DecidePullEnd(e) == PullEnd::None, "no order of ours");
+        e.armed = true;
+        Check(DecidePullEnd(e) == PullEnd::None, "the pull runs");
+        e.msLeaderCombat = kPullEndNoMeleeMs - 1;
+        Check(DecidePullEnd(e) == PullEnd::None, "in combat for under 4 s");
+        e.msLeaderCombat = kPullEndNoMeleeMs;
+        Check(DecidePullEnd(e) == PullEnd::NoMelee, "in combat for 4 s, the target still not in melee reach: ended");
+        e.targetInMelee = true;
+        Check(DecidePullEnd(e) == PullEnd::None, "in melee reach: the pull's own end");
+        e.targetInMelee = false;
+        e.memberAttacked = true;
+        Check(DecidePullEnd(e) == PullEnd::MemberAttacked, "a member is attacked: the tank has its taunt");
+        e.msLeaderCombat = 0;
+        Check(DecidePullEnd(e) == PullEnd::MemberAttacked, "whether the leader is in combat or not");
+        e.standRow = true;
+        Check(DecidePullEnd(e) == PullEnd::None, "never at a stand spot: the tank would walk into the den");
+        e.standRow = false;
+        e.armed = false;
+        Check(DecidePullEnd(e) == PullEnd::None, "an order that is not ours is not ended");
+        Check(std::string(ToString(PullEnd::NoMelee)) == "no_melee" && std::string(ToString(PullEnd::MemberAttacked)) == "member_attacked",
+              "the reasons are named");
+    }
+    Check(LivenessRepeatEvent("pull_end_early") && !LivenessCountsEvent("pull_end_early"), "the record is no progress");
+
+    // the skull comes off while a member fights and the leader does not
+    Check(MemberFightHoldsMarks(true, true, false) && !MemberFightHoldsMarks(false, true, false) &&
+              !MemberFightHoldsMarks(true, false, false) && !MemberFightHoldsMarks(true, true, true),
+          "marks of ours are held back only where the leader waits, while a member fights and the leader does not");
 
     // the record: once per unit and gap
     Check(OwnPullIsNewRecord(false, 0) && !OwnPullIsNewRecord(true, 0) && !OwnPullIsNewRecord(true, kOwnPullRecordGapMs - 1) &&
