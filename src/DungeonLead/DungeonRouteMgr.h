@@ -390,6 +390,7 @@ struct DungeonLeadState
     // ready with the target in range and no order, and whether the hold was released for good for this
     // pull (a row with no stand spot).
     uint32 leaderHoldSince = 0;
+    uint32 leaderHoldPackId = 0;  // the row the hold of leaderHoldSince is for
     uint32 leaderHoldReadySince = 0;
     bool leaderHoldReleased = false;
     bool leaderHoldStand = false;
@@ -744,7 +745,7 @@ struct DungeonLeadState
         pullFights = 0;
         pullPackFought = false;
         bossOpenOrderTs = bossOpenLeaderSince = bossOpenHeldSince = 0;
-        leaderHoldSince = leaderHoldReadySince = openerTs = 0;
+        leaderHoldSince = leaderHoldReadySince = leaderHoldPackId = openerTs = 0;
         leaderHoldReleased = false;
         restHeldSince = 0;
         checkpointStep = -1;

@@ -78,9 +78,9 @@ namespace
 
     // The hold of a boss row's party: published by the controller's pass (world thread) per member,
     // read by the member's own AI (map thread) in DungeonPullController::BossOpenHolds - a copy under
-    // a lock, never the leader's session state. An entry not refreshed for kBossHoldStaleMs is no hold:
+    // a lock, never the leader's session state. An entry not refreshed for kHoldStaleMs is no hold:
     // a session that stops, or a controller that stops passing, releases the party by itself.
-    constexpr uint32 kBossHoldStaleMs = 5000;
+    constexpr uint32 kBossHoldStaleMs = DungeonLeadKernel::kHoldStaleMs;
     std::mutex g_bossHoldMtx;
     std::unordered_map<uint64, std::pair<std::vector<uint64>, uint32>> g_bossHolds;
 
@@ -130,8 +130,7 @@ namespace
 
     // The leader waits for the controller's pull: published by the controller's pass (world thread) per
     // leader, read by the leader's own AI (map thread) in DungeonPullController::LeaderHolds. As for the
-    // party's hold, an entry not refreshed for kLeaderHoldStaleMs is no hold.
-    constexpr uint32 kLeaderHoldStaleMs = 5000;
+    // party's hold, an entry not refreshed for kHoldStaleMs is no hold.
     struct LeaderHoldEntry
     {
         std::vector<uint64> units;
@@ -193,6 +192,16 @@ namespace
         uint32 const now = getMSTime();
         std::vector<Creature*> const units = RowUnits(botAI, target, sighting);
 
+        // A hold of another row (the step changed since) ends with that row, under its own name, before
+        // this row's is looked at: its time, its count of set-aside attacks and its record are not this one's.
+        if (st.leaderHoldSince && st.leaderHoldPackId != pack.id)
+        {
+            uint32 const blocked = ReleaseLeaderHold(bot);
+            WriteLeaderHold(botAI, st, "step_changed", pull, 0, blocked, 0);
+            st.leaderHoldSince = 0;
+            st.leaderHoldReadySince = 0;
+        }
+
         DungeonLeadKernel::LeaderHoldFacts h;
         h.enabled = DungeonLeadKernel::LeaderHoldCovers(sDungeonLeadConfig.dungeonLeadTankWaitsForPull, pack.hasStand,
                                                         pack.bossPack, sDungeonLeadConfig.dungeonLeadRangedPull,
@@ -205,6 +214,8 @@ namespace
         h.orderRefused = st.pullOrderRefused;
         h.leaderInCombat = f.leaderInCombat;
         h.packEngaged = f.packEngaged;
+        h.memberFights = f.memberFights;
+        h.msWaitingParty = pull == PullState::WaitingParty && st.pullStateTs ? getMSTimeDiff(st.pullStateTs, now) : 0;
         bool const waiting = pull == PullState::Approaching || pull == PullState::WaitingParty ||
                              pull == PullState::WaitingPatrol || pull == PullState::Marking;
         bool const ready = waiting && DungeonLeadKernel::LeaderHoldReadyInRange(
@@ -219,14 +230,16 @@ namespace
         DungeonLeadKernel::LeaderHold const verdict = DungeonLeadKernel::DecideLeaderHold(h);
         if (verdict == DungeonLeadKernel::LeaderHold::Hold)
         {
-            PublishLeaderHold(bot, units);
             if (!st.leaderHoldSince)
             {
+                ReleaseLeaderHold(bot);  // a count of set-aside attacks of an earlier hold is not this one's
+                st.leaderHoldPackId = pack.id;
                 st.leaderHoldSince = now;
                 st.leaderHoldName = pack.name;
                 st.leaderHoldStand = pack.hasStand;
                 st.leaderHoldBoss = pack.bossPack;
             }
+            PublishLeaderHold(bot, units);
             return;
         }
         uint32 const blocked = ReleaseLeaderHold(bot);
@@ -303,9 +316,11 @@ namespace
         std::vector<Creature*> const units = RowUnits(botAI, target, sighting);
 
         DungeonLeadKernel::BossOpenFacts f;
-        f.enabled = DungeonLeadKernel::OpenHoldCovers(pack.bossPack, sDungeonLeadConfig.dungeonLeadTankOpensBoss,
-                                                      sDungeonLeadConfig.dungeonLeadTankOpensPack,
-                                                      bot->GetMap() && bot->GetMap()->IsHeroic());
+        // the followers wait wherever the leader does (TankWaitsForPull) and for the rows TankOpensBoss/Pack name
+        f.enabled = DungeonLeadKernel::FollowerHoldCovers(
+            pack.bossPack, sDungeonLeadConfig.dungeonLeadTankOpensBoss, sDungeonLeadConfig.dungeonLeadTankOpensPack,
+            sDungeonLeadConfig.dungeonLeadTankWaitsForPull, pack.hasStand, sDungeonLeadConfig.dungeonLeadRangedPull,
+            bot->GetMap() && bot->GetMap()->IsHeroic());
         f.row = !units.empty();
         f.leaderAlive = bot->IsAlive();
         f.pull = pull;
@@ -517,6 +532,18 @@ void DungeonPullController::Update(PlayerbotAI* botAI, DungeonPartySnapshot cons
                                               DungeonLeadBrain::PostCombatPause(bot, st, party));
     f.targetMarked = skull && skull->IsAlive() && (skull->GetGUID() == st.targetPrimary || IsPackMember(pack, skull));
     f.leaderInCombat = DungeonPartyState::LeaderFightsEnemy(bot);
+    // Where the leader waits for the pull: a member that fights something (a patrol that beats the healer)
+    // is a fight to finish first - no pull order, and the tank is free to engage it (the stale combat flag
+    // of DungeonPartyState does not count, a far rejoiner's fight is its own).
+    if (DungeonLeadKernel::LeaderHoldCovers(sDungeonLeadConfig.dungeonLeadTankWaitsForPull, pack.hasStand, pack.bossPack,
+                                            sDungeonLeadConfig.dungeonLeadRangedPull,
+                                            bot->GetMap() && bot->GetMap()->IsHeroic()))
+        for (DungeonLeadKernel::PartyMemberFacts const& m : party.facts.members)
+            if (!m.isSelf && m.alive && m.sameMap && m.inCombat && !m.rejoiningFar)
+            {
+                f.memberFights = true;
+                break;
+            }
     f.orderRefused = st.pullOrderRefused;
     // Patrols only matter once the pull is about to be made (in range, party ready).
     Creature* patrol = nullptr;
@@ -709,6 +736,24 @@ void DungeonPullController::Update(PlayerbotAI* botAI, DungeonPartySnapshot cons
     LookAtPullStay(botAI, st, next == PullState::None || next == PullState::Failed, target);
 }
 
+bool DungeonPullController::BossOpenLive(Player* bot)
+{
+    if (!bot)
+        return false;
+    std::lock_guard<std::mutex> lock(g_bossHoldMtx);
+    auto const it = g_bossHolds.find(bot->GetGUID().GetRawValue());
+    return it != g_bossHolds.end() && DungeonLeadKernel::HoldIsLive(getMSTimeDiff(it->second.second, getMSTime()));
+}
+
+bool DungeonPullController::LeaderHoldLive(Player* leader)
+{
+    if (!leader)
+        return false;
+    std::lock_guard<std::mutex> lock(g_leaderHoldMtx);
+    auto const it = g_leaderHolds.find(leader->GetGUID().GetRawValue());
+    return it != g_leaderHolds.end() && DungeonLeadKernel::HoldIsLive(getMSTimeDiff(it->second.ts, getMSTime()));
+}
+
 bool DungeonPullController::BossOpenHolds(Player* bot, Unit const* target)
 {
     if (!bot || !target)
@@ -717,7 +762,7 @@ bool DungeonPullController::BossOpenHolds(Player* bot, Unit const* target)
     {
         std::lock_guard<std::mutex> lock(g_bossHoldMtx);
         auto const it = g_bossHolds.find(bot->GetGUID().GetRawValue());
-        if (it != g_bossHolds.end() && getMSTimeDiff(it->second.second, getMSTime()) <= kBossHoldStaleMs)
+        if (it != g_bossHolds.end() && DungeonLeadKernel::HoldIsLive(getMSTimeDiff(it->second.second, getMSTime())))
             held = std::find(it->second.first.begin(), it->second.first.end(), target->GetGUID().GetRawValue()) !=
                    it->second.first.end();
     }
@@ -732,7 +777,7 @@ bool DungeonPullController::LeaderHolds(Player* leader, Unit const* target)
     {
         std::lock_guard<std::mutex> lock(g_leaderHoldMtx);
         auto const it = g_leaderHolds.find(leader->GetGUID().GetRawValue());
-        if (it != g_leaderHolds.end() && getMSTimeDiff(it->second.ts, getMSTime()) <= kLeaderHoldStaleMs)
+        if (it != g_leaderHolds.end() && DungeonLeadKernel::HoldIsLive(getMSTimeDiff(it->second.ts, getMSTime())))
             held = std::find(it->second.units.begin(), it->second.units.end(), target->GetGUID().GetRawValue()) !=
                    it->second.units.end();
     }
@@ -743,7 +788,18 @@ bool DungeonPullController::LeaderHolds(Player* leader, Unit const* target)
     if (Unit* victim = target->GetVictim())
         if (Player* victimPlayer = victim->GetCharmerOrOwnerPlayerOrPlayerItself())
             attacksParty = victimPlayer == leader || leader->IsInSameGroupWith(victimPlayer);
-    if (!DungeonLeadKernel::LeaderHoldBlocksAttack(held, leader->IsInCombat(), attacksParty))
+    // a member that fights something right now (a patrol on the healer) needs the tank elsewhere
+    bool memberFights = false;
+    if (Group* group = leader->GetGroup())
+        for (GroupReference* ref = group->GetFirstMember(); ref && !memberFights; ref = ref->next())
+        {
+            Player* member = ref->GetSource();
+            memberFights = member && member != leader && member->IsAlive() && member->IsInWorld() &&
+                           member->GetMap() == leader->GetMap() &&
+                           DungeonLeadKernel::MemberFightsLive(member->IsInCombat(), member->GetVictim() ||
+                                                                                       !member->getAttackers().empty());
+        }
+    if (!DungeonLeadKernel::LeaderHoldBlocksAttack(held, leader->IsInCombat(), attacksParty, memberFights))
         return false;
     std::lock_guard<std::mutex> lock(g_leaderHoldMtx);
     auto const it = g_leaderHolds.find(leader->GetGUID().GetRawValue());

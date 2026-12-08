@@ -156,7 +156,9 @@ float DungeonLeadMultiplier::GetValue(Action* action)
     // The leader waits for the controller's pull: its own opening actions are not made on the units of a row
     // the controller works, until it has ordered the pull or a fight has begun
     // (DungeonPullController::LeaderHolds). Anything else about the action is decided below as before.
-    if (DungeonLeadKernel::IsLeaderOpeningAction(name) && DungeonLead::HasSession(botAI))
+    // (a live hold is asked for first: the action's target is worked out only while there is one)
+    if (DungeonLeadKernel::IsLeaderOpeningAction(name) && DungeonLead::HasSession(botAI) &&
+        DungeonPullController::LeaderHoldLive(botAI->GetBot()))
     {
         Unit* held = action->GetTarget();
         if (held && DungeonPullController::LeaderHolds(botAI->GetBot(), held))
@@ -255,6 +257,8 @@ float DungeonLeadRunBackMultiplier::GetValue(Action* action)
     // the leader has engaged it (DungeonPullController::BossOpenHolds)
     if (name == "dps assist")
     {
+        if (!DungeonPullController::BossOpenLive(botAI->GetBot()))
+            return 1.0f;
         Unit* target = action->GetTarget();
         return target && DungeonPullController::BossOpenHolds(botAI->GetBot(), target) ? 0.0f : 1.0f;
     }

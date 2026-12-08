@@ -3672,6 +3672,7 @@ namespace DungeonLeadKernel
         bool leaderInCombat = false;
         bool orderRefused = false;  // the attack order for this attempt was not accepted
         bool targetHeld = false;    // the pack's unit cannot be attacked and the party waits for what comes to it
+        bool memberFights = false;  // a member of the party fights something (set only where the leader is held)
         uint8_t attempts = 0;       // pulls initiated so far for this pack
     };
 
@@ -3716,7 +3717,7 @@ namespace DungeonLeadKernel
             case PullState::Establishing:
                 return f.msInState >= p.establishTimeoutMs ? PullState::Failed : PullState::Establishing;
             case PullState::Marking:
-                if ((f.packAlive && f.targetHeld) || f.resting)
+                if ((f.packAlive && f.targetHeld) || f.resting || f.memberFights)
                     return PullState::Approaching;
                 if (!f.partyReady)
                     return PullState::WaitingParty;
@@ -3736,7 +3737,8 @@ namespace DungeonLeadKernel
                 if (f.current == PullState::Approaching && f.packAlive && f.inRangeNoSight && !f.leaderInCombat &&
                     f.msNoSightStill >= p.approachNoSightTimeoutMs)
                     return PullState::Failed;
-                if (!f.packAlive || !f.inPullRange || f.leaderInCombat)
+                // (a member fighting something outside the row is such a fight too, where the leader waits)
+                if (!f.packAlive || !f.inPullRange || f.leaderInCombat || f.memberFights)
                     return PullState::Approaching;
                 if (!f.partyReady)
                     return f.current == PullState::WaitingParty && f.msInState >= p.partyWaitMaxMs
@@ -3907,6 +3909,13 @@ namespace DungeonLeadKernel
     constexpr uint32_t kTankWaitsHeroic = 1;
     constexpr uint32_t kTankWaitsAll = 2;
     constexpr uint32_t kLeaderHoldMaxMs = 8000;
+    // A row with no stand spot is also released when the party has not been ready for this long (a wait
+    // at the pack; a healer out of reach was the usual reason): the tank pulls as it always did.
+    constexpr uint32_t kLeaderHoldPartyWaitMs = 30000;
+    // A hold published for another thread (the leader's, the members') is none when it was not refreshed
+    // for this long: a session that stops, or a controller that stops passing, releases by itself.
+    constexpr uint32_t kHoldStaleMs = 5000;
+    inline bool HoldIsLive(uint32_t msSincePublished) { return msSincePublished <= kHoldStaleMs; }
     // The leader counts as having left the pull position beyond this distance from it.
     constexpr float kPullStayYd = 4.0f;
     // The look at the position after the pull order.
@@ -3934,6 +3943,8 @@ namespace DungeonLeadKernel
         bool orderRefused = false;  // the pull order of this try was not accepted
         bool leaderInCombat = false;
         bool packEngaged = false;
+        bool memberFights = false;    // a living member of the party is in combat with something (stale flags do not count)
+        uint32_t msWaitingParty = 0;  // how long the pull has waited for the party in range (WaitingParty)
         uint32_t msReadyInRange = 0;  // the party ready, the target in range, nothing held it, and still no order
     };
 
@@ -3945,6 +3956,9 @@ namespace DungeonLeadKernel
         Refused,   // released: the order was refused
         Fight,     // released: a fight has begun
         TimedOut,  // released: kLeaderHoldMaxMs with the party ready and the target in range
+        MemberFight,  // released: a member fights something - the tank may need to engage it (the hold is back after)
+        PartyWait,    // released: kLeaderHoldPartyWaitMs waiting for the party
+        PullFailed,   // released: the try failed (the order made no fight, or the pull timed out)
     };
 
     inline char const* ToString(LeaderHold v)
@@ -3957,6 +3971,9 @@ namespace DungeonLeadKernel
             case LeaderHold::Refused:  return "refused";
             case LeaderHold::Fight:    return "fight";
             case LeaderHold::TimedOut: return "time_limit";
+            case LeaderHold::MemberFight: return "member_fight";
+            case LeaderHold::PartyWait:   return "party_wait";
+            case LeaderHold::PullFailed:  return "pull_failed";
         }
         return "off";
     }
@@ -3978,21 +3995,30 @@ namespace DungeonLeadKernel
                 return LeaderHold::Ordered;
             case PullState::Established:
                 return LeaderHold::Fight;
-            default:  // no pull, or a try that failed: the retry holds again
+            case PullState::Failed:
+                // an accepted order that started no fight (no ammo, a spell that cannot be cast, sight lost)
+                // ends here too: a row with no stand spot is not held again for the retry
+                return LeaderHold::PullFailed;
+            default:  // no pull
                 return LeaderHold::Off;
         }
         if (f.leaderInCombat || f.packEngaged)
             return LeaderHold::Fight;
+        if (f.memberFights)
+            return LeaderHold::MemberFight;
+        if (!f.standRow && f.pull == PullState::WaitingParty && f.msWaitingParty >= kLeaderHoldPartyWaitMs)
+            return LeaderHold::PartyWait;
         if (!f.standRow && f.msReadyInRange >= kLeaderHoldMaxMs)
             return LeaderHold::TimedOut;
         return LeaderHold::Hold;
     }
 
-    // Whether a release is final for the pull: a row with no stand spot that timed out or had its
-    // order refused goes back to the old behaviour. A stand row never does.
+    // Whether a release is final for the pull: a row with no stand spot that timed out, waited for the
+    // party too long, had its order refused or failed goes back to the old behaviour. A stand row never does.
     inline bool LeaderHoldFinal(LeaderHold v, bool standRow)
     {
-        return !standRow && (v == LeaderHold::TimedOut || v == LeaderHold::Refused);
+        return !standRow && (v == LeaderHold::TimedOut || v == LeaderHold::Refused || v == LeaderHold::PartyWait ||
+                             v == LeaderHold::PullFailed);
     }
 
     // Whether the party and target are ready to be pulled, for the bound: ready, in range, not held
@@ -4014,9 +4040,28 @@ namespace DungeonLeadKernel
 
     // What the leader's own AI asks at the moment it would attack: the controller's verdict is up to ~2 s
     // old, so a unit that beats a member of the party by now is engaged, and so is any fight that has begun.
-    inline bool LeaderHoldBlocksAttack(bool unitHeld, bool leaderInCombat, bool unitAttacksParty)
+    // A member that fights something (an add that beats the healer) is a fight that has begun as well: the
+    // skull always counts as an attacker, so the unit the tank assist chooses can be the held one while a
+    // member needs the tank elsewhere.
+    inline bool LeaderHoldBlocksAttack(bool unitHeld, bool leaderInCombat, bool unitAttacksParty, bool memberFights)
     {
-        return unitHeld && !leaderInCombat && !unitAttacksParty;
+        return unitHeld && !leaderInCombat && !unitAttacksParty && !memberFights;
+    }
+
+    // A member counts as fighting something when it is in combat and has a victim or an attacker: a combat
+    // flag that nothing keeps up is stale and holds nobody.
+    inline bool MemberFightsLive(bool inCombat, bool hasVictimOrAttacker)
+    {
+        return inCombat && hasVictimOrAttacker;
+    }
+
+    // The hold of the followers (damage dealers and healer) covers every row where the leader is held, and
+    // the rows TankOpensBoss / TankOpensPack name.
+    inline bool FollowerHoldCovers(bool bossRow, bool tankOpensBoss, uint32_t tankOpensPack, uint32_t tankWaits,
+                                   bool standRow, bool rangedPull, bool heroicMap)
+    {
+        return OpenHoldCovers(bossRow, tankOpensBoss, tankOpensPack, heroicMap) ||
+               LeaderHoldCovers(tankWaits, standRow, bossRow, rangedPull, heroicMap);
     }
 
     // Whether the leader stood at the pull position when the look is taken (kPullStayLookMs after the order).

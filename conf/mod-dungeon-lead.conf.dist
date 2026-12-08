@@ -377,8 +377,12 @@ AiPlayerbot.DungeonLead.TankOpensPack = 1
 #                      is doing, so the ranged pull was almost never made. A creature that already
 #                      attacks the party is always engaged, and a fight that is running is not touched.
 #                      The wait is bounded: a row without a stand spot is released after 8 seconds with
-#                      the party ready and the creature in range and no order, and when the order is
-#                      refused (the old behaviour then returns for that pull). A row with a stand spot
+#                      the party ready and the creature in range and no order, after about 30 seconds of
+#                      waiting for the party at the pack, when the order is refused and when the pull
+#                      fails (an order that started no fight): the old behaviour then returns for that
+#                      pull. The wait is also lifted while a member of the party fights something (a
+#                      patrol on the healer), and the controller orders no pull then. The party's
+#                      damage dealers and healer wait at every row the tank waits at. A row with a stand spot
 #                      has no melee fallback and keeps its own bound, so it is held while the
 #                      controller works it. A boss row without a stand spot is pulled by an attack
 #                      order and not held; nothing is held with AiPlayerbot.DungeonLead.RangedPull = 0

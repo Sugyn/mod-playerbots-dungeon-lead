@@ -162,12 +162,24 @@ per leader); the leader's AI asks at the moment it would attack, and a creature 
 running fight (the leader in combat) is not touched, and an entry not refreshed for 5 s is no hold. The controller's own orders
 do not pass through the engine, so the pull itself is never held. The hold ends when the controller has ordered the pull (from
 then mod-playerbots' own `PullMultiplier` keeps every other action off the tank: no charge, intercept or tank assist, until the pull
-target is in melee reach and the tank is back at the pull position, or 15 s, and `return to pull position` brings it back
-when the pack has pulled it away), when the order is refused, when a fight has begun, and, for a row with no stand spot, after 8 s
-with the party ready and the creature in range and no order (then for the rest of that pull the old behaviour returns). A row
-with a stand spot has no melee fallback and keeps its own bound (the walk's 4 minutes), so it is held for as long as the
-controller works it, in any mode but 0. A boss row with no stand spot is pulled by an attack order and is not held; with
-`RangedPull` off nothing but a stand row is held. The `leader_hold` event records each hold when it ends, and `pull_stay` records
+target is in melee reach, casts a spell, dies, or 15 s have passed - against casters the pull therefore ends at the first cast
+and the tank runs in from there - and `return to pull position` brings the tank back when the pack has pulled it away), when the
+order is refused, when a fight has begun (the leader's, the pack's, or any living member's: the skull always counts as an
+attacker, so the creature the tank assist chooses can be the held one while a patrol beats the healer - the leader's AI asks
+for a member in combat with a victim or an attacker at the moment it would attack, and the controller gives no pull order while
+a member fights, its stale combat flag not counted; the hold is back when that fight is over), and, for a row with no stand
+spot, for good (the old behaviour returns for the rest of that pull) after 8 s with the party ready and the creature in range
+and no order, after about 30 s of waiting for the party at the pack (a healer out of reach was the most common reason), and on
+any change of the pull to Failed - an accepted order that started no fight (no ammunition, a spell that cannot be cast, sight
+lost), a marking that timed out, an approach in range without sight - so the retry is not held again. A row with a stand spot
+has no melee fallback and keeps its own bound (the walk's 4 minutes), so it is held for as long as the controller works it, in
+any mode but 0, its retry included. The party's own hold (above) covers every row where the leader is held: with
+`TankWaitsForPull` 1 a stand row of a normal dungeon, with 2 any pack row, besides the rows `TankOpensBoss` and `TankOpensPack`
+name. The hold of a row ends with the row: a step change ends it with its record, and its count of set-aside attacks starts at
+zero for the next. A boss row with no stand spot is pulled by an attack order and is not held; with
+`RangedPull` off nothing but a stand row is held. The members stay held until a creature of the pack has a victim (or 6 s after
+the order), not until the pull ends: ending the pull from the module when a pack creature attacks another member, so that the
+tank has its taunt, is not done. The `leader_hold` event records each hold when it ends, and `pull_stay` records
 whether the leader stood where it was when the pull was ordered.
 
 In a heroic dungeon the pause after a fight is held longer while a member is hurt (`HeroicRestHealthPct`, 85 by default, for

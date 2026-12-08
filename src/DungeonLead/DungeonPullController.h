@@ -45,6 +45,10 @@ namespace DungeonPullController
     // for the leader, a unit that already has a victim, anything not published and a hold not
     // refreshed for 5 s, so the party is never held longer than the controller keeps passing.
     bool BossOpenHolds(Player* bot, Unit const* target);
+    // Whether `bot` has a live hold at all (published within the last 5 s): the cheap question asked before
+    // the action's target is worked out.
+    bool BossOpenLive(Player* bot);
+    bool LeaderHoldLive(Player* leader);
 
     // The leader waits for the controller's pull (AiPlayerbot.DungeonLead.TankWaitsForPull): asked from
     // the leader's own AI when one of its opening actions (tank assist, the grind strategy's attack, ...)

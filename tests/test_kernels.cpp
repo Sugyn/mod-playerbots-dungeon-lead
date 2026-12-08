@@ -6387,8 +6387,8 @@ void TestLeaderHold()
     f.pull = PullState::Established;
     Check(DecideLeaderHold(f) == LeaderHold::Fight, "the fight is made: released");
     f.pull = PullState::Failed;
-    Check(DecideLeaderHold(f) == LeaderHold::Off && DecideLeaderHold(LeaderHoldFacts()) == LeaderHold::Off,
-          "a failed try and no pull are no hold");
+    Check(DecideLeaderHold(f) == LeaderHold::PullFailed, "a failed try ends the hold");
+    Check(DecideLeaderHold(LeaderHoldFacts()) == LeaderHold::Off, "no pull is no hold");
     f.pull = PullState::Marking;
     f.leaderInCombat = true;
     Check(DecideLeaderHold(f) == LeaderHold::Fight, "a fight that has begun is nobody's to hold");
@@ -6415,6 +6415,108 @@ void TestLeaderHold()
     Check(!LeaderHoldFinal(LeaderHold::Ordered, false) && !LeaderHoldFinal(LeaderHold::Fight, false) &&
               !LeaderHoldFinal(LeaderHold::Hold, false),
           "the other releases are not final");
+    // an accepted order that starts no fight: order, timeout, then the retry is not held
+    {
+        LeaderHoldFacts r;
+        r.enabled = r.row = r.leaderAlive = true;
+        r.pull = PullState::Marking;
+        Check(DecideLeaderHold(r) == LeaderHold::Hold, "marking: held");
+        r.pull = PullState::Initiating;
+        Check(DecideLeaderHold(r) == LeaderHold::Ordered, "the order is accepted: released");
+        r.pull = PullState::Failed;  // no fight within the initiate timeout
+        LeaderHold const v = DecideLeaderHold(r);
+        Check(v == LeaderHold::PullFailed && LeaderHoldFinal(v, false),
+              "the timeout ends the hold for good on a row with no stand spot");
+        r.released = true;  // what the controller records for the pull
+        r.pull = PullState::Approaching;
+        Check(DecideLeaderHold(r) == LeaderHold::Off, "the retry is not held");
+        // the same on the failure of an approach in range without sight, and of a marking that times out
+        LeaderHoldFacts a;
+        a.enabled = a.row = a.leaderAlive = true;
+        a.pull = PullState::Failed;
+        Check(DecideLeaderHold(a) == LeaderHold::PullFailed && LeaderHoldFinal(DecideLeaderHold(a), false),
+              "any change to Failed on a row with no stand spot");
+        a.standRow = true;
+        Check(DecideLeaderHold(a) == LeaderHold::PullFailed && !LeaderHoldFinal(DecideLeaderHold(a), true),
+              "a stand row has no melee fallback: its retry is held again");
+    }
+
+    // a member fights: the tank is free to engage it, and the hold is back after
+    {
+        LeaderHoldFacts m;
+        m.enabled = m.row = m.leaderAlive = true;
+        m.pull = PullState::WaitingParty;
+        m.memberFights = true;
+        Check(DecideLeaderHold(m) == LeaderHold::MemberFight, "a member in combat releases the hold");
+        Check(!LeaderHoldFinal(LeaderHold::MemberFight, false), "but not for good");
+        m.standRow = true;
+        Check(DecideLeaderHold(m) == LeaderHold::MemberFight, "a stand row as well");
+        m.standRow = false;
+        m.memberFights = false;
+        Check(DecideLeaderHold(m) == LeaderHold::Hold, "the fight is over: held again");
+        m.pull = PullState::Initiating;
+        m.memberFights = true;
+        Check(DecideLeaderHold(m) == LeaderHold::Ordered, "an order that is given is the order's");
+    }
+    Check(MemberFightsLive(true, true) && !MemberFightsLive(true, false) && !MemberFightsLive(false, true) &&
+              !MemberFightsLive(false, false),
+          "a member fights with a combat flag and a victim or an attacker; a flag nothing keeps up is stale");
+    {
+        // a pull of a row with a member in a fight outside it gives no order and goes back to approaching
+        PullFacts p;
+        PullPolicy pol;
+        p.pullablePack = p.packAlive = p.inPullRange = p.partyReady = true;
+        p.current = PullState::Approaching;
+        Check(DecidePull(p, pol) == PullState::Marking, "ready: marking");
+        p.memberFights = true;
+        Check(DecidePull(p, pol) == PullState::Approaching, "a member fights: no pull");
+        p.current = PullState::Marking;
+        Check(DecidePull(p, pol) == PullState::Approaching, "a marking is taken back as well");
+        p.current = PullState::Initiating;
+        p.msInState = 0;
+        Check(DecidePull(p, pol) == PullState::Initiating, "an order that is given runs on");
+    }
+
+    // the bound for a wait at the pack
+    {
+        LeaderHoldFacts w;
+        w.enabled = w.row = w.leaderAlive = true;
+        w.pull = PullState::WaitingParty;
+        w.msWaitingParty = kLeaderHoldPartyWaitMs - 1;
+        Check(DecideLeaderHold(w) == LeaderHold::Hold, "waiting for the party, under the bound: held");
+        w.msWaitingParty = kLeaderHoldPartyWaitMs;
+        LeaderHold const v = DecideLeaderHold(w);
+        Check(v == LeaderHold::PartyWait && LeaderHoldFinal(v, false), "about 30 s of waiting: released for good");
+        w.standRow = true;
+        w.msWaitingParty = 10 * kLeaderHoldPartyWaitMs;
+        Check(DecideLeaderHold(w) == LeaderHold::Hold && !LeaderHoldFinal(LeaderHold::PartyWait, true),
+              "a stand row keeps waiting");
+        w.standRow = false;
+        w.pull = PullState::Approaching;
+        Check(DecideLeaderHold(w) == LeaderHold::Hold, "only the wait for the party counts");
+    }
+
+    // the followers' hold covers every row where the leader is held
+    for (bool heroic : {false, true})
+    {
+        Check(FollowerHoldCovers(false, false, kTankOpensPackOff, kTankWaitsHeroic, true, true, heroic) &&
+                  FollowerHoldCovers(false, false, kTankOpensPackOff, kTankWaitsHeroic, true, false, heroic),
+              "a stand row is held for the followers too, heroic or not");
+        Check(!FollowerHoldCovers(false, false, kTankOpensPackOff, kTankWaitsOff, true, true, heroic),
+              "TankWaitsForPull 0 holds nothing of its own");
+        Check(FollowerHoldCovers(false, false, kTankOpensPackOff, kTankWaitsAll, false, true, heroic),
+              "mode 2 holds the followers of every pack row, normal dungeons included");
+        Check(FollowerHoldCovers(true, true, kTankOpensPackOff, kTankWaitsOff, false, false, heroic),
+              "a boss row keeps TankOpensBoss");
+    }
+    Check(!FollowerHoldCovers(false, false, kTankOpensPackOff, kTankWaitsHeroic, false, true, false) &&
+              FollowerHoldCovers(false, false, kTankOpensPackOff, kTankWaitsHeroic, false, true, true),
+          "mode 1: a pack row of a heroic dungeon only");
+
+    // a published hold is a hold for 5 s
+    Check(kHoldStaleMs == 5000 && HoldIsLive(0) && HoldIsLive(4999) && HoldIsLive(5000) && !HoldIsLive(5001),
+          "a hold that is not refreshed for 5 s is none");
+
     f.released = true;
     Check(DecideLeaderHold(f) == LeaderHold::Off, "once released for the pull: the old behaviour");
     f.released = false;
@@ -6440,14 +6542,16 @@ void TestLeaderHold()
           "a rest, an unattackable unit, a patrol and a fight are the controller's own waits");
 
     // the leader's own AI
-    for (char const* a : {"tank assist", "dps assist", "attack anything", "attack rti target", "aggressive target"})
+    for (char const* a : {"tank assist", "dps assist", "dps aoe", "attack anything", "attack rti target",
+                          "attack least hp target", "aggressive target"})
         Check(IsLeaderOpeningAction(a), "an action that opens an attack");
     for (char const* a : {"melee", "pull rti target", "pull my target", "follow", "reach melee", "dungeon lead next", ""})
         Check(!IsLeaderOpeningAction(a), "any other action is left to the engine");
-    Check(LeaderHoldBlocksAttack(true, false, false), "a held unit that beats nobody of the party, no fight: blocked");
-    Check(!LeaderHoldBlocksAttack(false, false, false), "a unit that is not held");
-    Check(!LeaderHoldBlocksAttack(true, true, false), "nothing changes in a running fight");
-    Check(!LeaderHoldBlocksAttack(true, false, true), "a creature that attacks the party is always engaged");
+    Check(LeaderHoldBlocksAttack(true, false, false, false), "a held unit that beats nobody of the party, no fight: blocked");
+    Check(!LeaderHoldBlocksAttack(false, false, false, false), "a unit that is not held");
+    Check(!LeaderHoldBlocksAttack(true, true, false, false), "nothing changes in a running fight");
+    Check(!LeaderHoldBlocksAttack(true, false, true, false), "a creature that attacks the party is always engaged");
+    Check(!LeaderHoldBlocksAttack(true, false, false, true), "a member in a fight of its own: the skull's unit is not the tank's first");
 
     // the look at the position
     Check(!LeaderLeftPullSpot(0.0f) && !LeaderLeftPullSpot(kPullStayYd) && LeaderLeftPullSpot(kPullStayYd + 0.1f),
