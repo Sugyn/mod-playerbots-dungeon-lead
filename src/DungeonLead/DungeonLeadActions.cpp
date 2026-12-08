@@ -4209,6 +4209,8 @@ void DungeonLead::AdvanceStep(DungeonLeadState& st, bool confirmed)
     st.pullStateTs = 0;
     st.pullAttempts = 0;
     st.pullOrderRefused = false;
+    st.pullOrderGiven = false;
+    st.pullFormSince = 0;
     st.pullFights = 0;
     st.pullPackFought = false;
     st.pullNoSightSince = 0;
@@ -4244,6 +4246,8 @@ void DungeonLead::ResetStepState(DungeonLeadState& st)
     st.pullStateTs = 0;
     st.pullAttempts = 0;
     st.pullOrderRefused = false;
+    st.pullOrderGiven = false;
+    st.pullFormSince = 0;
     st.pullFights = 0;
     st.pullPackFought = false;
     st.pullNoSightSince = 0;

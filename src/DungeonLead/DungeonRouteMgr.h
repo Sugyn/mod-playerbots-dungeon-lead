@@ -377,6 +377,8 @@ struct DungeonLeadState
     uint32 pullStateTs = 0;          // getMSTime() of the last pull state change
     uint8 pullAttempts = 0;          // pulls initiated on the current pack
     bool pullOrderRefused = false;   // upstream's Attack() refused the current attempt's order
+    bool pullOrderGiven = false;     // the order of the current Initiating try has been given (a bear tank's waits for its form)
+    uint32 pullFormSince = 0;        // since when a bear tank has been asked into its form for this try
     uint32 pullNoSightSince = 0;     // leader standing still in pull range without sight of the target
     uint32 pullPatrolSince = 0;      // first wait for a patrol on the current pack (bounds the waits)
     uint32 pullStopSince = 0;        // walk stopped in pull range, waiting for the controller (StopForPull)
@@ -734,6 +736,8 @@ struct DungeonLeadState
         pullStateTs = 0;
         pullAttempts = 0;
         pullOrderRefused = false;
+        pullOrderGiven = false;
+        pullFormSince = 0;
         pullFights = 0;
         pullPackFought = false;
         bossOpenOrderTs = bossOpenLeaderSince = bossOpenHeldSince = 0;

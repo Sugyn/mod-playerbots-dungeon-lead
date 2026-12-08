@@ -4045,6 +4045,44 @@ namespace DungeonLeadKernel
         }
     }
 
+    // A bear tank's ranged pull. mod-playerbots' druid pull casts Faerie Fire (Feral), or Growl where that is not
+    // learned yet, and both need a bear form, but its own step into the form ("dire bear form", learned at level
+    // 40) fails below 40 and is no use in the form: a bear that is not in its form when the order is given casts
+    // nothing, and the try ends at the controller's timeout. So before the ranged order a bear tank that is in
+    // neither bear form shifts into the best one it knows; the order follows when it is in the form. The wait is
+    // bounded: a shift that does not happen (no mana, mounted, silenced) is given up and the order goes out as it
+    // did before, after kPullFormWaitMs.
+    enum class BearForm : uint8_t { None, Bear, Dire };
+
+    inline BearForm BestBearForm(bool knowsDire, bool knowsBear)
+    {
+        return knowsDire ? BearForm::Dire : knowsBear ? BearForm::Bear : BearForm::None;
+    }
+
+    enum class PullFormStep : uint8_t
+    {
+        Order,  // give the ranged order now
+        Shift,  // shift into the bear form (again) and give the order once it is there
+    };
+
+    constexpr uint32_t kPullFormWaitMs = 4000;
+
+    inline PullFormStep DecidePullForm(bool bearTank, bool inBearForm, bool knowsAForm, uint32_t msWaited,
+                                       uint32_t waitMaxMs)
+    {
+        if (!bearTank || inBearForm || !knowsAForm)
+            return PullFormStep::Order;
+        return msWaited >= waitMaxMs ? PullFormStep::Order : PullFormStep::Shift;
+    }
+
+    // A bear tank that has not learned Faerie Fire (Feral) (level 18) has no ranged pull: Growl is all it has,
+    // and a bear of that level runs in and fights. The attack order is its pull - unless the row names a stand
+    // spot, where an attack order is no pull and a ranged one is the only way to open.
+    inline bool BearPullsByAttack(bool bearTank, bool knowsFaerieFireFeral, bool rowHasStand)
+    {
+        return bearTank && !knowsFaerieFireFeral && !rowHasStand;
+    }
+
     // How long a pull waits for the party standing still before the party's spread is a regroup
     // recovery, instead of the leader walking on toward the pack into proximity aggro with the
     // party still unready.

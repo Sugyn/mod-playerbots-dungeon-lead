@@ -4138,6 +4138,40 @@ namespace
         Check(SeatSpecMet(3, kKeepSpec, 1, false), "a seat that keeps the randomizer's spec is always met");
     }
 
+    void TestBearPull()
+    {
+        // the best form a bear knows: Dire Bear Form from 40, else Bear Form (10), else none
+        Check(BestBearForm(true, true) == BearForm::Dire && BestBearForm(true, false) == BearForm::Dire,
+              "Dire Bear Form is the best form");
+        Check(BestBearForm(false, true) == BearForm::Bear, "Bear Form where there is no Dire Bear Form");
+        Check(BestBearForm(false, false) == BearForm::None, "no form learned");
+
+        // a bear tank that is in neither form shifts first; in a form, or with none to shift into, it orders at once
+        Check(DecidePullForm(true, false, true, 0, kPullFormWaitMs) == PullFormStep::Shift, "a bear out of form shifts");
+        Check(DecidePullForm(true, true, true, 0, kPullFormWaitMs) == PullFormStep::Order, "a bear in its form orders");
+        Check(DecidePullForm(true, false, false, 0, kPullFormWaitMs) == PullFormStep::Order, "no form to shift into: order");
+        // the wait is bounded: a shift that does not happen is given up and the order goes out as before
+        Check(DecidePullForm(true, false, true, kPullFormWaitMs - 1, kPullFormWaitMs) == PullFormStep::Shift,
+              "still waiting just before the bound");
+        Check(DecidePullForm(true, false, true, kPullFormWaitMs, kPullFormWaitMs) == PullFormStep::Order,
+              "the order goes out at the bound");
+        // no other class's pull changes: whatever else the facts say, a tank that is no bear tank orders at once
+        for (bool inForm : {false, true})
+            for (bool knows : {false, true})
+                for (uint32_t waited : {0u, 1000u, kPullFormWaitMs})
+                    Check(DecidePullForm(false, inForm, knows, waited, kPullFormWaitMs) == PullFormStep::Order,
+                          "a tank that is not a bear orders at once");
+        // the wait is shorter than the pull's own default timeout
+        Check(kPullFormWaitMs < PullPolicy().initiateTimeoutMs, "the wait is shorter than the default timeout");
+
+        // a bear without Faerie Fire (Feral) (level 18) has no ranged pull: it attacks, unless the row has a stand spot
+        Check(BearPullsByAttack(true, false, false), "a bear of level 17 runs in");
+        Check(!BearPullsByAttack(true, true, false), "a bear with Faerie Fire (Feral) pulls ranged");
+        Check(!BearPullsByAttack(true, false, true), "a stand spot is never pulled by attack");
+        Check(!BearPullsByAttack(false, false, false) && !BearPullsByAttack(false, true, true),
+              "no other tank's pull is changed");
+    }
+
     void TestDpsSpec()
     {
         constexpr uint8_t warrior = 1, paladin = 2, hunter = 3, rogue = 4, priest = 5, dk = 6, shaman = 7, mage = 8,
@@ -7660,6 +7694,7 @@ int main()
     TestPartyTeam();
     TestDpsSpec();
     TestPartySet();
+    TestBearPull();
     TestBossOutOfPackScan();
     TestQueueStart();
     TestSimPlayer();
