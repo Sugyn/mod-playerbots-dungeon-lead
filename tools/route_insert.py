@@ -5,6 +5,8 @@
 
 rows.tsv: kind<TAB>name<TAB>entry<TAB>x<TAB>y<TAB>z<TAB>note, one row per new step, in walk order.
 <update name>: NNNN_<topic>, the next free number in sql/updates (see sql/updates/README.md).
+A dungeon that has a heroic id needs the same change there: run tools/heroic_sync.py afterwards
+(tools/check_route_sql.py fails while the routes differ).
 Updates data/dungeon_routes.csv, data/routes.tsv, sql/playerbots_dungeon_route.sql and writes
 sql/updates/<update name>.sql (replaces the dungeon's route) plus
 sql/updates/<update name>.rollback.sql (puts the previous route back); every SQL file is written in the

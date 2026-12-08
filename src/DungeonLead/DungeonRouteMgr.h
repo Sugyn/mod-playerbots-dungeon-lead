@@ -152,7 +152,10 @@ enum class DungeonFailureReason : uint8
     StragglerLimit,
     // A recovery ran out its windows on a bot's reason (a straggler, a lost or dead member, a wait
     // for a bot's mana or health): no player is missing. See DungeonLeadKernel::RecoveryFailureFor.
-    RecoveryTimeout
+    RecoveryTimeout,
+    // A directly formed validation party was asked to run a dungeon on one difficulty and its
+    // instance came up on another: the run ends at once (DungeonLeadKernel::VerifyDungeonDifficulty).
+    DifficultyMismatch
 };
 
 char const* ToString(DungeonRunOutcome v);
@@ -622,6 +625,14 @@ struct DungeonLeadState
     // GuardActiveSessions() can still name the run in DungeonLeadRuns.csv after the character
     // object itself is gone.
     std::string tankName;
+
+    // What a directly formed test party was sent in for (StartSession): the dungeon finder entry it
+    // was formed for, and the dungeon difficulty that entry stands for
+    // (DungeonLeadKernel::ExpectedDungeonDifficulty; kNoExpectedDifficulty = none asked). The route
+    // is the one of the requested entry, and the run ends at once when the instance runs on another
+    // difficulty. 0 / kNoExpectedDifficulty for every other session.
+    uint32 requestedLfgId = 0;
+    int expectedDifficulty = -1;
 
     uint32 sessionStartTs = 0;  // getMSTime() at StartSession() - used by the canary controller's
                                  // timeout check; also generally useful (duration is otherwise only
