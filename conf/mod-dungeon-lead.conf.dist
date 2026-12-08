@@ -354,6 +354,45 @@ AiPlayerbot.DungeonLead.AvoidAoe = 1
 
 AiPlayerbot.DungeonLead.TankOpensBoss = 1
 
+#    AiPlayerbot.DungeonLead.TankOpensPack
+#        Description: The same wait for a trash pack row of the route (a row that is no boss row): the
+#                      party's damage dealers and healer do not start attacking the row's creatures
+#                      before the leading tank has engaged them, with the same releases and the same
+#                      6 second bound after the pull order as TankOpensBoss. A pack of heroic elites
+#                      hits hard enough to kill a member that opened the fight within seconds. Only
+#                      rows with creatures of their own are held: a creature the leader meets on the
+#                      way, with no row, is not. 0 = never, 1 = in heroic dungeons only (a normal
+#                      dungeon is left exactly as it was), 2 = in every dungeon. Read at server start.
+#        Range:       0-2
+#        Default:     1
+
+AiPlayerbot.DungeonLead.TankOpensPack = 1
+
+#    AiPlayerbot.DungeonLead.HeroicRestHealthPct
+#        Description: In a heroic dungeon the pause after a fight lasts while a member of the party
+#                      (the leader included, a dead one or one on its way back not counted) is below
+#                      this health %, for HeroicRestSeconds at most, counted from the end of the
+#                      fight. A heroic pack kills a member who starts the fight hurt far more often;
+#                      the healer heals a member below Playerbots.AlmostFullHealth (85 by default),
+#                      so a value above that waits for natural regeneration only. A party that is not
+#                      back up to it within the bound walks on: this is a pause, not a recovery, and
+#                      cannot end a run. Normal dungeons are not affected (they wait for
+#                      PostCombatMinHealthPct as before). 0 = no rest. Read at server start.
+#        Range:       0-100
+#        Default:     85
+
+AiPlayerbot.DungeonLead.HeroicRestHealthPct = 85
+
+#    AiPlayerbot.DungeonLead.HeroicRestSeconds
+#        Description: The longest the pause after a fight in a heroic dungeon is held for
+#                      HeroicRestHealthPct; the next pack is not pulled during it. A value that is
+#                      not above PostCombatMinSeconds has no effect. 0 = no rest. Read at server
+#                      start.
+#        Range:       0-120
+#        Default:     20
+
+AiPlayerbot.DungeonLead.HeroicRestSeconds = 20
+
 #    AiPlayerbot.DungeonLead.BossStateFromInstance
 #        Description: 1 = a route boss that the instance's completed-encounter mask credits as done, with
 #                      nothing of it alive, counts as killed, so the party does not walk to and wait for

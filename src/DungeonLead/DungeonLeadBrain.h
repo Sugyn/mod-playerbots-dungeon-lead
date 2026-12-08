@@ -22,6 +22,7 @@
 
 #include <string>
 
+class Player;
 class PlayerbotAI;
 struct DungeonLeadState;
 struct DungeonPartySnapshot;
@@ -45,6 +46,10 @@ namespace DungeonLeadBrain
 
     void TransitionTo(PlayerbotAI* botAI, DungeonLeadState& st, DungeonLeadKernel::LeadState next,
                       DungeonLeadKernel::TransitionReason reason, std::string const& detail = "");
+
+    // The pause after the last fight in ms (DungeonLeadKernel::PostCombatPauseMs): the ordinary one, or
+    // the longer rest of a heroic party with a hurt member. Also asked by the pull controller.
+    uint32_t PostCombatPause(Player* bot, DungeonLeadState const& st, DungeonPartySnapshot const& party);
 
     // One step for an active session (no-op for Starting/Stopping). Called from
     // GuardActiveSessions() every 2 s and from the route walk's isUseful() every AI tick.

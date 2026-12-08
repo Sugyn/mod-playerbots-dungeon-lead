@@ -4600,7 +4600,8 @@ bool DungeonLead::CheckRouteEnd(PlayerbotAI* botAI, DungeonLeadState& st, Dungeo
     }
     DungeonLeadKernel::RouteTail const tail = DungeonLeadKernel::ClassifyRouteTail(stepFacts, st.stepIndex);
     uint32 const now = getMSTime();
-    // the pause after a fight (looting, a last heal) is the walk's too
+    // the pause after a fight (looting, a last heal) is the walk's too; the longer rest of a heroic
+    // party is for the next pack, and at the end of the route there is none
     if (!tail.mandatoryLeft && st.state == DungeonLeadKernel::LeadState::PostCombat &&
         GetMSTimeDiffToNow(st.stateSinceTs) < sDungeonLeadConfig.dungeonLeadPostCombatMinSeconds * IN_MILLISECONDS)
         return true;
