@@ -956,7 +956,7 @@ CTX = {"context_id": "c1", "module_sha": "abc1234", "core_sha": "core1", "player
        "route_digest": "r1", "config_digest": "k1", "mmap_digest": "m1", "incomplete": False}
 
 
-def campaign_run(run_id, campaign_id, lfg=8, minutes=30, full=True, unstuck=False, wipes=0, ctx=None):
+def campaign_run(run_id, campaign_id, lfg=8, minutes=30, full=True, unstuck=False, wipes=0, ctx=None, profile="prof"):
     r = Run()
     r.ev(0, "start", {"detail": "tank=yes", "context": dict(ctx or CTX)})
     transition(r, 0, "none", "travelling")
@@ -970,12 +970,12 @@ def campaign_run(run_id, campaign_id, lfg=8, minutes=30, full=True, unstuck=Fals
          outcome="complete" if full else "failed", step=3 if not full else 0)
     for e in r.events:
         e["run_id"], e["campaign_id"] = run_id, campaign_id
-        e["scenario_id"] = f"lfg{lfg}-lvl20-prof"
+        e["scenario_id"] = f"lfg{lfg}-lvl20-{profile}"
         e["dungeon"] = dict(e["dungeon"], lfg_id=lfg, name={8: "Shadowfang Keep", 4: "Ragefire Chasm"}[lfg])
     return r.events
 
 
-def write_campaign(root, campaign_id, runs):
+def write_campaign(root, campaign_id, runs, validation_profile="prof"):
     ev_path = os.path.join(root, f"{campaign_id}.events.jsonl")
     with open(ev_path, "w") as f:
         for evs in runs:
@@ -984,7 +984,7 @@ def write_campaign(root, campaign_id, runs):
     camp_path = os.path.join(root, f"{campaign_id}.campaigns.jsonl")
     with open(camp_path, "w") as f:
         f.write(json.dumps({"schema_version": 2, "record": "campaign_started", "campaign_id": campaign_id,
-                            "commit_sha": "abc1234", "validation_profile": "prof", "dungeons": [8, 4]}) + "\n")
+                            "commit_sha": "abc1234", "validation_profile": validation_profile, "dungeons": [8, 4]}) + "\n")
         f.write(json.dumps({"schema_version": 2, "record": "campaign_finished", "campaign_id": campaign_id}) + "\n")
     campaign.build(ev_path, camp_path, campaign_id, root)
     return os.path.join(root, "campaigns", campaign_id)
@@ -1010,6 +1010,38 @@ class SummaryTest(unittest.TestCase):
             self.assertIn("| Shadowfang Keep | c1 |", md)
             # the whole validation_runs directory reads the same runs
             self.assertEqual(len(summary.build([d])["runs"]), 3)
+
+    def test_runs_of_a_party_set_are_pooled_per_party(self):
+        # the campaign names the set, each run's scenario_id its party: the party survives the campaign's profile
+        from tools.run_replay import summary
+        set_profile = "bot5-party-set-lfg-target-level"
+        with tempfile.TemporaryDirectory() as d:
+            a = write_campaign(d, "camp-p", [
+                campaign_run("1", "camp-p", minutes=30, profile="p1-bot5-lfg-target-level"),
+                campaign_run("2", "camp-p", minutes=40, profile="p2-bot5-lfg-target-level"),
+                campaign_run("3", "camp-p", minutes=20, full=False, profile="p2-bot5-lfg-target-level"),
+                campaign_run("4", "camp-p", lfg=4, minutes=25, profile="p1-bot5-lfg-target-level")],
+                validation_profile=set_profile)
+            s = summary.build([a])
+            self.assertEqual({r["profile"] for r in s["runs"]}, {set_profile})
+            self.assertEqual(sorted((r["run_id"], r["party"]) for r in s["runs"]),
+                             [("1", "P1"), ("2", "P2"), ("3", "P2"), ("4", "P1")])
+            p2 = next(g for g in s["parties"] if g["party"] == "P2")
+            self.assertEqual((p2["runs"], p2["full_route"], p2["full_route_rate"]), (2, 1, 0.5))
+            self.assertEqual([(g["party"], g["dungeon"], g["runs"]) for g in s["dungeon_parties"]],
+                             [("P1", "Ragefire Chasm", 1), ("P1", "Shadowfang Keep", 1), ("P2", "Shadowfang Keep", 2)])
+            md = summary.summary_md(s)
+            self.assertIn("## By party", md)
+            self.assertIn("| P2 | 2 (0 unknown) | 1 | 50% |", md)
+            self.assertIn("| Shadowfang Keep | 1 / 1 | 1 / 2 |", md)
+
+    def test_party_of_a_scenario(self):
+        from tools.run_replay import summary
+        self.assertEqual(summary._party("lfg8-lvl20-p3-bot5-lfg-target-level"), "P3")
+        self.assertIsNone(summary._party("lfg8-lvl20-bot5-wtank-phealer-wmr-dps-lfg-target-level"))
+        self.assertIsNone(summary._party("lfg8-lvl20-p6-bot5-lfg-target-level"))
+        self.assertIsNone(summary._party("lfg8-lvl20-prof"))
+        self.assertIsNone(summary._party(None))
 
     def test_older_artifacts_without_raw_events(self):
         # a run directory with only a version 1 run model: read as it is, new metrics None

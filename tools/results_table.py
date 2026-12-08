@@ -40,6 +40,12 @@ PROFILES = {
     "bot5-wtank-phealer-wmr-dps-lfg-target-level":
         "five bots of one faction (warrior tank, priest healer, and a warrior, a mage and a rogue "
         "for damage) at the level of the dungeon finder entry of the dungeon",
+    "bot5-party-set-lfg-target-level":
+        "five bots of one faction at the level of the dungeon finder entry of the dungeon, from a set of "
+        "parties that take turns over the runs of a dungeon (P1 warrior and priest with warrior, mage and "
+        "rogue; P2 paladin and shaman with hunter, warlock and warrior; P3 druid and paladin with druid, "
+        "rogue and priest; P4 warrior and druid with paladin, shaman and warrior; P5 death knight and "
+        "shaman with hunter, mage and death knight)",
 }
 
 HEADER = ("| Dungeon | Runs started | Full route | Full / started | Minutes (median) | Wipes / run "
