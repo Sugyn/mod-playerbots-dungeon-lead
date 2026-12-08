@@ -190,18 +190,19 @@ namespace
         n.spellId = info->Id;
         n.timed = CastIsTimed(spell->GetCastTime(), info->IsChanneled());
         n.harmful = !info->IsPositive();
-        Unit* target = spell->m_targets.GetUnitTarget();
+        // by guid: the spell's target pointer is refreshed only in its own update, a cancel can find it dangling
+        ObjectGuid const target = spell->m_targets.GetUnitTargetGUID();
         bool chain = false;  // jumps from its target to others near it
         for (SpellEffectInfo const& effect : info->Effects)
             chain = chain || effect.ChainTarget > 1;
         if (info->IsTargetingArea() || chain || !target)
             n.aim = CastAim::Area;
-        else if (target == c)
+        else if (target == c->GetGUID())
             n.aim = CastAim::Self;
         else
         {
             n.aim = CastAim::Unit;
-            n.targetGuid = target->GetGUID().GetRawValue();
+            n.targetGuid = target.GetRawValue();
         }
         return n;
     }
@@ -277,8 +278,7 @@ namespace
             }
             // this hook runs after the effects: the cast may have killed the last member, or its own caster
             bool const fighting = c->IsInCombat() || !c->IsAlive();
-            Unit* target = spell->m_targets.GetUnitTarget();
-            bool const atPlayer = target && target->IsPlayer();
+            bool const atPlayer = spell->m_targets.GetUnitTargetGUID().IsPlayer();
             std::lock_guard<std::mutex> lock(g_mtx);
             auto const book = g_books.find(key);
             if (book != g_books.end() && (fighting || CastEndsFight(book->second, n, atPlayer)))
