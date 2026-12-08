@@ -24,6 +24,7 @@ EFFECT_WEAPON_DAMAGE_NOSCHOOL, EFFECT_WEAPON_PERCENT_DAMAGE, EFFECT_WEAPON_DAMAG
 EFFECT_TRIGGER_MISSILE, EFFECT_TRIGGER_SPELL, EFFECT_HEAL_MAX_HEALTH = 32, 64, 67
 EFFECT_INTERRUPT_CAST, EFFECT_POWER_BURN, EFFECT_KNOCK_BACK, EFFECT_PULL, EFFECT_FORCE_CAST = 68, 62, 98, 70, 140
 EFFECT_HEAL_PCT, EFFECT_APPLY_AREA_AURA_ENEMY = 136, 129
+EFFECT_TRIGGER_SPELL_WITH_VALUE = 142   # Prayer of Mending: the spell it names does the work
 EFFECT_HEAL_MECHANICAL = 75
 EFFECT_PERSISTENT_AREA_AURA = 27   # a ground effect: Blizzard, Rain of Fire, a fire patch (its aura hurts whoever stands in it)
 EFFECT_AREA_AURA_PARTY, EFFECT_AREA_AURA_RAID, EFFECT_AREA_AURA_PET, EFFECT_AREA_AURA_FRIEND, EFFECT_AREA_AURA_OWNER = 35, 65, 119, 128, 143
@@ -34,7 +35,7 @@ EFFECT_SUMMON, EFFECT_DISPEL, EFFECT_INSTAKILL = 28, 38, 1
 HEAL_EFFECTS = {EFFECT_HEAL, EFFECT_HEAL_MAX_HEALTH, EFFECT_HEAL_PCT, EFFECT_HEAL_MECHANICAL}
 DIRECT_DAMAGE_EFFECTS = {EFFECT_SCHOOL_DAMAGE, EFFECT_HEALTH_LEECH}
 WEAPON_EFFECTS = {EFFECT_WEAPON_DAMAGE_NOSCHOOL, EFFECT_WEAPON_PERCENT_DAMAGE, EFFECT_WEAPON_DAMAGE}
-TRIGGER_EFFECTS = {EFFECT_TRIGGER_MISSILE, EFFECT_TRIGGER_SPELL, EFFECT_FORCE_CAST}
+TRIGGER_EFFECTS = {EFFECT_TRIGGER_MISSILE, EFFECT_TRIGGER_SPELL, EFFECT_FORCE_CAST, EFFECT_TRIGGER_SPELL_WITH_VALUE}
 AURA_EFFECTS = {EFFECT_APPLY_AURA, EFFECT_APPLY_AREA_AURA_ENEMY, EFFECT_PERSISTENT_AREA_AURA} | FRIENDLY_AREA_AURAS
 
 AURA_PERIODIC_DAMAGE, AURA_MOD_CONFUSE, AURA_MOD_CHARM, AURA_MOD_FEAR, AURA_PERIODIC_HEAL = 3, 5, 6, 7, 8
@@ -42,6 +43,8 @@ AURA_MOD_STUN, AURA_PERIODIC_TRIGGER_SPELL, AURA_MOD_ROOT, AURA_MOD_SILENCE, AUR
 AURA_TRANSFORM, AURA_MOD_PACIFY_SILENCE, AURA_PERIODIC_LEECH, AURA_PERIODIC_MANA_LEECH = 56, 60, 53, 64
 AURA_PERIODIC_DAMAGE_PERCENT, AURA_MOD_DECREASE_SPEED = 89, 33
 AURA_PROC_TRIGGER_SPELL = 42   # a spell that triggers another on a proc (control on a hit, a shield that stuns the attacker)
+AURA_MOD_DAMAGE_TAKEN = 14   # a flat amount added to every hit the target takes (Mark of Shadow, Curse of Blood)
+AURA_PRAYER_OF_MENDING = (222, 225)   # only Prayer of Mending has them: a charge on a friend whose heal the core casts
 AURA_OBS_MOD_HEALTH = 20    # a heal over time that gives a percentage of the maximum health
 CC_AURAS = {AURA_MOD_CONFUSE: "confuse", AURA_MOD_CHARM: "charm", AURA_MOD_FEAR: "fear", AURA_MOD_STUN: "stun",
             AURA_MOD_POSSESS: "charm", AURA_TRANSFORM: "transform"}
@@ -131,7 +134,7 @@ class SpellData:
                               ((f["cast_ms"] > 0 and bool(s[F_INTERRUPT] & INTERRUPT_FLAG_INTERRUPT)) or
                                (f["channeled"] and bool(s[F_CHANNEL_INTERRUPT] & INTERRUPT_FLAG_INTERRUPT))))
         duration = self.duration_ms(s)
-        direct = dot = heal = hot = ground = 0.0
+        direct = dot = heal = hot = ground = amplify = 0.0
         flags = set()
         cc = set()
         auras = set()
@@ -139,6 +142,7 @@ class SpellData:
         mechanics = {s[F_MECHANIC]} - {0}
         summon_entries = set()
         triggers = []
+        with_value = {}   # trigger spell -> the amount a 'trigger with value' effect hands it
         all_caster_only = True
         for i in range(3):
             eff = s[F_EFFECT + i]
@@ -210,6 +214,15 @@ class SpellData:
                     flags.add("heal_other_capable" if (friendly_area or targets & (T_ALLY | T_ALLY_AREA)) else "heal_self_only")
                     if friendly_area or targets & T_ALLY_AREA:
                         flags.add("heal_area")
+                elif aura == AURA_MOD_DAMAGE_TAKEN:
+                    # a curse on an enemy that makes every hit it takes harder: the largest flat amount counts (a
+                    # negative amount lowers the damage taken and is no harm)
+                    if not caster_only and not friendly_area and avg > 0:
+                        amplify = max(amplify, avg)
+                        flags.add("amplify")
+                elif aura in AURA_PRAYER_OF_MENDING:
+                    # the charge jumps from the target to the friends around it: a group heal whoever is the first target
+                    flags.update(("heal", "heal_other_capable", "heal_area"))
                 elif aura == AURA_PERIODIC_MANA_LEECH:
                     flags.add("mana_burn")
                 elif aura == AURA_MOD_SILENCE or aura == AURA_MOD_PACIFY_SILENCE:
@@ -227,19 +240,26 @@ class SpellData:
                     flags.add("soft_cc")
             if eff in TRIGGER_EFFECTS or aura in (AURA_PERIODIC_TRIGGER_SPELL, AURA_PROC_TRIGGER_SPELL):
                 trig = s[F_TRIGGER + i]
+                if trig and eff == EFFECT_TRIGGER_SPELL_WITH_VALUE:
+                    with_value[trig] = abs(avg)
                 if trig and trig != s[F_ID]:
                     # a periodic trigger fires on every tick: its damage is the tick count times one hit
                     triggers.append((trig, max(1, ticks) if aura == AURA_PERIODIC_TRIGGER_SPELL else 1,
                                      eff == EFFECT_PERSISTENT_AREA_AURA))
         if f["mechanic"] in HARD_CC_MECHANICS and auras & (set(CC_AURAS) | {AURA_MOD_ROOT}) and not cc and not all_caster_only:
             cc.add(HARD_CC_MECHANICS[f["mechanic"]])
-        f.update(range=self.max_range(s), direct=direct, dot=dot, ground=ground, volume=direct + dot + ground, heal=heal, hot=hot, flags=flags, cc=cc, auras=auras, effects=effects,
+        f.update(range=self.max_range(s), direct=direct, dot=dot, ground=ground, amplify=amplify, volume=direct + dot + ground, heal=heal, hot=hot, flags=flags, cc=cc, auras=auras, effects=effects,
                  triggers=[t for t, _, _ in triggers], mechanics=mechanics, summon_entries=summon_entries, hostile_self=bool(flags & {"heal_self_only"}) and not (flags & {"heal_other_capable"}))
         if depth < 2:
             for trig, mult, on_ground in triggers:
                 sub = self.analyse(trig, level, depth + 1)
                 if sub is None:
                     continue
+                if trig in with_value and sub["direct"] > 0:
+                    # the triggered spell is a hit whose amount is the value of the effect that triggers it
+                    extra = max(0.0, with_value[trig] - sub["direct"])
+                    f["direct"] += extra
+                    f["volume"] += extra
                 f["volume"] += sub["volume"] * mult
                 if on_ground:
                     f["ground"] += sub["volume"] * mult
@@ -247,6 +267,7 @@ class SpellData:
                     f["direct"] += sub["direct"]
                     f["dot"] += sub["dot"]
                     f["ground"] += sub["ground"] * mult
+                f["amplify"] = max(f["amplify"], sub["amplify"])
                 f["heal"] += sub["heal"]
                 f["hot"] += sub["hot"]
                 f["flags"] |= sub["flags"]

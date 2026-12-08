@@ -15,7 +15,9 @@ PRIORITY CLASSES (`prio`, 1 is killed first; 0 is a unit with no special danger)
   4 RANGED_CASTER  an elite with a harmful spell of a school other than physical that has a cast time or is
                    channelled (weapon shots and other physical attacks do not count). Harmful: it does at least 2
                    percent of a member's hit points (direct damage and damage over time, ground effects included), or
-                   it controls (crowd control, silence, mana burn); a slow or a cripple alone is not harmful
+                   it puts a curse on the party that adds a flat amount of at least that much to every hit
+                   (aura 14, "damage taken"), or it controls (crowd control, silence, mana burn); a slow or a
+                   cripple alone is not harmful
   5 MELEE          a strong melee unit: elite and a damage rate of 1.4 times the median of its peers, or crowd
                    control or a big hit that is not cast from range
   0 NONE           everything else
@@ -175,8 +177,9 @@ def summarise_spells(refs, facts_by_id, level):
             out["cast_damage"] = True
         # a cast is harmful when it hurts (at least RANGED_DAMAGE_FLOOR of a member's hit points: a sting of 1 percent is
         # no danger) or controls (crowd control, silence, mana burn); a slow or a cripple alone does not count
-        harmful = (f["volume"] >= RANGED_DAMAGE_FLOOR * hp or f["cc"] or "silence" in flags
-                   or "mana_burn" in flags)
+        # a curse that adds a flat amount to every hit the party takes counts when the amount is at least that floor too
+        harmful = (f["volume"] >= RANGED_DAMAGE_FLOOR * hp or f["amplify"] >= RANGED_DAMAGE_FLOOR * hp or f["cc"]
+                   or "silence" in flags or "mana_burn" in flags)
         if hostile and harmful and f["school"] != PHYSICAL and (f["cast_ms"] > 0 or f["channeled"]):
             out["harmful_cast"] = True
         # a ground effect is cast at once and needs no cast time to count: a caster that drops it is a ranged caster

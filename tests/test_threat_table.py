@@ -120,6 +120,19 @@ def build_spells(tmp):
           prevention=1)
     b.add(57, "Shadow Fear", school=32, mechanic=5, effects=[{"effect": spells.EFFECT_APPLY_AURA, "aura": spells.AURA_MOD_FEAR, "a": 6}],
           cast_index=2)
+    # a curse that adds 1000 (or 100) to every hit the target takes, and one that lowers the damage taken
+    b.add(58, "Curse", school=32, effects=[{"effect": spells.EFFECT_APPLY_AURA, "aura": spells.AURA_MOD_DAMAGE_TAKEN, "bp": 999, "a": 6}],
+          cast_index=2, interrupt=8, prevention=1)
+    b.add(59, "Small Curse", school=32, effects=[{"effect": spells.EFFECT_APPLY_AURA, "aura": spells.AURA_MOD_DAMAGE_TAKEN, "bp": 99, "a": 6}],
+          cast_index=2, interrupt=8, prevention=1)
+    b.add(60, "Ward", school=32, effects=[{"effect": spells.EFFECT_APPLY_AURA, "aura": spells.AURA_MOD_DAMAGE_TAKEN, "bp": -1000, "a": 1}],
+          cast_index=2, interrupt=8, prevention=1)
+    # a charge on a friend that jumps (Prayer of Mending) and a bolt whose amount is the value of the effect that triggers it
+    b.add(61, "Mending Charge", school=2, effects=[{"effect": spells.EFFECT_APPLY_AURA, "aura": 225, "bp": -1, "a": 21}])
+    b.add(62, "Mending", school=2, effects=[{"effect": spells.EFFECT_TRIGGER_SPELL_WITH_VALUE, "bp": 4712, "trigger": 61, "a": 21}])
+    b.add(63, "Valued Strike", school=8, effects=[{"effect": spells.EFFECT_SCHOOL_DAMAGE, "bp": 0, "die": 1, "a": 6}])
+    b.add(64, "Thunder", school=8, effects=[{"effect": spells.EFFECT_TRIGGER_SPELL_WITH_VALUE, "bp": 2774, "trigger": 63, "a": 6}],
+          cast_index=3, interrupt=8, prevention=1)
     b.add(55, "Stun Slow", school=16, mechanic=11, effects=[{"effect": spells.EFFECT_APPLY_AURA, "aura": 12, "a": 6, "mech": 11}], cast_index=2)
     return b.write()
 
@@ -134,7 +147,7 @@ class SpellFactsTest(unittest.TestCase):
 
     def test_dbc_reader(self):
         d = Dbc(Path(self.tmp.name) / "Spell.dbc")
-        self.assertEqual(d.count, 27 + len(C.CC_KINDS))
+        self.assertEqual(d.count, 27 + 7 + len(C.CC_KINDS))
         self.assertEqual(d.string(d.by_id(10)[spells.F_NAME]), "Heal")
         self.assertIsNone(d.by_id(99999))
 
@@ -269,6 +282,26 @@ class ClassifyTest(unittest.TestCase):
         self.assertTrue(self.summary([(54, "enemy", "sai")])["harmful_cast"])
         # control and silence are harmful whatever they cost
         self.assertTrue(self.summary([(57, "enemy", "sai")])["harmful_cast"])
+
+    def test_a_flat_curse_on_the_party_is_harmful(self):
+        f = self.sd.analyse(58)
+        self.assertEqual(f["amplify"], 1000)
+        self.assertTrue(self.summary([(58, "enemy", "sai")])["harmful_cast"])
+        self.assertFalse(self.summary([(59, "enemy", "sai")])["harmful_cast"])     # 100 is under 2 percent of 8260
+        # a ward on the caster that lowers the damage taken is no harm
+        self.assertEqual(self.sd.analyse(60)["amplify"], 0)
+        self.assertFalse(self.summary([(60, "enemy", "sai")])["harmful_cast"])
+
+    def test_prayer_of_mending_is_a_group_heal(self):
+        s = self.summary([(62, "self", "sai")])
+        self.assertTrue(s["heals_others"])
+        self.assertFalse(s["self_heal"])
+
+    def test_a_trigger_with_value_hits_for_the_value(self):
+        f = self.sd.analyse(64)
+        self.assertEqual(round(f["direct"]), 2775)
+        self.assertEqual(f["triggers"], [63])
+        self.assertTrue(self.summary([(64, "enemy", "sai")])["harmful_cast"])
 
     def test_big_hit_scales_with_level(self):
         self.assertTrue(self.summary([(13, "enemy", "sai")], 70)["big_hit"])
@@ -890,7 +923,7 @@ class ShippedDataTest(unittest.TestCase):
                 self.assertFalse(self.flag(r, "weak"), r["entry"])
                 self.assertEqual(r["order_key"], "60", r["entry"])
 
-    def test_single_verdicts_that_were_reviewed(self):
+    def test_single_verdicts_that_are_known(self):
         by = {r["entry"]: r for r in self.rows}
         # the three champions of the Hadronox event, normal and heroic, share one verdict
         champions = [by[e] for e in ("29062", "29096", "29117", "31589", "31590", "31591")]
@@ -909,6 +942,13 @@ class ShippedDataTest(unittest.TestCase):
         for e in ("26716", "26730", "30459", "30473"):                                                            # Azure Warder, Mage Slayer
             self.assertEqual(by[e]["prio"], "2", e)
         self.assertNotEqual(by["17962"]["prio"], "4")                                                              # Coilfang Collaborator
+        # a curse that adds 1000 to every hit makes a ranged caster: Shadowmoon Channeler (heroic) and Risen Drakkari Bat Rider
+        for e in ("18620", "26638", "31351"):
+            self.assertEqual(by[e]["prio"], "4", e)
+        self.assertTrue(self.flag(by["18620"], "cc_worth"))
+        # Prayer of Mending heals the group: Sunblade Physician
+        for e in ("24687", "25570"):
+            self.assertTrue(self.flag(by[e], "heals_others"), e)
         # a hold that works: Fen Ray and Lykul Wasp are left without one or without a class
         self.assertFalse(self.flag(by["17731"], "cc_worth"))
         self.assertEqual(by["17732"]["prio"], "0")

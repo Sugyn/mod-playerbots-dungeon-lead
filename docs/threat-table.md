@@ -88,7 +88,10 @@ the casts to stop.
   whether a cast can be interrupted (a cast time and the interrupt flag, or a channel with the channel
   interrupt flag, and a silence prevention type). Heroic spell variants come from the difficulty table. A ground
   effect (Blizzard, Rain of Fire) counts as damage, and so does what a periodic trigger fires on every tick;
-  an aura that triggers a spell when it procs is followed too (a shield that stuns the attacker).
+  an aura that triggers a spell when it procs is followed too (a shield that stuns the attacker), and so is
+  an effect that triggers a spell with a value (Thunderbolt: the value is the size of the hit). Prayer of Mending
+  (its charge auras) is read as a heal of the group. A curse that adds a flat amount to every hit its target takes
+  (aura "damage taken": Mark of Shadow, Curse of Blood) is recorded as that amount.
 - The facts in `data/threat_overrides`. The generator can also read the module's own run telemetry as an
   optional input (see below); the shipped table is built without it and holds no number of any run.
 
@@ -116,7 +119,8 @@ The rule is in one place, the docstring and the constants of `tools/threat/class
 4. Ranged caster (4): an elite with a harmful spell that is not physical and has a cast time or is
    channelled (a ground effect needs no cast time). Weapon shots and other physical attacks do not count.
    Harmful means it does at least 2 percent of a member's hit points in one cast (all ticks, ground effects
-   and triggered spells included), or it controls (crowd control, silence, mana burn); a slow or a cripple alone
+   and triggered spells included), or it adds at least that much to every hit the party takes for the length
+   of the curse, or it controls (crowd control, silence, mana burn); a slow or a cripple alone
    is not harmful.
 5. Melee (5): a strong melee unit: an elite with a damage rate of at least 1.4 times the median of its peers
    (same difficulty, level within 2), or with crowd control or a big hit that is not cast from range.
