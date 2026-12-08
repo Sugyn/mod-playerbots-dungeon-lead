@@ -251,23 +251,26 @@ namespace
             if (!ctx)
                 continue;
             probed[cls] = true;
+            // the leader's own pull (DungeonLeadOverrides.h): its own line, as it is no reason to fail the others
+            if (!dynamic_cast<DungeonLeadAttackAnythingAction*>(ctx->GetAction("attack anything")))
+                LOG_ERROR("playerbots", "[DungeonLead] registration probe {} ({}): attack_anything_override=0",
+                          names[cls], p->GetName());
             bool const strategy = ctx->GetStrategy("dungeon lead") != nullptr;
             bool const action = ctx->GetAction("dungeon lead next") != nullptr;
             bool const trigger = dynamic_cast<DungeonLeadAwareUnknownDungeonTrigger*>(ctx->GetTrigger("unknown dungeon"));
             bool const formation = dynamic_cast<DungeonLeadFormationValue*>(ctx->GetUntypedValue("formation"));
-            bool const attackAnything = dynamic_cast<DungeonLeadAttackAnythingAction*>(ctx->GetAction("attack anything"));
             // the strategy the session keeps on in combat (DungeonLeadKernel::SessionKeepsAvoidAoe)
             bool const avoidAoe = !DungeonLeadKernel::SessionKeepsAvoidAoe(sDungeonLeadConfig.dungeonLeadAvoidAoe,
                                                                           sPlayerbotAIConfig.AutoAvoidAoe) ||
                                   ctx->GetStrategy("avoid aoe") != nullptr;
-            bool const all = strategy && action && trigger && formation && attackAnything && avoidAoe;
+            bool const all = strategy && action && trigger && formation && avoidAoe;
             (all ? ok : failed)++;
             if (all)
                 LOG_INFO("playerbots", "[DungeonLead] registration probe {} ({}): ok", names[cls], p->GetName());
             else
                 LOG_ERROR("playerbots", "[DungeonLead] registration probe {} ({}): strategy={} action={} "
-                          "unknown_dungeon_override={} formation_override={} attack_anything_override={} avoid_aoe={}",
-                          names[cls], p->GetName(), strategy, action, trigger, formation, attackAnything, avoidAoe);
+                          "unknown_dungeon_override={} formation_override={} avoid_aoe={}",
+                          names[cls], p->GetName(), strategy, action, trigger, formation, avoidAoe);
         }
         std::string missing;
         for (uint8 c = 1; c < 12; ++c)
