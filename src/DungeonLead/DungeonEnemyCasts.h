@@ -8,9 +8,10 @@
  * DungeonEnemyCasts.h
  *
  * What the enemies cast in a dungeon fight (DungeonLeadKernel::CastNote and the notes there): the spell hooks of the
- * core note every cast with a cast time or a channel of a hostile creature - begun, completed, cancelled - and the
- * interrupt spells of the party that cause a cancel; the fight's session writes one `enemy_casts` event when the
- * fight ends. Telemetry only, nothing is decided from it. AiPlayerbot.DungeonLead.EnemyCastTelemetry (0 = off).
+ * core note the casts of the hostile creatures that fight a session's party - begun, completed, cancelled, a
+ * channel cut, an instant cast that went off - and the interrupt spells of the party that cause a cancel; the fight's
+ * session writes one `enemy_casts` event when the fight ends. Notes are kept per instance that has a session and
+ * dropped with it. Telemetry only, nothing is decided from it. AiPlayerbot.DungeonLead.EnemyCastTelemetry (0 = off).
  */
 
 #ifndef MOD_DUNGEONLEAD_ENEMYCASTS_H
@@ -25,8 +26,15 @@ namespace DungeonLead
     // The spell hooks (registered once, from AddDungeonLeadScripts).
     void AddEnemyCastScripts();
 
-    // A member died: the completed casts shortly before `passTs` that were aimed at it (or at nobody in particular)
-    // are marked. World thread.
+    // The session of this leader is in a dungeon instance: its book of notes is kept (idempotent, once per guard
+    // pass; a session that is not seen for two minutes is forgotten). World thread.
+    void EnemyCastsOpen(PlayerbotAI* botAI);
+
+    // The session ended: its book is dropped. World thread.
+    void EnemyCastsClose(uint64_t leaderGuid);
+
+    // A member died: the completed casts shortly before `passTs` that could have killed it (aimed at it or at nobody in
+    // particular, a channel until shortly after it ended) are marked. World thread.
     void NoteMemberDeathCasts(uint32_t mapId, uint32_t instanceId, uint64_t memberGuid, uint32_t passTs);
 
     // The fight ended: writes its `enemy_casts` event and takes its notes. World thread.

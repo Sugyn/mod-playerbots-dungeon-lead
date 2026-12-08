@@ -7239,20 +7239,45 @@ namespace DungeonLeadKernel
     // ---------------------------------------------------------------------------------------
     // What the enemies cast in a fight
     // ---------------------------------------------------------------------------------------
-    // A creature's cast with a cast time (or a channel) in a dungeon is noted when it begins, when it completes
-    // (the spell goes off, a channel starts) and when it is cancelled: by an interrupt of a party member (who, with
-    // which spell), by something else (a stun, a silence, the caster's death), or by the caster itself (it moved,
-    // lost its target, evaded). The notes are kept for the fight and written as one `enemy_casts` event at its end,
-    // with the completed casts that came shortly before a member's death marked. Instant casts are not noted:
-    // nothing can interrupt them and they would be most of the notes.
-    enum class CastKind : uint8_t { Start, Done, Cancel };
-    enum class CastEnd : uint8_t { None, Interrupted, Other, Self, CasterDied };
+    // The casts of the hostile creatures that fight a dungeon session's party are noted by the core's spell hooks, in
+    // one small book per instance that has a session: a cast with a cast time (or a channel) when it begins, when it
+    // completes (the spell goes off, a channel starts), and when it is cancelled before that; a channel when it is cut
+    // short; a cast without a cast time only when it goes off. The cancel of a cast is credited to a member's interrupt
+    // (who, with which spell) when that interrupt was cast at the unit a moment before, to a member's stun or silence
+    // that is on the caster, or to nothing in particular; the caster's death comes first. The notes of a fight are
+    // written as one `enemy_casts` event when it ends, with the completed casts shortly before a member's death marked.
+    enum class CastKind : uint8_t { Start, Done, Cancel, Cut };
+    enum class CastEnd : uint8_t { None, Interrupted, Controlled, Other, Self, CasterDied };
+    // Whom a cast can hit: anyone near (an area, a cone, no unit target), a named unit, or the caster itself.
+    enum class CastAim : uint8_t { Area, Unit, Self };
 
-    constexpr uint32_t kCastNotesMax = 2048;        // per server; the oldest go first
-    constexpr uint32_t kCastNoteMaxAgeMs = 600000;  // notes of a fight that nobody wrote down
-    constexpr uint32_t kCastInterruptMatchMs = 1500;  // an interrupt spell and the cancel it caused
-    constexpr uint32_t kCastBeforeDeathMs = 4500;   // a completed cast this close before a death is "before a death"
+    constexpr uint32_t kCastNotesMax = 1024;          // per instance; the oldest go first
+    constexpr uint32_t kCastKicksMax = 16;            // interrupt spells seen and not yet matched, per instance
+    constexpr uint32_t kCastNoteMaxAgeMs = 600000;    // notes of a fight that nobody wrote down
+    constexpr uint32_t kCastInterruptMatchMs = 100;   // the interrupt's effect cancels the cast inside the interrupt's own cast
+    constexpr uint32_t kCastBeforeDeathMs = 4500;     // a completed cast this close before a death is "before a death"
+    constexpr uint32_t kCastChannelSpanMaxMs = 30000;
     constexpr uint32_t kCastRowsMax = 12;
+    constexpr uint32_t kCastSlots = 32;               // instances with a session that are looked at at the same time
+
+    // The core's Spell states, as the cancel hook sees them (the state the spell was in when it was cancelled).
+    constexpr uint32_t kSpellStatePreparing = 1;  // the cast bar
+    constexpr uint32_t kSpellStateCasting = 2;    // a channel in progress
+    constexpr uint32_t kSpellStateDelayed = 5;    // gone off, the projectile is in flight
+
+    // A member (or its pet) that interrupted or held a caster.
+    struct CastBy
+    {
+        std::string name;
+        std::string role;
+        std::string cls;
+        std::string spell;
+        std::string how;  // "interrupt" or "control"
+        bool operator==(CastBy const& o) const
+        {
+            return name == o.name && role == o.role && cls == o.cls && spell == o.spell && how == o.how;
+        }
+    };
 
     struct CastNote
     {
@@ -7262,102 +7287,265 @@ namespace DungeonLeadKernel
         uint32_t casterEntry = 0;
         uint64_t casterGuid = 0;
         uint32_t spellId = 0;
-        uint64_t targetGuid = 0;  // the spell's explicit unit target, 0 = none (an area, the caster itself)
-        std::string by;           // "class:spell" of the interrupter, only for Interrupted
+        CastAim aim = CastAim::Area;
+        uint64_t targetGuid = 0;  // the explicit unit target, for CastAim::Unit
+        bool timed = true;        // a cast time or a channel (a note with a start), not an instant cast
+        bool harmful = true;      // a positive spell cannot kill a member
+        uint32_t spanMs = 0;      // a channel: how long it works (the planned length, then the real one when cut)
+        CastBy by;                // the interrupter or holder, for Interrupted and Controlled
         bool preDeath = false;
     };
 
-    // A member died at `deathTs`: the completed casts of the last kCastBeforeDeathMs that were aimed at the member,
-    // or at nobody in particular (an area), are marked.
+    struct CastKick
+    {
+        uint32_t ts = 0;
+        uint64_t targetGuid = 0;
+        CastBy by;
+    };
+
+    struct CastBook
+    {
+        std::vector<CastNote> notes;
+        std::vector<CastKick> kicks;
+        uint32_t dropped = 0;       // notes lost to the bound
+        uint32_t droppedKicks = 0;  // interrupt spells lost to the bound
+    };
+
+    inline uint64_t CastInstanceKey(uint32_t mapId, uint32_t instanceId) { return (uint64_t(mapId) << 32) | instanceId; }
+
+    inline void CastPush(CastBook& book, CastNote const& n)
+    {
+        if (book.notes.size() >= kCastNotesMax)
+        {
+            book.notes.erase(book.notes.begin());
+            ++book.dropped;
+        }
+        book.notes.push_back(n);
+    }
+
+    // An interrupt spell of a member is about to be cast at `target`. Expired records go, fresh ones of other casters
+    // stay; when the book is full the new record is dropped (and counted).
+    inline void CastNoteKick(CastBook& book, uint32_t now, uint64_t target, CastBy const& by)
+    {
+        book.kicks.erase(std::remove_if(book.kicks.begin(), book.kicks.end(),
+                                        [&](CastKick const& k) { return now - k.ts > kCastInterruptMatchMs || k.targetGuid == target; }),
+                         book.kicks.end());
+        if (book.kicks.size() >= kCastKicksMax)
+        {
+            ++book.droppedKicks;
+            return;
+        }
+        book.kicks.push_back({now, target, by});
+    }
+
+    // A cast of `target` was cancelled: the interrupt aimed at it within the match window, taken from the book.
+    inline bool CastClaimKick(CastBook& book, uint32_t now, uint64_t target, CastBy& out)
+    {
+        for (auto it = book.kicks.begin(); it != book.kicks.end(); ++it)
+            if (it->targetGuid == target)
+            {
+                bool const fresh = now - it->ts <= kCastInterruptMatchMs;
+                if (fresh)
+                    out = it->by;
+                book.kicks.erase(it);
+                return fresh;
+            }
+        return false;
+    }
+
+    // The interrupt spell finished its own cast: whatever it cancelled is cancelled by now, the record is spent.
+    inline void CastSpendKick(CastBook& book, uint64_t target, CastBy const& by)
+    {
+        book.kicks.erase(std::remove_if(book.kicks.begin(), book.kicks.end(),
+                                        [&](CastKick const& k) { return k.targetGuid == target && k.by == by; }),
+                         book.kicks.end());
+    }
+
+    struct CastCancelFacts
+    {
+        bool casterDead = false;
+        bool kicked = false;      // a member's interrupt aimed at it a moment before
+        bool controlled = false;  // a member's stun or silence is on it
+        bool bySelf = false;
+    };
+
+    inline CastEnd ClassifyCastCancel(CastCancelFacts const& f)
+    {
+        if (f.casterDead)
+            return CastEnd::CasterDied;
+        if (f.kicked)
+            return CastEnd::Interrupted;
+        if (f.controlled)
+            return CastEnd::Controlled;
+        return f.bySelf ? CastEnd::Self : CastEnd::Other;
+    }
+
+    // What a cancel is, by the state the spell was in: the cast bar cancelled (a cast that does not complete), a
+    // channel cut short (it counted as completed when it began), or a spell that had gone off already (a projectile
+    // in flight; nothing to count again).
+    enum class CastCancelRole : uint8_t { Ignore, Abort, Cut };
+
+    inline CastCancelRole CastCancelRoleFor(bool channeled, uint32_t spellState)
+    {
+        if (spellState == kSpellStatePreparing)
+            return CastCancelRole::Abort;
+        if (spellState == kSpellStateCasting && channeled)
+            return CastCancelRole::Cut;
+        return CastCancelRole::Ignore;
+    }
+
+    // A channel was cut: the cut is noted and the channel's own note learns how long it really worked.
+    inline void CastPushCut(CastBook& book, CastNote const& cut)
+    {
+        for (auto it = book.notes.rbegin(); it != book.notes.rend(); ++it)
+            if (it->kind == CastKind::Done && it->casterGuid == cut.casterGuid && it->spellId == cut.spellId && it->spanMs)
+            {
+                it->spanMs = std::min<uint32_t>(it->spanMs, cut.ts - it->ts);
+                break;
+            }
+        CastPush(book, cut);
+    }
+
+    // A member died at `deathTs`: the completed harmful casts that could have killed it are marked - aimed at it or
+    // at nobody in particular (an area, a cone: whoever it was aimed at), not at the caster itself - from
+    // kCastBeforeDeathMs before the death, a channel until that long after it ended.
     inline void MarkCastsBeforeDeath(std::vector<CastNote>& notes, uint64_t memberGuid, uint32_t deathTs)
     {
         for (CastNote& n : notes)
-            if (n.kind == CastKind::Done && !n.preDeath && int32_t(deathTs - n.ts) >= 0 &&
-                deathTs - n.ts <= kCastBeforeDeathMs && (n.targetGuid == memberGuid || n.targetGuid == 0))
+        {
+            if (n.kind != CastKind::Done || n.preDeath || !n.harmful || n.aim == CastAim::Self)
+                continue;
+            if (n.aim == CastAim::Unit && n.targetGuid != memberGuid)
+                continue;
+            int32_t const since = int32_t(deathTs - n.ts);
+            if (since >= 0 && uint32_t(since) <= n.spanMs + kCastBeforeDeathMs)
                 n.preDeath = true;
+        }
     }
+
+    struct CastByCount
+    {
+        CastBy by;
+        uint32_t n = 0;
+    };
 
     struct CastRow
     {
         uint32_t casterEntry = 0;
         uint32_t spellId = 0;
-        uint32_t started = 0;
-        uint32_t completed = 0;
+        uint32_t started = 0;       // casts with a cast time or a channel that began
+        uint32_t completed = 0;     // ... that went off (a channel: began)
+        uint32_t instant = 0;       // casts without a cast time that went off
         uint32_t interrupted = 0;
+        uint32_t controlled = 0;
         uint32_t other = 0;
         uint32_t self = 0;
         uint32_t died = 0;
+        uint32_t cut = 0;           // channels cut short
+        uint32_t cutInterrupted = 0;
+        uint32_t noOutcome = 0;     // began and neither went off nor was cancelled: failed its last check, or still on
         uint32_t preDeath = 0;
-        std::vector<std::pair<std::string, uint32_t>> by;  // interrupters: "class:spell" and how often
+        std::vector<CastByCount> by;  // who interrupted or held, with what
     };
 
-    inline std::vector<CastRow> AggregateCasts(std::vector<CastNote> const& notes)
+    struct CastSummary
     {
-        std::vector<CastRow> rows;
-        for (CastNote const& n : notes)
+        std::vector<CastRow> rows;  // the kCastRowsMax most telling
+        uint32_t omitted = 0;       // rows left out
+        CastRow total;
+    };
+
+    inline void CastCredit(CastRow& r, CastBy const& by)
+    {
+        auto b = std::find_if(r.by.begin(), r.by.end(), [&](CastByCount const& e) { return e.by == by; });
+        if (b == r.by.end())
+            r.by.push_back({by, 1});
+        else
+            ++b->n;
+    }
+
+    inline CastSummary AggregateCasts(std::vector<CastNote> const& notes)
+    {
+        std::vector<CastRow> all;
+        CastSummary out;
+        auto const add = [](CastRow& r, CastNote const& n)
         {
-            auto it = std::find_if(rows.begin(), rows.end(),
-                                   [&](CastRow const& r) { return r.casterEntry == n.casterEntry && r.spellId == n.spellId; });
-            if (it == rows.end())
-            {
-                rows.push_back({});
-                it = rows.end() - 1;
-                it->casterEntry = n.casterEntry;
-                it->spellId = n.spellId;
-            }
             switch (n.kind)
             {
                 case CastKind::Start:
-                    ++it->started;
+                    ++r.started;
                     break;
                 case CastKind::Done:
-                    ++it->completed;
-                    it->preDeath += n.preDeath;
+                    ++(n.timed ? r.completed : r.instant);
+                    r.preDeath += n.preDeath;
                     break;
                 case CastKind::Cancel:
+                case CastKind::Cut:
+                {
+                    bool const cut = n.kind == CastKind::Cut;
+                    r.cut += cut;
                     switch (n.end)
                     {
                         case CastEnd::Interrupted:
-                        {
-                            ++it->interrupted;
-                            auto b = std::find_if(it->by.begin(), it->by.end(), [&](auto const& e) { return e.first == n.by; });
-                            if (b == it->by.end())
-                                it->by.push_back({n.by, 1});
-                            else
-                                ++b->second;
+                            ++(cut ? r.cutInterrupted : r.interrupted);
+                            CastCredit(r, n.by);
                             break;
-                        }
-                        case CastEnd::Other:      ++it->other; break;
-                        case CastEnd::Self:       ++it->self; break;
-                        case CastEnd::CasterDied: ++it->died; break;
+                        case CastEnd::Controlled:
+                            if (!cut)
+                                ++r.controlled;
+                            CastCredit(r, n.by);
+                            break;
+                        case CastEnd::Other:      r.other += !cut; break;
+                        case CastEnd::Self:       r.self += !cut; break;
+                        case CastEnd::CasterDied: r.died += !cut; break;
                         case CastEnd::None:       break;
                     }
                     break;
+                }
             }
-        }
-        std::stable_sort(rows.begin(), rows.end(), [](CastRow const& a, CastRow const& b) {
-            return a.started != b.started ? a.started > b.started : a.completed > b.completed;
-        });
-        if (rows.size() > kCastRowsMax)
-            rows.resize(kCastRowsMax);
-        return rows;
-    }
-
-    // What counts as a note: a cast that takes time, or a channel.
-    inline bool CastIsNoted(int32_t castTimeMs, bool channeled) { return castTimeMs > 0 || channeled; }
-
-    inline char const* ToString(CastEnd e)
-    {
-        switch (e)
+        };
+        for (CastNote const& n : notes)
         {
-            case CastEnd::None:        return "none";
-            case CastEnd::Interrupted: return "interrupted";
-            case CastEnd::Other:       return "other";
-            case CastEnd::Self:        return "self";
-            case CastEnd::CasterDied:  return "caster_died";
+            auto it = std::find_if(all.begin(), all.end(),
+                                   [&](CastRow const& r) { return r.casterEntry == n.casterEntry && r.spellId == n.spellId; });
+            if (it == all.end())
+            {
+                all.push_back({});
+                it = all.end() - 1;
+                it->casterEntry = n.casterEntry;
+                it->spellId = n.spellId;
+            }
+            add(*it, n);
+            add(out.total, n);
         }
-        return "none";
+        auto const settle = [](CastRow& r)
+        {
+            uint32_t const ended = r.completed + r.interrupted + r.controlled + r.other + r.self + r.died;
+            r.noOutcome = r.started > ended ? r.started - ended : 0;
+        };
+        for (CastRow& r : all)
+            settle(r);
+        settle(out.total);
+        // the telling rows first: a cast before a death, an interrupt or a cut; then the busy ones
+        auto const telling = [](CastRow const& r) { return r.preDeath || r.interrupted || r.cutInterrupted || r.controlled; };
+        std::stable_sort(all.begin(), all.end(), [&](CastRow const& a, CastRow const& b)
+                         {
+                             if (telling(a) != telling(b))
+                                 return telling(a);
+                             uint32_t const wa = a.started + a.instant, wb = b.started + b.instant;
+                             return wa != wb ? wa > wb : a.completed > b.completed;
+                         });
+        if (all.size() > kCastRowsMax)
+        {
+            out.omitted = uint32_t(all.size() - kCastRowsMax);
+            all.resize(kCastRowsMax);
+        }
+        out.rows = std::move(all);
+        return out;
     }
+
+    // What is noted with a start: a cast that takes time, or a channel. Anything else is noted when it goes off.
+    inline bool CastIsTimed(int32_t castTimeMs, bool channeled) { return castTimeMs > 0 || channeled; }
 }
 
 #endif

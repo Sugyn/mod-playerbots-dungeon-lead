@@ -1424,6 +1424,7 @@ void DungeonLead::ObserveCombatEvidence(PlayerbotAI* botAI, DungeonLeadState& st
 {
     using DungeonLeadKernel::JsonLine;
     Player* bot = botAI->GetBot();
+    DungeonLead::EnemyCastsOpen(botAI);
     bool partyInCombat = false;
     std::vector<std::pair<Creature*, Player*>> attackers;  // unit, the member it attacks
     if (st.memberAlive.empty())

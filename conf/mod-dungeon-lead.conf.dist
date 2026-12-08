@@ -413,13 +413,15 @@ AiPlayerbot.DungeonLead.HeroicRestSeconds = 20
 AiPlayerbot.DungeonLead.ConeDodge = 1
 
 #    AiPlayerbot.DungeonLead.EnemyCastTelemetry
-#        Description: Telemetry only: the casts of hostile creatures in a dungeon (a cast time or a channel;
-#                      instant casts are not noted) are counted per fight - started, completed, cancelled by an
-#                      interrupt of a party member (who, with which spell), cancelled by something else
-#                      (a stun, a silence, a knock-back), cancelled by the caster itself, and the caster's death -
-#                      and the completed casts that came shortly before a member's death are marked. One
-#                      `enemy_casts` event is written when a fight ends. No decision depends on it. 0 = off.
-#                      Read at server start.
+#        Description: Telemetry only: what the hostile creatures that fight a dungeon session's party cast, per
+#                      fight - casts with a cast time or a channel: started, completed, cancelled by an interrupt of
+#                      a party member (who, which role and class, with which spell), cancelled by a member's stun
+#                      or silence on the caster, cancelled otherwise, caster died, a channel cut short, begun and
+#                      without an outcome; casts without a cast time that went off; and the completed harmful casts
+#                      that came shortly before a member's death. One `enemy_casts` event is written when a fight
+#                      ends. The notes are kept per dungeon instance that has a session and dropped with it; a spell
+#                      outside such an instance costs a few cheap checks and no lock. No decision depends on it.
+#                      0 = off. Read at server start.
 #        Range:       0-1
 #        Default:     1
 
