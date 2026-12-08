@@ -259,7 +259,7 @@ over the living creatures within 45 yd when the fight opens, so a member that ne
 
 `fight_ended` gains `own_pack`, `own_summons`, `extras` (counts of the units that joined), `peak_alive` (the most
 units alive at the same time), `first_extra_ms` (since the fight opened, -1 for none) and `extra_reasons` (an
-object: the extras by reason, only the reasons that happened). A fight that ends in a wipe has no `fight_ended`;
+object: the extras by reason, only the reasons that happened). A fight that is still on when the run ends has no `fight_ended`;
 its joins carry the fields.
 
 The state is bounded: 48 creatures in the chain, 64 tracked units, 8 leader positions and 8 flee notes per

@@ -52,7 +52,9 @@ namespace DungeonExtraPack
         Cell::VisitObjects(opener, searcher, kScanYd);
         std::vector<Creature*> found;
         for (Unit* u : units)
-            if (Creature* c = u->ToCreature(); c && c != opener && !c->IsPet() && !c->IsTotem())
+            // (a critter, a trigger or a unit nobody can attack between two packs does not make them one)
+            if (Creature* c = u->ToCreature(); c && c != opener && !c->IsPet() && !c->IsTotem() && !c->IsCritter() &&
+                                               !c->IsTrigger() && !c->HasUnitFlag(UNIT_FLAG_NON_ATTACKABLE))
                 found.push_back(c);
         std::sort(found.begin(), found.end(),
                   [opener](Creature* a, Creature* b) { return opener->GetExactDist(a) < opener->GetExactDist(b); });
