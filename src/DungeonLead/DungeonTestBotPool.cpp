@@ -214,6 +214,39 @@ namespace
         }
     }
 
+    // What mod-playerbots' pull of a tank's class can cast, as the log line of a prepared tank: the spells
+    // its PullStrategy asks CanCastSpell for, known or not (the strategy takes the first it can cast).
+    std::string PullToolReport(Player* bot, PlayerbotAI* botAI)
+    {
+        std::vector<char const*> names;
+        switch (bot->getClass())
+        {
+            case CLASS_WARRIOR:
+                names = {"heroic throw", "shoot bow", "shoot gun", "shoot crossbow", "throw"};
+                break;
+            case CLASS_PALADIN:
+                names = {"avenger's shield", "hand of reckoning", "judgement"};
+                break;
+            case CLASS_DRUID:
+                names = {"faerie fire (feral)", "faerie fire", "growl", "bear form", "dire bear form"};
+                break;
+            case CLASS_DEATH_KNIGHT:
+                names = {"death grip", "icy touch", "dark command"};
+                break;
+            default:
+                break;
+        }
+        std::string out;
+        for (char const* name : names)
+            out += std::string(out.empty() ? "" : ", ") + name + "=" + (botAI->HasSpell(name) ? "known" : "no");
+        if (bot->getClass() == CLASS_WARRIOR)
+            if (Item const* ranged = bot->GetItemByPos(INVENTORY_SLOT_BAG_0, EQUIPMENT_SLOT_RANGED))
+                out += ", ranged weapon " + std::to_string(ranged->GetEntry()) + " (subclass " +
+                       std::to_string(ranged->GetTemplate() ? ranged->GetTemplate()->SubClass : 0) + "), ammunition " +
+                       std::to_string(bot->GetUInt32Value(PLAYER_AMMO_ID));
+        return out;
+    }
+
     // Deterministic profile prep. Reuses PlayerbotFactory::Randomize() for the proven level/
     // skills/spells/quests/equipment pipeline (see PlayerbotFactory.cpp) rather than
     // re-implementing its dozens of sub-steps. A seat of the party set (DungeonLeadKernel::
@@ -287,6 +320,9 @@ namespace
         if (lease.role == DungeonLead::TestBotRole::Tank)
         {
             std::string const missing = PullToolMissing(bot, botAI);
+            LOG_INFO("playerbots.dungeonlead", "[DungeonLead][TestBotPool] {} (tank, class {}, level {}) pull tool: {}{}",
+                     bot->GetName(), bot->getClass(), bot->GetLevel(), PullToolReport(bot, botAI),
+                     missing.empty() ? "" : " - MISSING");
             if (!missing.empty())
                 LOG_ERROR("playerbots.dungeonlead", "[DungeonLead][TestBotPool] {} (tank, class {}) has no ranged pull tool: "
                           "{} missing", bot->GetName(), bot->getClass(), missing);
