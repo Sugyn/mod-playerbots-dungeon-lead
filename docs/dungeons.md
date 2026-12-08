@@ -1,8 +1,9 @@
 # Dungeons
 
 Route data and live results for every dungeon. Live results come from bot-only test parties (warrior
-tank, priest healer, three dps, dungeon-finder level), judged by `tools/run_replay`. Heroics share
-their normal route. No run with a real player in the party has been made yet.
+tank, priest healer, three dps, dungeon-finder level), judged by `tools/run_replay`. A heroic dungeon
+has its own copy of the route (a heroic run takes its route by the heroic dungeon id alone), kept equal to
+the normal route apart from the heroic-only steps. No run with a real player in the party has been made yet.
 
 ## Latest results
 

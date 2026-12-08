@@ -482,10 +482,47 @@ lfg_id,lfg_name,map,difficulty,expansion,wing,step,kind,boss,entry,x,y,z,source,
 255,Halls of Reflection,668,0,2,-,1,skip,Halls of Reflection,,,,,-,"event dungeon: 10 waves, Falric(5) / Marwyn(10), Lich King escape"
 178,Auchenai Crypts,558,1,1,-,1,boss,Shirrak the Dead Watcher,18371,-50.9,-163.1,26.4,spawn,
 178,Auchenai Crypts,558,1,1,-,2,boss,Exarch Maladaar,18373,68.1,-387.8,26.6,spawn,
-179,Mana-Tombs,557,1,1,-,1,boss,Pandemonius,18341,-68,-118.9,-1.2,spawn,
-179,Mana-Tombs,557,1,1,-,2,boss,Tavarok,18343,-321.7,-222.2,-0.8,spawn,
-179,Mana-Tombs,557,1,1,-,3,heroic_only,Yor,,,,,-,"summon, quest"
-179,Mana-Tombs,557,1,1,-,4,boss,Nexus-Prince Shaffar,18344,-184.4,9.3,16.8,spawn,
+179,Mana-Tombs,557,1,1,-,1,optional,Ethereal Scavenger,18309,-68.0,-31.7,-1.0,spawn,"pack at the start, on the way"
+179,Mana-Tombs,557,1,1,-,2,optional,Ethereal Scavenger,18309,-97.9,-59.9,-0.8,spawn,pack that joins Pandemonius as adds
+179,Mana-Tombs,557,1,1,-,3,optional,Ethereal Sorcerer,18313,-67.7,-67.3,-0.8,spawn,pack that joins Pandemonius as adds
+179,Mana-Tombs,557,1,1,-,4,optional,Ethereal Sorcerer,18313,-46.7,-97.8,-0.9,spawn,pack of 7 next to Pandemonius; joins him as adds
+179,Mana-Tombs,557,1,1,-,5,boss,Pandemonius,18341,-68,-118.9,-1.2,spawn,
+179,Mana-Tombs,557,1,1,-,6,optional,Ethereal Crypt Raider,18311,-62.6,-171.1,-0.9,spawn,pack of 2 south of Pandemonius
+179,Mana-Tombs,557,1,1,-,7,optional,Ethereal Priest,18317,-64.8,-193.2,-1.8,spawn,pack of 4 on the way to the corridor
+179,Mana-Tombs,557,1,1,-,8,optional,Ethereal Sorcerer,18313,-33.0,-197.8,-0.3,spawn,pack of 3 next to the Mana Leech pack
+179,Mana-Tombs,557,1,1,-,9,optional,Mana Leech,19306,-8.8,-227.2,1.9,spawn,pack on the way to Tavarok
+179,Mana-Tombs,557,1,1,-,10,optional,Ethereal Priest,18317,-32.8,-223.6,-0.2,spawn,pack on the way to Tavarok
+179,Mana-Tombs,557,1,1,-,11,optional,Ethereal Sorcerer,18313,-95.5,-239.6,0.1,spawn,pack of 3 below the corridor
+179,Mana-Tombs,557,1,1,-,12,optional,Ethereal Priest,18317,-111.2,-219.3,-0.2,spawn,pack on the way to Tavarok
+179,Mana-Tombs,557,1,1,-,13,optional,Ethereal Sorcerer,18313,-115.3,-199.5,-1.3,spawn,pack on the way to Tavarok
+179,Mana-Tombs,557,1,1,-,14,optional,Ethereal Sorcerer,18313,-149.4,-216.7,-0.7,spawn,pack of 3 in the corridor
+179,Mana-Tombs,557,1,1,-,15,optional,Ethereal Darkcaster,18331,-181.6,-217.7,-0.9,spawn,pack of 4 in the corridor
+179,Mana-Tombs,557,1,1,-,16,optional,Nexus Terror,19307,-207.6,-258.5,-1.0,spawn,pack on the way to Tavarok
+179,Mana-Tombs,557,1,1,-,17,optional,Ethereal Darkcaster,18331,-209.6,-245.2,-1.0,spawn,pack on the way to Tavarok
+179,Mana-Tombs,557,1,1,-,18,optional,Ethereal Sorcerer,18313,-215.4,-223.4,-0.9,spawn,pack on the way to Tavarok
+179,Mana-Tombs,557,1,1,-,19,optional,Ethereal Darkcaster,18331,-220.1,-177.7,-1.0,spawn,pack of 5 on the way to Tavarok
+179,Mana-Tombs,557,1,1,-,20,optional,Ethereal Sorcerer,18313,-255.7,-184.4,-0.9,spawn,pack of 4 with a patrolling Nexus Terror - on the way to Tavarok
+179,Mana-Tombs,557,1,1,-,21,optional,Ethereal Darkcaster,18331,-299.2,-205.6,-1.4,spawn,pair of Darkcasters 30 yd from Tavarok
+179,Mana-Tombs,557,1,1,-,22,boss,Tavarok,18343,-321.7,-222.2,-0.8,spawn,
+179,Mana-Tombs,557,1,1,-,23,heroic_only,Yor,,,,,-,"summon, quest"
+179,Mana-Tombs,557,1,1,-,24,optional,Mana Leech,19306,-379.8,-215.4,-1.0,spawn,pack of 3 at the start of the west corridor
+179,Mana-Tombs,557,1,1,-,25,optional,Nexus Stalker,18314,-370.8,-197.5,-1.0,spawn,pack of 3 in the west corridor
+179,Mana-Tombs,557,1,1,-,26,optional,Ethereal Darkcaster,18331,-351.8,-168.8,-0.9,spawn,pair beside the west corridor
+179,Mana-Tombs,557,1,1,-,27,optional,Ethereal Sorcerer,18313,-395.8,-168.4,-0.9,spawn,group of 4 in the west corridor - one of them patrols
+179,Mana-Tombs,557,1,1,-,28,optional,Nexus Terror,19307,-372.7,-147.5,-1.0,spawn,single patrolling Nexus Terror
+179,Mana-Tombs,557,1,1,-,29,optional,Nexus Stalker,18314,-370.2,-132.9,-0.9,spawn,pack of 3 in the west corridor
+179,Mana-Tombs,557,1,1,-,30,optional,Ethereal Spellbinder,18312,-370.6,-111.7,-0.9,spawn,pair of Spellbinders in the west corridor
+179,Mana-Tombs,557,1,1,-,31,optional,Nexus Terror,19307,-370.5,-91.9,-1.0,spawn,single Nexus Terror in the west corridor
+179,Mana-Tombs,557,1,1,-,32,optional,Ethereal Spellbinder,18312,-353.0,-70.3,-1.0,spawn,pack on the way to Shaffar
+179,Mana-Tombs,557,1,1,-,33,optional,Nexus Stalker,18314,-389.2,-73.2,-0.9,spawn,pack on the way to Shaffar
+179,Mana-Tombs,557,1,1,-,34,optional,Ethereal Spellbinder,18312,-375.6,-37.7,-0.9,spawn,pack on the way to Shaffar
+179,Mana-Tombs,557,1,1,-,35,optional,Nexus Terror,19307,-372.2,6.1,7.9,spawn,single Nexus Terror at the top of the ramp
+179,Mana-Tombs,557,1,1,-,36,optional,Ethereal Spellbinder,18312,-306.7,8.0,16.8,spawn,single Spellbinder at the west end of the antechamber
+179,Mana-Tombs,557,1,1,-,37,optional,Nexus Terror,19307,-283.2,-4.0,16.7,spawn,patrol of 4 in the antechamber
+179,Mana-Tombs,557,1,1,-,38,optional,Ethereal Spellbinder,18312,-261.0,7.9,16.8,spawn,pack on the way to Shaffar
+179,Mana-Tombs,557,1,1,-,39,optional,Mana Leech,19306,-227.7,-7.8,17.0,spawn,pack of 5 south of the way to Shaffar
+179,Mana-Tombs,557,1,1,-,40,optional,Mana Leech,19306,-228.3,27.7,17.5,spawn,pack of 5 north of the way to Shaffar
+179,Mana-Tombs,557,1,1,-,41,boss,Nexus-Prince Shaffar,18344,-184.4,9.3,16.8,spawn,
 180,Sethekk Halls,556,1,1,-,1,boss,Darkweaver Syth,18472,-144.8,173.6,1.8,spawn,
 180,Sethekk Halls,556,1,1,-,2,heroic_only,Anzu,,,,,-,"summon, druid quest"
 180,Sethekk Halls,556,1,1,-,3,boss,Talon King Ikiss,18473,44.7,287,25.2,spawn,
@@ -495,9 +532,53 @@ lfg_id,lfg_name,map,difficulty,expansion,wing,step,kind,boss,entry,x,y,z,source,
 181,Shadow Labyrinth,555,1,1,-,4,boss,Murmur,18708,-157.9,-497.3,15.9,spawn,
 182,The Black Morass,269,1,1,-,1,skip,The Black Morass,,,,,-,"event dungeon: 18 waves, Chrono Lord Deja(6) / Temporus(12) / Aeonus(18), protect Medivh"
 183,The Escape From Durnholde,560,1,1,-,1,skip,Escape from Durnholde,,,,,-,event dungeon: barrels -> Lieutenant Drake -> Captain Skarloc -> Thrall escort -> Epoch Hunter
-184,Slave Pens,547,1,1,-,1,boss,Mennu the Betrayer,17941,49.5,-380.2,3,spawn,
-184,Slave Pens,547,1,1,-,2,boss,Rokmar the Crackler,17991,18.3,-448.4,3.1,spawn,
-184,Slave Pens,547,1,1,-,3,boss,Quagmirran,17942,-281.1,-667.1,9.4,spawn,
+184,Slave Pens,547,1,1,-,1,optional,Slave Pens path start to Mennu 1,1,92.1,-104.0,-2.0,spawn,path anchor; navmesh route is 87 polygons long so one path query fails (offline A* on mmtile polygons)
+184,Slave Pens,547,1,1,-,2,optional,Slave Pens path start to Mennu 2,1,43.1,-94.4,-2.0,spawn,path anchor; navmesh route is 87 polygons long so one path query fails (offline A* on mmtile polygons)
+184,Slave Pens,547,1,1,-,3,optional,Slave Pens path start to Mennu 3,1,11.6,-62.8,-2.0,spawn,path anchor; navmesh route is 87 polygons long so one path query fails (offline A* on mmtile polygons)
+184,Slave Pens,547,1,1,-,4,optional,Slave Pens path start to Mennu 4,1,-29.4,-41.2,-2.1,spawn,path anchor; navmesh route is 87 polygons long so one path query fails (offline A* on mmtile polygons)
+184,Slave Pens,547,1,1,-,5,optional,Slave Pens path start to Mennu 5,1,-71.9,-12.0,-4.2,spawn,path anchor; navmesh route is 87 polygons long so one path query fails (offline A* on mmtile polygons)
+184,Slave Pens,547,1,1,-,6,optional,Slave Pens path start to Mennu 6,1,-106.6,-21.5,-5.0,spawn,path anchor; navmesh route is 87 polygons long so one path query fails (offline A* on mmtile polygons)
+184,Slave Pens,547,1,1,-,7,optional,Slave Pens path start to Mennu 7,1,-99.5,-53.5,-1.2,spawn,path anchor; navmesh route is 87 polygons long so one path query fails (offline A* on mmtile polygons)
+184,Slave Pens,547,1,1,-,8,optional,Slave Pens path start to Mennu 8,1,-92.9,-113.7,-3.1,spawn,path anchor; navmesh route is 87 polygons long so one path query fails (offline A* on mmtile polygons)
+184,Slave Pens,547,1,1,-,9,optional,Slave Pens path start to Mennu 9,1,-62.5,-136.1,-0.9,spawn,path anchor; navmesh route is 87 polygons long so one path query fails (offline A* on mmtile polygons)
+184,Slave Pens,547,1,1,-,10,optional,Slave Pens path start to Mennu 10,1,-45.5,-178.0,-2.9,spawn,path anchor; navmesh route is 87 polygons long so one path query fails (offline A* on mmtile polygons)
+184,Slave Pens,547,1,1,-,11,optional,Slave Pens path start to Mennu 11,1,-24.3,-217.3,-2.3,spawn,path anchor; navmesh route is 87 polygons long so one path query fails (offline A* on mmtile polygons)
+184,Slave Pens,547,1,1,-,12,optional,Slave Pens path start to Mennu 12,1,-9.5,-258.2,-0.6,spawn,path anchor; navmesh route is 87 polygons long so one path query fails (offline A* on mmtile polygons)
+184,Slave Pens,547,1,1,-,13,optional,Slave Pens path start to Mennu 13,1,-7.8,-297.1,2.8,spawn,path anchor; navmesh route is 87 polygons long so one path query fails (offline A* on mmtile polygons)
+184,Slave Pens,547,1,1,-,14,optional,Slave Pens path start to Mennu 14,1,32.0,-323.5,3.3,spawn,path anchor; navmesh route is 87 polygons long so one path query fails (offline A* on mmtile polygons)
+184,Slave Pens,547,1,1,-,15,optional,Slave Pens path start to Mennu 15,1,79.5,-334.2,3.3,spawn,path anchor; navmesh route is 87 polygons long so one path query fails (offline A* on mmtile polygons)
+184,Slave Pens,547,1,1,-,16,optional,Slave Pens path start to Mennu 16,1,64.5,-372.9,4.2,spawn,path anchor; navmesh route is 87 polygons long so one path query fails (offline A* on mmtile polygons)
+184,Slave Pens,547,1,1,-,17,boss,Mennu the Betrayer,17941,49.5,-380.2,3,spawn,
+184,Slave Pens,547,1,1,-,18,optional,Slave Pens path Mennu to Rokmar 1,1,79.5,-334.2,3.3,spawn,path anchor; navmesh route is 87 polygons long so one path query fails (offline A* on mmtile polygons)
+184,Slave Pens,547,1,1,-,19,optional,Slave Pens path Mennu to Rokmar 2,1,32.0,-323.5,3.3,spawn,path anchor; navmesh route is 87 polygons long so one path query fails (offline A* on mmtile polygons)
+184,Slave Pens,547,1,1,-,20,optional,Slave Pens path Mennu to Rokmar 3,1,-10.3,-306.7,2.6,spawn,path anchor; navmesh route is 87 polygons long so one path query fails (offline A* on mmtile polygons)
+184,Slave Pens,547,1,1,-,21,optional,Slave Pens path Mennu to Rokmar 4,1,-10.7,-330.7,-13.0,spawn,path anchor; navmesh route is 87 polygons long so one path query fails (offline A* on mmtile polygons)
+184,Slave Pens,547,1,1,-,22,optional,Slave Pens path Mennu to Rokmar 5,1,-15.1,-373.3,-13.0,spawn,path anchor; navmesh route is 87 polygons long so one path query fails (offline A* on mmtile polygons)
+184,Slave Pens,547,1,1,-,23,optional,Slave Pens path Mennu to Rokmar 6,1,-8.6,-425.8,-13.0,spawn,path anchor; navmesh route is 87 polygons long so one path query fails (offline A* on mmtile polygons)
+184,Slave Pens,547,1,1,-,24,optional,Slave Pens path Mennu to Rokmar 7,1,-41.5,-452.0,-12.8,spawn,path anchor; navmesh route is 87 polygons long so one path query fails (offline A* on mmtile polygons)
+184,Slave Pens,547,1,1,-,25,optional,Slave Pens path Mennu to Rokmar 8,1,-74.7,-472.0,-13.0,spawn,path anchor; navmesh route is 87 polygons long so one path query fails (offline A* on mmtile polygons)
+184,Slave Pens,547,1,1,-,26,optional,Slave Pens path Mennu to Rokmar 9,1,-126.6,-481.3,-10.4,spawn,path anchor; navmesh route is 87 polygons long so one path query fails (offline A* on mmtile polygons)
+184,Slave Pens,547,1,1,-,27,optional,Slave Pens path Mennu to Rokmar 10,1,-101.0,-516.9,-9.5,spawn,path anchor; navmesh route is 87 polygons long so one path query fails (offline A* on mmtile polygons)
+184,Slave Pens,547,1,1,-,28,optional,Slave Pens path Mennu to Rokmar 11,1,-96.4,-519.8,-2.0,spawn,path anchor; navmesh route is 87 polygons long so one path query fails (offline A* on mmtile polygons)
+184,Slave Pens,547,1,1,-,29,optional,Slave Pens path Mennu to Rokmar 12,1,-74.1,-488.5,0.1,spawn,path anchor; navmesh route is 87 polygons long so one path query fails (offline A* on mmtile polygons)
+184,Slave Pens,547,1,1,-,30,optional,Slave Pens path Mennu to Rokmar 13,1,-42.0,-473.8,-1.6,derived,path anchor; navmesh route is 87 polygons long so one path query fails (offline A* on mmtile polygons)
+184,Slave Pens,547,1,1,-,31,optional,Slave Pens path Mennu to Rokmar 14,1,-11.0,-457.1,2.6,spawn,path anchor; navmesh route is 87 polygons long so one path query fails (offline A* on mmtile polygons)
+184,Slave Pens,547,1,1,-,32,boss,Rokmar the Crackler,17991,18.3,-448.4,3.1,spawn,
+184,Slave Pens,547,1,1,-,33,optional,Slave Pens path Rokmar to Quagmirran 1,1,-33.0,-473.3,-1.0,spawn,path anchor; the route crosses the off-mesh link over the gap at (-212 -705) (offline A* on the mmtile polygons)
+184,Slave Pens,547,1,1,-,34,optional,Slave Pens path Rokmar to Quagmirran 2,1,-75.3,-481.7,-1.4,spawn,path anchor; the route crosses the off-mesh link over the gap at (-212 -705) (offline A* on the mmtile polygons)
+184,Slave Pens,547,1,1,-,35,optional,Slave Pens path Rokmar to Quagmirran 3,1,-96.4,-519.8,-2.0,spawn,path anchor; the route crosses the off-mesh link over the gap at (-212 -705) (offline A* on the mmtile polygons)
+184,Slave Pens,547,1,1,-,36,optional,Slave Pens path Rokmar to Quagmirran 4,1,-88.6,-565.4,-1.0,spawn,path anchor; the route crosses the off-mesh link over the gap at (-212 -705) (offline A* on the mmtile polygons)
+184,Slave Pens,547,1,1,-,37,optional,Slave Pens path Rokmar to Quagmirran 5,1,-94.0,-607.8,10.8,spawn,path anchor; the route crosses the off-mesh link over the gap at (-212 -705) (offline A* on the mmtile polygons)
+184,Slave Pens,547,1,1,-,38,optional,Slave Pens path Rokmar to Quagmirran 6,1,-94.0,-655.6,23.9,spawn,path anchor; the route crosses the off-mesh link over the gap at (-212 -705) (offline A* on the mmtile polygons)
+184,Slave Pens,547,1,1,-,39,optional,Slave Pens path Rokmar to Quagmirran 7,1,-75.6,-692.8,41.5,spawn,path anchor; the route crosses the off-mesh link over the gap at (-212 -705) (offline A* on the mmtile polygons)
+184,Slave Pens,547,1,1,-,40,optional,Slave Pens path Rokmar to Quagmirran 8,1,-74.7,-735.9,40.4,spawn,path anchor; the route crosses the off-mesh link over the gap at (-212 -705) (offline A* on the mmtile polygons)
+184,Slave Pens,547,1,1,-,41,optional,Slave Pens path Rokmar to Quagmirran 9,1,-110.3,-752.5,37.4,spawn,path anchor; the route crosses the off-mesh link over the gap at (-212 -705) (offline A* on the mmtile polygons)
+184,Slave Pens,547,1,1,-,42,optional,Slave Pens path Rokmar to Quagmirran 10,1,-152.0,-756.9,37.6,spawn,path anchor; the route crosses the off-mesh link over the gap at (-212 -705) (offline A* on the mmtile polygons)
+184,Slave Pens,547,1,1,-,43,optional,Slave Pens path Rokmar to Quagmirran 11,1,-182.5,-732.2,37.4,spawn,path anchor; the route crosses the off-mesh link over the gap at (-212 -705) (offline A* on the mmtile polygons)
+184,Slave Pens,547,1,1,-,44,optional,Slave Pens path Rokmar to Quagmirran 12,1,-211.9,-704.9,34.2,spawn,path anchor; the route crosses the off-mesh link over the gap at (-212 -705) (offline A* on the mmtile polygons)
+184,Slave Pens,547,1,1,-,45,optional,Slave Pens path Rokmar to Quagmirran 13,1,-246.8,-688.5,16.2,spawn,path anchor; the route crosses the off-mesh link over the gap at (-212 -705) (offline A* on the mmtile polygons)
+184,Slave Pens,547,1,1,-,46,optional,Slave Pens path Rokmar to Quagmirran 14,1,-289.6,-667.3,10.0,spawn,path anchor; the route crosses the off-mesh link over the gap at (-212 -705) (offline A* on the mmtile polygons)
+184,Slave Pens,547,1,1,-,47,boss,Quagmirran,17942,-281.1,-667.1,9.4,spawn,
 185,The Steamvault,545,1,1,-,1,boss,Hydromancer Thespia,17797,88.4,-316.1,-7.8,spawn,
 185,The Steamvault,545,1,1,-,2,boss,Mekgineer Steamrigger,17796,-330.1,-121.5,-8,spawn,
 185,The Steamvault,545,1,1,-,3,skip,Control panels,,,,,-,2 panels behind first two bosses; unsupported: 2 access panels (184125; 184126) open the Main Chambers Door by script; not a door the leader can open
@@ -553,10 +634,22 @@ lfg_id,lfg_name,map,difficulty,expansion,wing,step,kind,boss,entry,x,y,z,source,
 213,Halls of Stone,599,1,2,-,2,boss,Maiden of Grief,27975,842.6,666,190.1,spawn,
 213,Halls of Stone,599,1,2,-,3,event,Brann Bronzebeard,28070,1077.4,474.2,207.8,spawn,"Tribunal of Ages escort, opens Sjonnir door"
 213,Halls of Stone,599,1,2,-,4,boss,Sjonnir The Ironshaper,27978,1295.2,667.2,189.7,spawn,
-215,Drak'Tharon Keep,600,1,2,-,1,boss,Trollgore,26630,-266.2,-660.1,26.5,spawn,
-215,Drak'Tharon Keep,600,1,2,-,2,event,Novos the Summoner,26631,-379.3,-737.7,27.3,spawn,waves; stand=-379/-765/28.5
-215,Drak'Tharon Keep,600,1,2,-,3,boss,King Dred,27483,-544.9,-697,30.3,spawn,
-215,Drak'Tharon Keep,600,1,2,-,4,boss,The Prophet Tharon'ja,26632,-236.8,-675.4,131.9,spawn,
+215,Drak'Tharon Keep,600,1,2,-,1,optional,Drak'Tharon Keep path to den,1,-350.0,-623.0,11.0,spawn,path anchor on the walk to Trollgore and 37 yd from the near den group; the den pull starts from here
+215,Drak'Tharon Keep,600,1,2,-,2,required,Ghoul Tormentor,26621,-322.7,-647.6,11.0,spawn,den near group: Ghoul Tormentors with a Ghoul and a patrolling Belcher; pulled from range at the corridor mouth
+215,Drak'Tharon Keep,600,1,2,-,3,required,Ghoul Tormentor,26621,-329.3,-658.4,11.0,spawn,den far group: Tormentors with a Ghoul/Soulmage/Warrior and a patrolling Belcher; pulled after the near group
+215,Drak'Tharon Keep,600,1,2,-,4,optional,Ghoul Tormentor,26621,-307.0,-667.6,10.5,spawn,"den east group of 3, 18 yd from the path to Trollgore"
+215,Drak'Tharon Keep,600,1,2,-,5,boss,Trollgore,26630,-266.2,-660.1,26.5,spawn,
+215,Drak'Tharon Keep,600,1,2,-,6,event,Novos the Summoner,26631,-379.3,-737.7,27.3,spawn,waves; stand=-379/-765/28.5
+215,Drak'Tharon Keep,600,1,2,-,7,boss,King Dred,27483,-544.9,-697,30.3,spawn,
+215,Drak'Tharon Keep,600,1,2,-,8,optional,Drak'Tharon Keep path Dred to Tharon'ja 1,1,-511.0,-720.0,30.0,spawn,path anchor; navmesh route from King Dred to Tharon'ja is 722 yd and 68 polygons long (offline A* on mmtile polygons)
+215,Drak'Tharon Keep,600,1,2,-,9,optional,Drak'Tharon Keep path Dred to Tharon'ja 2,1,-479.0,-666.0,55.0,spawn,path anchor; navmesh route from King Dred to Tharon'ja is 722 yd and 68 polygons long (offline A* on mmtile polygons)
+215,Drak'Tharon Keep,600,1,2,-,10,optional,Drak'Tharon Keep path Dred to Tharon'ja 3,1,-475.0,-616.0,73.0,spawn,path anchor; navmesh route from King Dred to Tharon'ja is 722 yd and 68 polygons long (offline A* on mmtile polygons)
+215,Drak'Tharon Keep,600,1,2,-,11,optional,Drak'Tharon Keep path Dred to Tharon'ja 4,1,-404.0,-606.0,72.0,spawn,path anchor; navmesh route from King Dred to Tharon'ja is 722 yd and 68 polygons long (offline A* on mmtile polygons)
+215,Drak'Tharon Keep,600,1,2,-,12,optional,Drak'Tharon Keep path Dred to Tharon'ja 5,1,-306.0,-622.0,72.0,spawn,path anchor; navmesh route from King Dred to Tharon'ja is 722 yd and 68 polygons long (offline A* on mmtile polygons)
+215,Drak'Tharon Keep,600,1,2,-,13,optional,Drak'Tharon Keep path Dred to Tharon'ja 6,1,-298.0,-671.0,98.0,spawn,path anchor; navmesh route from King Dred to Tharon'ja is 722 yd and 68 polygons long (offline A* on mmtile polygons)
+215,Drak'Tharon Keep,600,1,2,-,14,optional,Drak'Tharon Keep path Dred to Tharon'ja 7,1,-276.0,-714.0,102.0,spawn,path anchor; navmesh route from King Dred to Tharon'ja is 722 yd and 68 polygons long (offline A* on mmtile polygons)
+215,Drak'Tharon Keep,600,1,2,-,15,optional,Drak'Tharon Keep path Dred to Tharon'ja 8,1,-247.0,-736.0,116.0,spawn,path anchor; navmesh route from King Dred to Tharon'ja is 722 yd and 68 polygons long (offline A* on mmtile polygons)
+215,Drak'Tharon Keep,600,1,2,-,16,boss,The Prophet Tharon'ja,26632,-236.8,-675.4,131.9,spawn,
 217,Gundrak,604,1,2,-,1,boss,Slad'ran,29304,1775.1,675,129.3,spawn,
 217,Gundrak,604,1,2,-,2,boss,Moorabi,29305,1772.5,809.5,129.3,spawn,
 217,Gundrak,604,1,2,-,3,boss,Drakkari Colossus,29307,1673,743.5,143.3,spawn,
@@ -569,17 +662,41 @@ lfg_id,lfg_name,map,difficulty,expansion,wing,step,kind,boss,entry,x,y,z,source,
 219,Ahn'kahet: The Old Kingdom,619,1,2,-,4,heroic_only,Amanitar,,,,,-,
 219,Ahn'kahet: The Old Kingdom,619,1,2,-,5,boss,Herald Volazj,29311,519.9,-441.8,26.4,spawn,
 221,Violet Hold,608,1,2,-,1,skip,The Violet Hold,,,,,-,"event dungeon: 18 waves, 2 random of Erekem/Moragg/Ichoron/Xevozz/Lavanthor/Zuramat, Cyanigosa"
-226,The Nexus,576,1,2,-,1,heroic_only,Commander Kolurg,,,,,-,Horde sees Kolurg / Alliance sees Commander Stoutbeard
-226,The Nexus,576,1,2,-,2,boss,Grand Magus Telestra,26731,494.7,89.1,-16,spawn,
-226,The Nexus,576,1,2,-,3,boss,Anomalus,26763,637.7,-289.1,-9.1,spawn,
-226,The Nexus,576,1,2,-,4,boss,Ormorok the Tree-Shaper,26794,265,-225.4,-9,spawn,
-226,The Nexus,576,1,2,-,5,use,Telestra's Containment Sphere,188526,281.923,-25.4521,-16.9398,gameobject,selectable once Telestra is dead; frees Keristrasza together with the other two spheres; confirm=state
-226,The Nexus,576,1,2,-,6,use,Ormorok's Containment Sphere,188528,281.783,15.2074,-16.621,gameobject,selectable once Ormorok is dead; frees Keristrasza together with the other two spheres; confirm=state
-226,The Nexus,576,1,2,-,7,use,Anomalus' Containment Sphere,188527,322.153,14.6832,-16.8019,gameobject,selectable once Anomalus is dead; the last of the three that frees Keristrasza; confirm=state
-226,The Nexus,576,1,2,-,8,boss,Keristrasza,26723,301.5,-5.5,-15.5,spawn,attackable only after the three spheres are used
-241,Azjol-Nerub,601,1,2,-,1,boss,Krik'thir the Gatewatcher,28684,529.6,646.2,777.4,spawn,watchers Gashra/Narjil/Silthik first
-241,Azjol-Nerub,601,1,2,-,2,optional,Hadronox,28921,522.5,544.9,674.7,spawn,web climb
-241,Azjol-Nerub,601,1,2,-,3,boss,Anub'arak,29120,551,248.3,224,spawn,
+226,The Nexus,576,1,2,-,1,heroic_only,Commander Stoutbeard,26796,424.5,186.0,-34.9,spawn,heroic only; the Commander of the first hall as a Horde party meets him (an Alliance party meets Commander Kolurg in his place: the next row)
+226,The Nexus,576,1,2,-,2,heroic_only,Commander Kolurg,26798,424.5,186.0,-34.9,spawn,heroic only; the same spawn as an Alliance party meets it (the instance script turns Commander Stoutbeard into Commander Kolurg for an Alliance team); a Horde party has no unit of this entry and leaves the row
+226,The Nexus,576,1,2,-,3,optional,Mage Hunter Ascendant,26727,365.0,151.3,-34.6,spawn,patrol of 3 at the west end of the Commander hall
+226,The Nexus,576,1,2,-,4,optional,Mage Hunter Ascendant,26727,483.9,151.6,-34.4,spawn,patrol of 3 at the east end of the Commander hall
+226,The Nexus,576,1,2,-,5,optional,Mage Hunter Ascendant,26727,554.1,116.7,-16.6,spawn,group of 3 before Telestra
+226,The Nexus,576,1,2,-,6,optional,Mage Hunter Initiate,26728,548.2,60.3,-16.7,spawn,group of 3 on the Telestra platform; its units shoot or pull the party on the way down to the lower ramp
+226,The Nexus,576,1,2,-,7,optional,Mage Hunter Ascendant,26727,520.8,84.9,-16.0,spawn,group of 4 next to Telestra
+226,The Nexus,576,1,2,-,8,boss,Grand Magus Telestra,26731,494.7,89.1,-16,spawn,
+226,The Nexus,576,1,2,-,9,optional,Path Telestra to Anomalus 1,1,522.9,48.6,-50.5,spawn,path anchor on the lower ramp; navmesh route from Telestra to Anomalus is 74 polygons long (offline A* on mmtile polygons)
+226,The Nexus,576,1,2,-,10,optional,Path Telestra to Anomalus 2,1,512.0,34.7,-50.6,spawn,path anchor on the lower ramp; navmesh route from Telestra to Anomalus is 74 polygons long (offline A* on mmtile polygons)
+226,The Nexus,576,1,2,-,11,optional,Path Telestra to Anomalus 3,1,541.0,-34.0,-42.1,spawn,path anchor; top of the lower ramp; without it the path from anchor 2 to the Azure group ends in a straight line through empty space
+226,The Nexus,576,1,2,-,12,optional,Azure Enforcer,26734,632.9,-24.3,-5.9,spawn,group of 8 in the central hall
+226,The Nexus,576,1,2,-,13,boss,Anomalus,26763,637.7,-289.1,-9.1,spawn,first=26918
+226,The Nexus,576,1,2,-,14,optional,Path Anomalus to Ormorok 1,1,652.1,-215.5,-15.0,spawn,path anchor; navmesh route from Anomalus to Ormorok is 88 polygons long (offline A* on mmtile polygons)
+226,The Nexus,576,1,2,-,15,optional,Path Anomalus to Ormorok 2,1,543.2,-202.2,-21.0,spawn,path anchor; navmesh route from Anomalus to Ormorok is 88 polygons long (offline A* on mmtile polygons)
+226,The Nexus,576,1,2,-,16,optional,Path Anomalus to Ormorok 3,1,429.0,-219.8,-14.0,spawn,path anchor; navmesh route from Anomalus to Ormorok is 88 polygons long (offline A* on mmtile polygons)
+226,The Nexus,576,1,2,-,17,optional,Path Anomalus to Ormorok 4,1,332.6,-267.5,-14.4,spawn,path anchor; navmesh route from Anomalus to Ormorok is 88 polygons long (offline A* on mmtile polygons)
+226,The Nexus,576,1,2,-,18,boss,Ormorok the Tree-Shaper,26794,265,-225.4,-9,spawn,
+226,The Nexus,576,1,2,-,19,use,Telestra's Containment Sphere,188526,281.923,-25.4521,-16.9398,gameobject,selectable once Telestra is dead; frees Keristrasza together with the other two spheres; confirm=state
+226,The Nexus,576,1,2,-,20,use,Ormorok's Containment Sphere,188528,281.783,15.2074,-16.621,gameobject,selectable once Ormorok is dead; frees Keristrasza together with the other two spheres; confirm=state
+226,The Nexus,576,1,2,-,21,use,Anomalus' Containment Sphere,188527,322.153,14.6832,-16.8019,gameobject,selectable once Anomalus is dead; the last of the three that frees Keristrasza; confirm=state
+226,The Nexus,576,1,2,-,22,boss,Keristrasza,26723,301.5,-5.5,-15.5,spawn,attackable only after the three spheres are used
+241,Azjol-Nerub,601,1,2,-,1,required,Anub'ar Warrior,28732,541.3,701.8,776.9,spawn,corridor group of 3 (Warrior/Skirmisher/Webspinner) north of the Krik'thir room
+241,Azjol-Nerub,601,1,2,-,2,required,Watcher Silthik,28731,543.8,665.1,776.2,spawn,group of 3 with a Skirmisher and a Shadowcaster; first of the three watcher groups before Krik'thir
+241,Azjol-Nerub,601,1,2,-,3,required,Watcher Gashra,28730,526.7,663.6,775.8,spawn,group of 3 with a Skirmisher and a Warrior; second of the three watcher groups before Krik'thir
+241,Azjol-Nerub,601,1,2,-,4,required,Watcher Narjil,28729,511.8,666.5,776.3,spawn,group of 3 with a Shadowcaster and a Warrior; third of the three watcher groups before Krik'thir
+241,Azjol-Nerub,601,1,2,-,5,boss,Krik'thir the Gatewatcher,28684,529.6,646.2,777.4,spawn,watchers Gashra/Narjil/Silthik first
+241,Azjol-Nerub,601,1,2,-,6,optional,Azjol-Nerub path Krik'thir to Hadronox 1,1,529.0,611.0,778.0,spawn,path anchor; navmesh route from Krik'thir to Hadronox is 592 yd and 59 polygons long (offline A* on mmtile polygons)
+241,Azjol-Nerub,601,1,2,-,7,optional,Azjol-Nerub path Krik'thir to Hadronox 2,1,531.0,551.0,770.0,spawn,path anchor; navmesh route from Krik'thir to Hadronox is 592 yd and 59 polygons long (offline A* on mmtile polygons)
+241,Azjol-Nerub,601,1,2,-,8,optional,Azjol-Nerub path Krik'thir to Hadronox 3,1,542.0,500.0,754.0,spawn,path anchor; navmesh route from Krik'thir to Hadronox is 592 yd and 59 polygons long (offline A* on mmtile polygons)
+241,Azjol-Nerub,601,1,2,-,9,optional,Azjol-Nerub path Krik'thir to Hadronox 4,1,587.0,573.0,726.0,spawn,path anchor; navmesh route from Krik'thir to Hadronox is 592 yd and 59 polygons long (offline A* on mmtile polygons)
+241,Azjol-Nerub,601,1,2,-,10,optional,Azjol-Nerub path Krik'thir to Hadronox 5,1,612.0,532.0,704.0,spawn,path anchor; navmesh route from Krik'thir to Hadronox is 592 yd and 59 polygons long (offline A* on mmtile polygons)
+241,Azjol-Nerub,601,1,2,-,11,optional,Azjol-Nerub path Krik'thir to Hadronox 6,1,561.0,543.0,686.0,spawn,path anchor; navmesh route from Krik'thir to Hadronox is 592 yd and 59 polygons long (offline A* on mmtile polygons)
+241,Azjol-Nerub,601,1,2,-,12,optional,Hadronox,28921,522.5,544.9,674.7,spawn,web climb
+241,Azjol-Nerub,601,1,2,-,13,boss,Anub'arak,29120,551,248.3,224,spawn,
 242,Utgarde Keep,574,1,2,-,1,required,Dragonflayer Forge Master,24079,349.6,-39.3,24.8,spawn,forge master 1 of 3: kill the three in order 1-2-3 - a later one evades until the one before it is engaged
 242,Utgarde Keep,574,1,2,-,2,required,Dragonflayer Forge Master,24079,385.8,-16.2,24.8,spawn,forge master 2 of 3: engage only after forge master 1; it evades when pulled earlier
 242,Utgarde Keep,574,1,2,-,3,required,Dragonflayer Forge Master,24079,347.6,4.6,24.7,spawn,forge master 3 of 3: engage only after forge master 2; it evades when pulled earlier
