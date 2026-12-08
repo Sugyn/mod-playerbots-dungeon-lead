@@ -458,6 +458,7 @@ struct DungeonLeadState
     uint32 eventSeq = 0;
     std::string campaignId;
     std::string scenarioId;
+    std::string partyId;  // "P1".."P5": the party of the validation party set the run is for, else empty
     // last position_sample, for the sampling policy (DungeonTelemetryV2.h)
     bool sampleHave = false;
     float sampleX = 0.f, sampleY = 0.f, sampleZ = 0.f;

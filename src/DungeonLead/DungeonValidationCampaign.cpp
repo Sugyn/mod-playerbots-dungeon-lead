@@ -46,6 +46,7 @@ namespace
         uint32 phaseTs = 0;
         bool started = false;
         bool retried = false;           // this dungeon already went back to the queue once
+        int party = DungeonLeadKernel::kPartyLegacy;  // the party of the set this run sends in (0 = the single party)
         uint32 inactiveTs = 0;          // first tick the started session looked gone, 0 = active
         std::vector<std::string> bots;  // tank first
     };
@@ -78,9 +79,27 @@ namespace
     std::vector<std::string> g_results;
     std::string g_campaignId;  // verify-<UTC yyyymmdd-hhmm>-<commit>, telemetry lineage
 
-    // The test party every campaign run uses (DungeonTestBotPool), for the manifest and
-    // scenario_id: one faction, warrior tank, priest healer, warrior + mage + rogue, LFG target level.
-    constexpr char const* kValidationProfile = "bot5-wtank-phealer-wmr-dps-lfg-target-level";
+    // The test party of a campaign run (DungeonTestBotPool), for the manifest and scenario_id: one
+    // faction, LFG target level; without a party set warrior tank, priest healer, warrior + mage +
+    // rogue (DungeonLeadKernel::PartyProfile(0)), with one the party of the set the run was given.
+    // The manifest of a campaign with a party set names the set instead of one party.
+    constexpr char const* kPartySetProfile = "bot5-party-set-lfg-target-level";
+
+    // The set as configured, for the manifest ("" = the single party).
+    std::string PartySetText()
+    {
+        std::string out;
+        for (DungeonLeadKernel::PartySlot const& slot : sDungeonLeadConfig.dungeonLeadValidationPartySlots)
+            out += (out.empty() ? "" : " ") + std::to_string(slot.party) +
+                   (slot.replacement ? "/" + std::to_string(slot.replacement) : std::string());
+        return out;
+    }
+
+    std::string CampaignProfile()
+    {
+        return sDungeonLeadConfig.dungeonLeadValidationPartySlots.empty() ? DungeonLeadKernel::PartyProfile(0)
+                                                                          : std::string(kPartySetProfile);
+    }
 
     std::string UtcStamp(char const* fmt)
     {
@@ -113,7 +132,23 @@ namespace
 
     std::string SlotName(size_t i, Slot const& slot)
     {
-        return "slot " + std::to_string(i + 1) + " lfg=" + std::to_string(slot.lfg);
+        return "slot " + std::to_string(i + 1) + " lfg=" + std::to_string(slot.lfg) +
+               (slot.party ? " " + DungeonLeadKernel::PartyName(slot.party) : std::string());
+    }
+
+    // The place of a dungeon in the campaign's list: the rotation of the party set starts at a different
+    // party for each, so the dungeons of a pass are not all sent the same one.
+    uint32 DungeonIndex(uint32 lfg)
+    {
+        auto const it = std::find(g_list.begin(), g_list.end(), lfg);
+        return it == g_list.end() ? 0 : uint32(it - g_list.begin());
+    }
+
+    DungeonLead::TestBotRole RoleOfSeat(DungeonLeadKernel::SeatRole role)
+    {
+        return role == DungeonLeadKernel::SeatRole::Tank     ? DungeonLead::TestBotRole::Tank
+               : role == DungeonLeadKernel::SeatRole::Healer ? DungeonLead::TestBotRole::Healer
+                                                              : DungeonLead::TestBotRole::Dps;
     }
 
     void ReleaseSlot(Slot& slot)
@@ -172,6 +207,36 @@ namespace
                 VLog("dungeon " + std::to_string(slot.lfg) + " level " + std::to_string(level) + " (" + SlotName(i, slot) + ")");
                 slot.bots.clear();
                 std::string name;
+                // the party of the set this run is for (a function of the run alone; 0 = the single party)
+                slot.party = DungeonLeadKernel::kPartyLegacy;
+                if (!sDungeonLeadConfig.dungeonLeadValidationPartySlots.empty())
+                {
+                    slot.party = DungeonLeadKernel::PartyForRun(sDungeonLeadConfig.dungeonLeadValidationPartySlots, level,
+                                                                 slot.pass, DungeonIndex(slot.lfg));
+                    VLog(slot.party ? "party " + DungeonLeadKernel::PartyName(slot.party) + " for " + SlotName(i, slot)
+                                    : "no party of the set can be formed at level " + std::to_string(level) +
+                                          ", the single party for " + SlotName(i, slot));
+                }
+                if (slot.party)
+                {
+                    // the seats of the party, the tank first; one faction per party (see below)
+                    std::vector<DungeonLeadKernel::PartySeat> const seats = DungeonLeadKernel::PartySeats(slot.party);
+                    std::vector<uint8> classes;
+                    for (DungeonLeadKernel::PartySeat const& seat : seats)
+                        classes.push_back(seat.classId);
+                    int team = DungeonLead::ChooseTestPartyTeamFor(classes);
+                    for (DungeonLeadKernel::PartySeat const& seat : seats)
+                        if (DungeonLead::AcquireTestSeat(RoleOfSeat(seat.role), seat.classId, seat.specNo, level, msg, &name, team))
+                        {
+                            slot.bots.push_back(name);
+                            if (seat.role == DungeonLeadKernel::SeatRole::Tank)
+                                team = DungeonLead::TestBotTeam(name);
+                        }
+                    if (uint32 const ms = GetMSTimeDiffToNow(acquireTs); ms >= 200)
+                        VLog("acquire of " + SlotName(i, slot) + " took " + std::to_string(ms) + " ms");
+                    Enter(slot, Phase::Assemble);
+                    return;
+                }
                 // one faction per party: the one whose free characters make more whole parties; when
                 // neither makes one, the tank takes any faction and everyone else the tank's
                 std::vector<uint8> const dps = {uint8(CLASS_WARRIOR), uint8(CLASS_MAGE), uint8(CLASS_ROGUE)};
@@ -234,6 +299,7 @@ namespace
                                                     .Str("campaign_id", g_campaignId)
                                                     .Num("lfg_id", uint32_t(slot.lfg))
                                                     .Num("pass", uint32_t(slot.pass))
+                                                    .Str("party_id", DungeonLeadKernel::PartyName(slot.party))
                                                     .Str("reason", "party_never_started")
                                                     .Done());
                     g_queue.push_back({slot.lfg, slot.pass, true});
@@ -248,6 +314,7 @@ namespace
                                                 .Str("campaign_id", g_campaignId)
                                                 .Num("lfg_id", uint32_t(slot.lfg))
                                                 .Num("pass", uint32_t(slot.pass))
+                                                .Str("party_id", DungeonLeadKernel::PartyName(slot.party))
                                                 .Str("run_started_at", slot.startedAt)
                                                 .Str("tank", slot.bots.empty() ? "" : slot.bots.front())
                                                 .Bool("started", slot.started)
@@ -305,7 +372,8 @@ std::string DungeonLead::StartValidation(std::vector<uint32> const& lfgIds)
                                     .Str("started_at", UtcStamp("%Y-%m-%dT%H:%M:%SZ"))
                                     .Str("commit_sha", DUNGEONLEAD_COMMIT_SHA)
                                     .Str("module_version", DUNGEONLEAD_MODULE_VERSION)
-                                    .Str("validation_profile", kValidationProfile)
+                                    .Str("validation_profile", CampaignProfile())
+                                    .Str("party_set", PartySetText())
                                     .Num("parallelism", uint32_t(parallel))
                                     .Num("timeout_minutes", uint32_t(sDungeonLeadConfig.dungeonLeadCanaryTimeoutMinutes))
                                     .Num("repeat", uint32_t(g_repeat))
@@ -410,10 +478,12 @@ void DungeonLead::ValidationTick()
     }
 }
 
-void DungeonLead::ValidationLineage(std::string const& tankName, std::string& campaignId, std::string& scenarioId)
+void DungeonLead::ValidationLineage(std::string const& tankName, std::string& campaignId, std::string& scenarioId,
+                                    std::string& partyId)
 {
     campaignId.clear();
     scenarioId.clear();
+    partyId.clear();
     if (!g_running)
         return;
     for (Slot const& slot : g_slots)
@@ -421,7 +491,8 @@ void DungeonLead::ValidationLineage(std::string const& tankName, std::string& ca
         {
             campaignId = g_campaignId;
             scenarioId = "lfg" + std::to_string(slot.lfg) + "-lvl" + std::to_string(TargetLevel(slot.lfg)) + "-" +
-                         kValidationProfile;
+                         DungeonLeadKernel::PartyProfile(slot.party);
+            partyId = DungeonLeadKernel::PartyName(slot.party);
             return;
         }
 }

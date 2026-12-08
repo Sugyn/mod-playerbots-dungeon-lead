@@ -43,6 +43,44 @@ recorded as failed with the failure reason `difficulty_mismatch` instead of runn
 run's `start` and `party_roster` events carry the difficulty the instance runs on
 ([telemetry-schema-v2.md](telemetry-schema-v2.md)).
 
+### Test parties
+
+Without a party set every validation run sends in the same party: five bots of one faction, a
+Protection warrior, a Holy priest and a warrior, a mage and a rogue for damage. With
+`AiPlayerbot.DungeonLead.ValidationPartySet` a campaign takes turns over these parties, each of one
+faction, at the level of the dungeon finder entry:
+
+| Party | Tank | Healer | Damage | Lowest level |
+|---|---|---|---|---|
+| P1 | warrior (Protection) | priest (Holy) | warrior (Arms), mage, rogue | - |
+| P2 | paladin (Protection) | shaman (Restoration) | hunter, warlock, warrior (Fury) | 16: Hand of Reckoning |
+| P3 | druid (bear) | paladin (Holy) | druid (Balance), rogue, priest (Shadow) | 22: a bear tanks by Thick Hide |
+| P4 | warrior (Protection) | druid (Restoration) | paladin (Retribution), shaman (Enhancement), warrior (Arms) | - |
+| P5 | death knight (Blood) | shaman (Restoration) | hunter, mage, death knight (Unholy) | 55: death knights start there |
+
+A slot of the set is a party number, or `a/b` for party b where it can be formed, else party a. The
+party of a run is a function of the run: the slots that can be formed at the dungeon's level are taken
+in turn by the run's pass number, shifted by the dungeon's place in the campaign's list. With
+`ValidationRepeat` 16 and `"1 2 3 4"` every party has four runs of every dungeon, in whatever order the
+runs end, and a run that is tried again once keeps its party. Where a party cannot be formed (P3
+below level 22, say) the others share its turns, so a dungeon of level 19 has 5 or 6 runs each of
+P1, P2 and P4. `"1 2 3 4/5"` puts P5 in the place of P4 from level 55 (the turns of that dungeon are
+then P1, P2, P3 and P5, four runs each).
+
+Every seat names its premade spec (the class's `Playerbots.PremadeSpecLink` index); the bot is set to
+it unless the randomizer rolled it, and fitted out for it (spell ranks, gear, enchants and gems, glyphs,
+consumables). A hunter, mage, rogue or warlock keeps the randomizer's spec, so a hunter's pet and a
+warlock's soul shards are the factory's. `ValidationDpsSpec` does not apply to a party of the set.
+Every tank has a ranged pull tool, the one mod-playerbots' own pull uses for its class: a warrior a
+ranged weapon with ammunition (Heroic Throw from level 80), a paladin Avenger's Shield or Hand of
+Reckoning, a druid Faerie Fire (Feral), a death knight Death Grip or Icy Touch; a tank without it is
+not used. All five roles of a party are taken from the pool's characters of the class and faction
+(Alliance shamans are draenei, Horde paladins blood elves, druids night elves or tauren).
+
+The party is recorded as `P1`-`P5`: in the `scenario_id` of every event (`lfg<id>-lvl<level>-p2-bot5-lfg-target-level`),
+in `party_id` of the `start` and `party_roster` events and of the campaign's `run_result` and
+`run_requeued` records. `python3 -m tools.run_replay.cli summary` pools the runs per party.
+
 A player can also whisper the tank bot `startdungeon test`. It works like `startdungeon` and reports
 one result line when the run ends.
 
@@ -63,6 +101,7 @@ Use the full name with the prefix `AiPlayerbot.DungeonLead.`; where the file goe
 | `AiPlayerbot.DungeonLead.ValidationAutostart` | `""` | - | LFG ids of a validation campaign started 2 minutes after the server starts; empty = off |
 | `AiPlayerbot.DungeonLead.ValidationQueue` | 0 | 0 / 1 | validation parties go through the dungeon finder as one group (needs `QueueAutoStart` 1 and `ValidationSimPlayer` 1 or 2) |
 | `AiPlayerbot.DungeonLead.ValidationDpsSpec` | 1 | 0 / 1 | 1 = a validation party's damage dealers get a damage spec (a warrior is Arms or Fury, never Protection; a priest is Shadow, a paladin Retribution, a shaman not Restoration, a druid not Restoration, and a Feral druid that tanks by its form or by Thick Hide gets the cat) and a bot whose spec stays a tank's or healer's, or that ends up with no talent points because the premade spec link for its class is not set, is not used; 0 = the randomizer's choice, as before |
+| `AiPlayerbot.DungeonLead.ValidationPartySet` | `""` | - | the parties a validation campaign rotates over, e.g. `"1 2 3 4/5"` (see below); empty = the one party every campaign had |
 | `AiPlayerbot.DungeonLead.ValidationSimPlayer` | 0 | 0-2 | 1 / 2 = a validation party's first dps / healer plays a simulated player that the module treats like a real one |
 | `AiPlayerbot.DungeonLead.ValidationSimPlayerSeed` | 0 | 0-2147483647 | seed of the simulated player's script; 0 = from the clock |
 | `AiPlayerbot.DungeonLead.ValidationSimAbsenceScale` | 100 | 100-2000 | the simulated player's absences last this percent of the script's own; 100 = unchanged |
