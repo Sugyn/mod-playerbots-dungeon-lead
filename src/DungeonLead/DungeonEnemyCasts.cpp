@@ -162,8 +162,9 @@ namespace
     }
 
     // The creature that casts is an enemy of a dungeon session's party: in an instance that has a session, in
-    // combat (or just dead) and hostile to the session's leader, controlled by no player.
-    Creature* EnemyCaster(Unit* caster, uint64& key, bool mayBeDead)
+    // combat and not friendly to the session's leader (a neutral creature that fights counts), controlled by no player.
+    // The leader has to be on the creature's map. `anyState`: the caller judges a caster that is dead or not in combat.
+    Creature* EnemyCaster(Unit* caster, uint64& key, bool anyState)
     {
         if (!caster || !sDungeonLeadConfig.dungeonLeadEnemyCastTelemetry || !g_active.load(std::memory_order_acquire))
             return nullptr;
@@ -173,10 +174,10 @@ namespace
             return nullptr;
         key = CastInstanceKey(map->GetId(), map->GetInstanceId());
         uint64 const leaderGuid = SessionLeader(key);
-        if (!leaderGuid || c->IsControlledByPlayer() || !(c->IsInCombat() || (mayBeDead && !c->IsAlive())))
+        if (!leaderGuid || c->IsControlledByPlayer() || !(anyState || c->IsInCombat()))
             return nullptr;
         Player* leader = ObjectAccessor::GetPlayer(*c, ObjectGuid(leaderGuid));
-        return leader && c->IsHostileTo(leader) ? c : nullptr;
+        return leader && !c->IsFriendlyTo(leader) ? c : nullptr;
     }
 
     CastNote MakeNote(Creature* c, Spell* spell, SpellInfo const* info, CastKind kind)
@@ -190,7 +191,10 @@ namespace
         n.timed = CastIsTimed(spell->GetCastTime(), info->IsChanneled());
         n.harmful = !info->IsPositive();
         Unit* target = spell->m_targets.GetUnitTarget();
-        if (info->IsTargetingArea() || !target)
+        bool chain = false;  // jumps from its target to others near it
+        for (SpellEffectInfo const& effect : info->Effects)
+            chain = chain || effect.ChainTarget > 1;
+        if (info->IsTargetingArea() || chain || !target)
             n.aim = CastAim::Area;
         else if (target == c)
             n.aim = CastAim::Self;
@@ -259,7 +263,7 @@ namespace
             if (!g_active.load(std::memory_order_acquire))
                 return;
             uint64 key = 0;
-            Creature* c = EnemyCaster(caster, key, false);
+            Creature* c = EnemyCaster(caster, key, true);
             if (!c)
             {
                 SpendKick(spell, caster, info);
@@ -271,9 +275,13 @@ namespace
                 int32 const duration = info->GetDuration();
                 n.spanMs = duration > 0 ? std::min<uint32>(uint32(duration), kCastChannelSpanMaxMs) : kCastChannelSpanMaxMs;
             }
+            // this hook runs after the effects: the cast may have killed the last member, or its own caster
+            bool const fighting = c->IsInCombat() || !c->IsAlive();
+            Unit* target = spell->m_targets.GetUnitTarget();
+            bool const atPlayer = target && target->IsPlayer();
             std::lock_guard<std::mutex> lock(g_mtx);
             auto const book = g_books.find(key);
-            if (book != g_books.end())
+            if (book != g_books.end() && (fighting || CastEndsFight(book->second, n, atPlayer)))
                 CastPush(book->second, n);
         }
 
@@ -283,7 +291,7 @@ namespace
                 return;
             uint64 key = 0;
             Creature* c = EnemyCaster(caster, key, true);
-            if (!c || !CastIsTimed(spell->GetCastTime(), info->IsChanneled()))
+            if (!c || !(c->IsInCombat() || !c->IsAlive()) || !CastIsTimed(spell->GetCastTime(), info->IsChanneled()))
                 return;
             // the core restores the state the spell was in before it calls this hook
             CastCancelRole const role = CastCancelRoleFor(info->IsChanneled(), spell->getState());
@@ -361,15 +369,8 @@ void DungeonLead::EnemyCastsOpen(PlayerbotAI* botAI)
             ++it;
     uint64 const guid = leader->GetGUID().GetRawValue();
     auto const known = g_sessions.find(guid);
-    if (!map || !map->IsDungeon())
-    {
-        if (known != g_sessions.end())
-        {
-            g_sessions.erase(known);
-            changed = true;
-        }
-    }
-    else
+    // A leader outside (released after a wipe) keeps its book until the lapse: the fight is still to be written.
+    if (map && map->IsDungeon())
     {
         uint64 const key = CastInstanceKey(map->GetId(), map->GetInstanceId());
         if (known == g_sessions.end() || known->second.instanceKey != key)
@@ -420,15 +421,7 @@ void DungeonLead::WriteEnemyCasts(PlayerbotAI* botAI, uint32_t fightId, uint32_t
         auto const book = g_books.find(session->second.instanceKey);
         if (book == g_books.end())
             return;
-        std::vector<CastNote>& all = book->second.notes;
-        for (auto it = all.begin(); it != all.end();)
-        {
-            bool const stale = getMSTimeDiff(it->ts, now) > kCastNoteMaxAgeMs;
-            bool const mine = !fightStartTs || int32_t(it->ts - fightStartTs) >= -3000;
-            if (mine && !stale)
-                notes.push_back(*it);
-            it = (mine || stale) ? all.erase(it) : std::next(it);
-        }
+        notes = CastTakeFight(book->second, now, fightStartTs);
         dropped = book->second.dropped;
         droppedKicks = book->second.droppedKicks;
         book->second.dropped = book->second.droppedKicks = 0;
@@ -467,6 +460,7 @@ void DungeonLead::WriteEnemyCasts(PlayerbotAI* botAI, uint32_t fightId, uint32_t
             .Num("caster_died", r.died)
             .Num("cut", r.cut)
             .Num("cut_interrupted", r.cutInterrupted)
+            .Num("cut_controlled", r.cutControlled)
             .Num("no_outcome", r.noOutcome)
             .Num("before_death", r.preDeath)
             .Raw("interrupted_by", "[" + by + "]");
@@ -487,6 +481,7 @@ void DungeonLead::WriteEnemyCasts(PlayerbotAI* botAI, uint32_t fightId, uint32_t
                                    .Num("caster_died", t.died)
                                    .Num("cut", t.cut)
                                    .Num("cut_interrupted", t.cutInterrupted)
+                                   .Num("cut_controlled", t.cutControlled)
                                    .Num("no_outcome", t.noOutcome)
                                    .Num("before_death", t.preDeath)
                                    .Num("dropped", dropped)

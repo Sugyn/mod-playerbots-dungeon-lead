@@ -6834,11 +6834,11 @@ void TestEnemyCasts()
     CastPush(cutBook, channel);
     CastNote cut = note(CastKind::Cut, 3000, 5, 50, 0, CastEnd::Other);
     CastPushCut(cutBook, cut);
-    Check(cutBook.notes[0].spanMs == 2000 && cutBook.notes.size() == 2, "a cut channel learns how long it worked");
+    Check(cutBook.notes[1].spanMs == 2000 && cutBook.notes.size() == 3 && cutBook.notes[0].kind == CastKind::Start, "a cut channel learns how long it worked");
     MarkCastsBeforeDeath(cutBook.notes, 1, 8000);
-    Check(!cutBook.notes[0].preDeath, "a death long after a cut channel is not marked");
+    Check(!cutBook.notes[1].preDeath, "a death long after a cut channel is not marked");
     MarkCastsBeforeDeath(cutBook.notes, 1, 7000);
-    Check(cutBook.notes[0].preDeath, "a death shortly after a cut channel is");
+    Check(cutBook.notes[1].preDeath, "a death shortly after a cut channel is");
     Check(CastCancelRoleFor(true, kSpellStateCasting) == CastCancelRole::Cut &&
               CastCancelRoleFor(false, kSpellStatePreparing) == CastCancelRole::Abort &&
               CastCancelRoleFor(true, kSpellStatePreparing) == CastCancelRole::Abort &&
@@ -6925,6 +6925,38 @@ void TestEnemyCasts()
         CastPush(full, note(CastKind::Start, i, 1, 1));
     Check(full.notes.size() == kCastNotesMax && full.dropped == 5 && CastInstanceKey(1, 2) != CastInstanceKey(2, 1),
           "a book is bounded and tells how much it dropped; instance keys differ");
+
+    // every end has a start: a cast that began before the fight, and a failed cast of the same spell beside it
+    CastBook paired;
+    CastPush(paired, note(CastKind::Done, 1000, 7, 11));
+    CastPush(paired, note(CastKind::Start, 3000, 7, 11));
+    CastPush(paired, note(CastKind::Start, 6000, 7, 11));
+    Check(CastUnderWay(paired, paired.notes[0].casterGuid, 11), "the last start is under way");
+    CastPush(paired, note(CastKind::Done, 7500, 7, 11));
+    CastRow const pairedTotal = AggregateCasts(CastTakeFight(paired, 8000, 0)).total;
+    Check(pairedTotal.started == 3 && pairedTotal.completed == 2 && pairedTotal.noOutcome == 1 && paired.notes.empty(),
+          "a completion without a start brings its own and hides no failed cast");
+
+    // the cast that killed the last member: its caster is out of combat when the hook runs
+    CastBook wiped;
+    CastNote nova = note(CastKind::Done, 20000, 7, 33);
+    nova.timed = false;
+    Check(!CastEndsFight(wiped, nova, false) && CastEndsFight(wiped, nova, true), "a harmful cast at a player belongs to the fight, an idle one not");
+    CastPush(wiped, note(CastKind::Start, 10000, 7, 11));
+    Check(CastEndsFight(wiped, nova, false), "so does an area cast of a creature that fought a moment ago");
+    nova.harmful = false;
+    Check(!CastEndsFight(wiped, nova, false), "a buff after the fight does not");
+    CastNote begun = note(CastKind::Done, 12000, 7, 11);
+    begun.harmful = false;
+    Check(CastEndsFight(wiped, begun, false), "a cast whose start was noted does, whatever it is");
+
+    // taking a fight leaves the notes of an earlier one and drops the ones too old for any
+    CastBook twoFights;
+    CastPush(twoFights, note(CastKind::Start, 1000, 1, 1));
+    CastPush(twoFights, note(CastKind::Start, 400000, 1, 1));
+    CastPush(twoFights, note(CastKind::Start, 650000, 1, 1));
+    Check(CastTakeFight(twoFights, 651000, 640000).size() == 1 && twoFights.notes.size() == 1 && twoFights.notes[0].ts == 400000,
+          "a fight takes its own notes");
     Check(LivenessRepeatEvent("enemy_casts") && !LivenessCountsEvent("enemy_casts"), "the record is no progress of the session");
 }
 

@@ -20,6 +20,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <deque>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -7257,6 +7258,7 @@ namespace DungeonLeadKernel
     constexpr uint32_t kCastInterruptMatchMs = 100;   // the interrupt's effect cancels the cast inside the interrupt's own cast
     constexpr uint32_t kCastBeforeDeathMs = 4500;     // a completed cast this close before a death is "before a death"
     constexpr uint32_t kCastChannelSpanMaxMs = 30000;
+    constexpr uint32_t kCastFoughtMs = 15000;         // a caster with a note this recent was fighting a moment ago
     constexpr uint32_t kCastRowsMax = 12;
     constexpr uint32_t kCastSlots = 128;              // instances with a session that are looked at at the same time
 
@@ -7305,7 +7307,7 @@ namespace DungeonLeadKernel
 
     struct CastBook
     {
-        std::vector<CastNote> notes;
+        std::deque<CastNote> notes;
         std::vector<CastKick> kicks;
         uint32_t dropped = 0;       // notes lost to the bound
         uint32_t droppedKicks = 0;  // interrupt spells lost to the bound
@@ -7313,14 +7315,73 @@ namespace DungeonLeadKernel
 
     inline uint64_t CastInstanceKey(uint32_t mapId, uint32_t instanceId) { return (uint64_t(mapId) << 32) | instanceId; }
 
-    inline void CastPush(CastBook& book, CastNote const& n)
+    // The caster's last note of this spell is a start: the cast is under way.
+    inline bool CastUnderWay(CastBook const& book, uint64_t caster, uint32_t spellId)
+    {
+        for (auto it = book.notes.rbegin(); it != book.notes.rend(); ++it)
+            if (it->casterGuid == caster && it->spellId == spellId)
+                return it->kind == CastKind::Start;
+        return false;
+    }
+
+    // A cast that went off while its caster is alive and no longer in combat: the core clears the combat flag with the
+    // death of the last member, before the spell's own hook runs. It belongs to the fight when its start was noted, or
+    // when it is harmful and was aimed at a player or its caster has a note of the last seconds.
+    inline bool CastEndsFight(CastBook const& book, CastNote const& n, bool atPlayer)
+    {
+        if (n.timed && CastUnderWay(book, n.casterGuid, n.spellId))
+            return true;
+        if (!n.harmful)
+            return false;
+        if (atPlayer)
+            return true;
+        for (auto it = book.notes.rbegin(); it != book.notes.rend() && n.ts - it->ts <= kCastFoughtMs; ++it)
+            if (it->casterGuid == n.casterGuid)
+                return true;
+        return false;
+    }
+
+    inline void CastPushRaw(CastBook& book, CastNote const& n)
     {
         if (book.notes.size() >= kCastNotesMax)
         {
-            book.notes.erase(book.notes.begin());
+            book.notes.pop_front();
             ++book.dropped;
         }
         book.notes.push_back(n);
+    }
+
+    // The end of a cast whose start is not in the book (it began before the creature was in combat, or the start went
+    // with the fight before) brings its start with it, so every end has one.
+    inline void CastPush(CastBook& book, CastNote const& n)
+    {
+        if (n.timed && (n.kind == CastKind::Done || n.kind == CastKind::Cancel) && !CastUnderWay(book, n.casterGuid, n.spellId))
+        {
+            CastNote start = n;
+            start.kind = CastKind::Start;
+            start.end = CastEnd::None;
+            start.by = {};
+            CastPushRaw(book, start);
+        }
+        CastPushRaw(book, n);
+    }
+
+    // Takes the notes of the fight that began at `fightStartTs` (0 = all) from the book; notes too old for any fight go.
+    inline std::vector<CastNote> CastTakeFight(CastBook& book, uint32_t now, uint32_t fightStartTs)
+    {
+        std::vector<CastNote> taken;
+        std::deque<CastNote> rest;
+        for (CastNote& n : book.notes)
+        {
+            if (int32_t(now - n.ts) > int32_t(kCastNoteMaxAgeMs))
+                continue;
+            if (!fightStartTs || int32_t(n.ts - fightStartTs) >= -3000)
+                taken.push_back(std::move(n));
+            else
+                rest.push_back(std::move(n));
+        }
+        book.notes.swap(rest);
+        return taken;
     }
 
     // An interrupt spell of a member is about to be cast at `target`. Expired records go, fresh ones of other casters
@@ -7409,7 +7470,8 @@ namespace DungeonLeadKernel
     // A member died at `deathTs`: the completed harmful casts that could have killed it are marked - aimed at it or
     // at nobody in particular (an area, a cone: whoever it was aimed at), not at the caster itself - from
     // kCastBeforeDeathMs before the death, a channel until that long after it ended.
-    inline void MarkCastsBeforeDeath(std::vector<CastNote>& notes, uint64_t memberGuid, uint32_t deathTs)
+    template <typename Notes>
+    inline void MarkCastsBeforeDeath(Notes& notes, uint64_t memberGuid, uint32_t deathTs)
     {
         for (CastNote& n : notes)
         {
@@ -7443,6 +7505,7 @@ namespace DungeonLeadKernel
         uint32_t died = 0;
         uint32_t cut = 0;           // channels cut short
         uint32_t cutInterrupted = 0;
+        uint32_t cutControlled = 0;
         uint32_t noOutcome = 0;     // began and neither went off nor was cancelled: failed its last check, or still on
         uint32_t preDeath = 0;
         std::vector<CastByCount> by;  // who interrupted or held, with what
@@ -7491,8 +7554,7 @@ namespace DungeonLeadKernel
                             CastCredit(r, n.by);
                             break;
                         case CastEnd::Controlled:
-                            if (!cut)
-                                ++r.controlled;
+                            ++(cut ? r.cutControlled : r.controlled);
                             CastCredit(r, n.by);
                             break;
                         case CastEnd::Other:      r.other += !cut; break;
@@ -7527,7 +7589,7 @@ namespace DungeonLeadKernel
             settle(r);
         settle(out.total);
         // the telling rows first: a cast before a death, an interrupt or a cut; then the busy ones
-        auto const telling = [](CastRow const& r) { return r.preDeath || r.interrupted || r.cutInterrupted || r.controlled; };
+        auto const telling = [](CastRow const& r) { return r.preDeath || r.interrupted || r.cutInterrupted || r.controlled || r.cutControlled; };
         std::stable_sort(all.begin(), all.end(), [&](CastRow const& a, CastRow const& b)
                          {
                              if (telling(a) != telling(b))

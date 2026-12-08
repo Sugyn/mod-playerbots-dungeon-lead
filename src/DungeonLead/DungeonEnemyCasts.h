@@ -27,7 +27,7 @@ namespace DungeonLead
     void AddEnemyCastScripts();
 
     // The session of this leader is in a dungeon instance: its book of notes is kept (idempotent, once per guard
-    // pass; a session that is not seen for two minutes is forgotten). World thread.
+    // pass; a session that is not seen in a dungeon for two minutes is forgotten). World thread.
     void EnemyCastsOpen(PlayerbotAI* botAI);
 
     // The session ended: its book is dropped. World thread.
