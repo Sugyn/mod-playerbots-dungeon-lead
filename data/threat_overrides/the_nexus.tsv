@@ -1,0 +1,4 @@
+# Facts for this dungeon; format and rules: tools/threat/overrides.py, docs/threat-table.md.
+# The data wins where a fact here does not fit it (see the conflict report of tools/gen_threat_table.py).
+map	576	The Nexus
+boss	26763	Anomalus	adds_first=26918	The rift dies first, then the wraiths it releases.

@@ -1,0 +1,13 @@
+# Facts for this dungeon; format and rules: tools/threat/overrides.py, docs/threat-table.md.
+# The data wins where a fact here does not fit it (see the conflict report of tools/gen_threat_table.py).
+map	543	Hellfire Ramparts
+unit	17309	Hellfire Watcher	prio=1;interrupt=12039	Heals itself and its group; the heal is the cast to stop.
+pack	17306,17309	Watchkeeper Gargolmar;Hellfire Watcher	kill=17309,17306;cc=17309:polymorph	Both healers are dealt with before the boss: one dies at once, the other stays held for the whole fight when a control user is there; without one the tank keeps the boss and the healers die one after the other.
+unit	17455	Bonechewer Beastmaster	prio=5	Strong melee; left alive it calls more hounds into the fight. Sheep and traps do not work on it. It dies first in its pack (the pack line below).
+pack	17455,17271	Bonechewer Beastmaster;Bonechewer Destroyer	kill=17455	The Beastmaster dies first: left alive it calls more hounds into the fight.
+unit	17281	Bonechewer Ripper	prio=5	Strong melee; it grows stronger with every caster that dies before it. Cannot be polymorphed. It dies before the casters of its pack (the pack line below).
+pack	17281,17478	Bonechewer Ripper;Bleeding Hollow Scryer	kill=17281	The Ripper dies before the Scryers: it grows stronger with every caster that dies before it.
+unit	17478	Bleeding Hollow Scryer	interrupt=30615,12471,15232	Fears the group and throws shadow bolts; the fear is stopped first.
+unit	17540	Fiendish Hound	prio=3;goes_for_healer=1	Summoned by the boss of the tower; burns thousands of mana and runs at casters, so one member kills each hound at once.
+boss	17308	Omor the Unscarred	adds_first=17540	One member kills the hounds as they appear; the curse hurts everyone near the cursed member, so the group spreads out.
+unit	17280	Shattered Hand Warhound		Not an elite, but hits cloth wearers hard; the tank takes them.

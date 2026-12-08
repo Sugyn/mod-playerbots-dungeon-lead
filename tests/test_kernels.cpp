@@ -3,6 +3,7 @@
 
 #include "DungeonLeadKernels.h"
 #include "DungeonRouteTypes.h"
+#include "DungeonThreat.h"
 #include "DungeonTelemetryBuffer.h"
 #include "DungeonTelemetryV2.h"
 
@@ -6512,6 +6513,154 @@ void TestHeroicRest()
     Check(LivenessRepeatEvent("rest_hold") && !LivenessCountsEvent("rest_hold"), "the record is no progress of the session");
 }
 
+void TestThreatTable()
+{
+    using namespace DungeonThreat;
+    // the vocabulary
+    Check(ParseCc("polymorph") == Cc::Polymorph && ParseCc("turn_evil") == Cc::TurnEvil && ParseCc("sap") == Cc::Sap,
+          "crowd control kinds by name");
+    Check(ParseCc("") == Cc::Count && ParseCc("none") == Cc::Count && ParseCc("Polymorph") == Cc::Count, "a name that is no kind");
+    Check(std::string(CcName(Cc::Hibernate)) == "hibernate" && std::string(CcName(Cc::Count)).empty(), "kind names");
+    Check(static_cast<int>(Cc::Count) == 16 && static_cast<int>(Cc::Roots) == 6 && static_cast<int>(Cc::SapLow) == 15 &&
+              ParseCc("sap_low") == Cc::SapLow && std::string(CcName(Cc::SapLow)) == "sap_low", "the bit order of the kinds is part of the data format");
+    Check(HealsOthers == 1u && Boss == (1u << 11) && Weak == (1u << 14) && Ranged == (1u << 17) && CcWorthLow == (1u << 18) &&
+              static_cast<int>(Prio::RangedCaster) == 4 && static_cast<int>(Prio::Melee) == 5,
+          "the flag bits are part of the data format");
+
+    // lists
+    std::vector<uint32_t> const ids = ParseIdList("17309,17306,x,,5");
+    Check(ids.size() == 3 && ids[0] == 17309 && ids[1] == 17306 && ids[2] == 5, "an id list skips what is no number");
+    Check(ParseIdList("").empty() && ParseIdList(",,").empty(), "an empty list");
+    std::vector<uint32_t> const longIds = ParseIdList("99999999999999999999999,4294967295,4294967296,7");
+    Check(longIds.size() == 2 && longIds[0] == 4294967295u && longIds[1] == 7, "a number too long for 32 bits is skipped, never thrown");
+    auto const plan = ParseCcPlan("17309:polymorph,17306:trap,5:none,x:sap,9");
+    Check(plan.size() == 2 && plan[0].first == 17309 && plan[0].second == Cc::Polymorph && plan[1].second == Cc::Trap,
+          "a crowd control plan skips what does not parse");
+
+    // one row
+    Row r;
+    r.entry = 18331;
+    r.normalEntry = 18331;
+    r.ccMask = (1u << static_cast<unsigned>(Cc::Polymorph)) | (1u << static_cast<unsigned>(Cc::Fear));
+    r.ccMaskRaw = r.ccMask | (1u << static_cast<unsigned>(Cc::Sap));
+    r.flags = ManaBurn | Caster;
+    r.immuneMechanics = (1ull << 26) | (1ull << 30);
+    r.spells = "34930:MI,34931:MI,12:C,7:D";
+    r.planCc = {Cc::Fear, Cc::Banish, Cc::Fear};
+    Check(HasFlag(r, ManaBurn) && HasFlag(r, Caster) && !HasFlag(r, Boss), "flags");
+    Check(CcAllowed(r, Cc::Polymorph) && !CcAllowed(r, Cc::Sap) && !CcAllowed(r, Cc::Count), "only the allowed mask counts");
+    Check(CcWorks(r, Cc::Sap) && !CcWorks(r, Cc::Hex), "the raw mask says what works on the type");
+    Check(ImmuneToMechanic(r, 26) && ImmuneToMechanic(r, 30) && !ImmuneToMechanic(r, 12) && !ImmuneToMechanic(r, 64), "mechanic immunity bits");
+    std::vector<Cc> const choices = CcChoices(r);
+    Check(choices.size() == 2 && choices[0] == Cc::Fear && choices[1] == Cc::Polymorph,
+          "the preferred kind first, a kind that is not allowed never offered, no repeats");
+    auto const mana = SpellsWithLetter(r, 'M');
+    Check(mana.size() == 2 && mana[0] == 34930 && mana[1] == 34931, "spells with a letter");
+    Check(SpellsWithLetter(r, 'C').size() == 1 && SpellsWithLetter(r, 'C')[0] == 12 && SpellsWithLetter(r, 'H').empty(),
+          "the letters are looked for after the colon only");
+    Row weak;
+    weak.flags = Weak | CcNever;
+    Check(CcChoices(weak).empty(), "a unit with no allowed kind has no choices");
+
+    // the table
+    Table table;
+    Check(table.Find(5) == nullptr && table.Size() == 0, "an empty table finds nothing");
+    Row heal;
+    heal.entry = 17309;
+    heal.normalEntry = 17309;
+    heal.prio = Prio::Healer;
+    heal.orderKey = 10;
+    Row heroicHeal = heal;
+    heroicHeal.entry = 18058;
+    heroicHeal.difficulty = 1;
+    Row dog;
+    dog.entry = 17280;
+    dog.normalEntry = 17280;
+    dog.weak = true;
+    dog.orderKey = 0;
+    Row melee;
+    melee.entry = 17455;
+    melee.normalEntry = 17455;
+    melee.prio = Prio::Melee;
+    melee.orderKey = 50;
+    table.Add(heal);
+    table.Add(heroicHeal);
+    table.Add(dog);
+    table.Add(melee);
+    Check(table.Size() == 4 && table.Find(18058) && table.Find(18058)->difficulty == 1 && table.Find(18058)->normalEntry == 17309,
+          "a heroic entry has its own row and names the normal entry");
+    Check(table.Find(17309)->prio == Prio::Healer && table.Find(1) == nullptr, "lookup by entry");
+    table.Add(heal);
+    Check(table.Size() == 4, "a row of the same entry replaces the old one");
+
+    // plans
+    PlanTable plans;
+    Plan pack;
+    pack.mapId = 543;
+    pack.entries = {17306, 17309};
+    pack.kill = {17309, 17306};
+    Plan small;
+    small.mapId = 543;
+    small.entries = {17309};
+    small.kill = {17309};
+    Plan other;
+    other.mapId = 542;
+    other.entries = {17306, 17309};
+    Plan boss;
+    boss.boss = true;
+    boss.mapId = 543;
+    boss.entries = {17308};
+    boss.kill = {17540};
+    boss.interrupt = {30686};
+    plans.Add(small);
+    plans.Add(pack);
+    plans.Add(other);
+    plans.Add(boss);
+    Check(plans.Size() == 4, "plans");
+    Plan const* hit = plans.FindPack(543, {17455, 17309, 17306});
+    Check(hit && hit->entries.size() == 2 && hit->kill[0] == 17309, "the pack plan with the most entries that fit wins");
+    Plan const* partial = plans.FindPack(543, {17309, 17455});
+    Check(partial && partial->entries.size() == 1, "a plan fits only when all its entries are there");
+    Check(plans.FindPack(543, {17455}) == nullptr && plans.FindPack(999, {17306, 17309}) == nullptr, "no plan: none; another map: none");
+    Check(plans.FindPack(542, {17306, 17309}) && plans.FindPack(542, {17306, 17309})->mapId == 542, "plans are per map");
+    Plan const* b = plans.FindBoss(17308);
+    Check(b && b->boss && b->kill.size() == 1 && b->interrupt.size() == 1 && b->interrupt[0] == 30686, "a boss plan by boss entry");
+    Check(plans.FindBoss(17306) == nullptr && plans.FindBoss(17540) == nullptr, "a pack member is no boss");
+
+    // the kill order
+    std::vector<uint32_t> const group = {17455, 17280, 17309, 17306};
+    std::vector<uint32_t> const byRow = KillOrder(table, nullptr, group, false);
+    Check(byRow.size() == 4 && byRow[0] == 17280 && byRow[1] == 17309 && byRow[2] == 17455 && byRow[3] == 17306,
+          "without a plan: weak first, then the class, units the table does not know last");
+    std::vector<uint32_t> const byPlan = KillOrder(table, &pack, group, false);
+    Check(byPlan[0] == 17309 && byPlan[1] == 17306 && byPlan[2] == 17280 && byPlan[3] == 17455,
+          "a plan's kill list decides the units it names, the others follow by class");
+    Check(KillOrder(table, nullptr, {}, false).empty(), "no units, no order");
+    Row same1 = melee, same2 = melee;
+    same1.entry = 1;
+    same2.entry = 2;
+    table.Add(same1);
+    table.Add(same2);
+    std::vector<uint32_t> const tie = KillOrder(table, nullptr, {2, 1}, false);
+    Check(tie[0] == 2 && tie[1] == 1, "equal keys keep the given order");
+
+    // the heroic row decides in a heroic fight
+    Row hMelee = melee;
+    hMelee.entry = 17456;
+    hMelee.difficulty = 1;
+    hMelee.prio = Prio::Healer;
+    hMelee.orderKey = 10;
+    table.Add(hMelee);
+    Check(table.FindMode(17455, true) && table.FindMode(17455, true)->entry == 17456 &&
+              table.FindMode(17455, false)->entry == 17455 && table.FindMode(17280, true)->entry == 17280 &&
+              table.FindMode(5, true) == nullptr,
+          "a mode finds its row, a unit with no heroic row falls back to the normal one");
+    std::vector<uint32_t> const normalFight = KillOrder(table, nullptr, {17455, 17309}, false);
+    std::vector<uint32_t> const heroicFight = KillOrder(table, nullptr, {17455, 17309}, true);
+    Check(normalFight[0] == 17309 && heroicFight[0] == 17455 && heroicFight[1] == 17309,
+          "the kill order of a heroic fight reads the heroic rows");
+}
+
 void TestConeDodge()
 {
     // which casts
@@ -7594,6 +7743,7 @@ int main()
     TestTankOpensPack();
     TestHeroicRest();
     TestConeDodge();
+    TestThreatTable();
     TestBossFightTelemetry();
     TestEvadingUnits();
     TestLivenessMove();

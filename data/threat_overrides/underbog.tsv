@@ -1,0 +1,7 @@
+# Facts for this dungeon; format and rules: tools/threat/overrides.py, docs/threat-table.md.
+# The data wins where a fact here does not fit it (see the conflict report of tools/gen_threat_table.py).
+map	546	The Underbog
+unit	17734	Underbog Lord	prio=5	Hits very hard; pulled alone.
+unit	17723	Bog Giant	prio=5	Hits very hard; pulled alone.
+boss	17826	Swamplord Musel'ek	cc_adds=17827:hibernate	The bear is not killed first: the boss dies first and the bear then turns into a friendly druid. The bear can be kept held while the boss is killed.
+boss	17882	The Black Stalker	adds_first=22299	On heroic the striders join and cast lightning bolts; the group spreads out.

@@ -1,0 +1,6 @@
+# Facts for this dungeon; format and rules: tools/threat/overrides.py, docs/threat-table.md.
+# The data wins where a fact here does not fit it (see the conflict report of tools/gen_threat_table.py).
+map	600	Drak'Tharon Keep
+boss	26630	Trollgore		The boss is pulled away from the corpses of his invaders, because he explodes them.
+boss	26631	Novos the Summoner	adds_first=26627	Four crystal handlers die before the boss can be hurt.
+boss	27483	King Dred	adds_first=26641,26628	Raptors from the pens and from his roar die first, in melee range.

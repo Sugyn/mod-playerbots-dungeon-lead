@@ -1,0 +1,8 @@
+# Facts for this dungeon; format and rules: tools/threat/overrides.py, docs/threat-table.md.
+# The data wins where a fact here does not fit it (see the conflict report of tools/gen_threat_table.py).
+map	574	Utgarde Keep
+unit	23960	Dragonflayer Runecaster	prio=2;cc=polymorph	Dies first in its pack: area fire damage and a damage shield on an ally. Can be sheeped.
+unit	28410	Dragonflayer Spiritualist	prio=2	Heals its group (Healing Wave) and throws lightning bolts from range; the table class is healer, the more urgent of the two. Dies first in its pack.
+boss	24201	Dalronn the Controller	interrupt=52611	The skeleton summon is the cast that must be stopped; the shadow bolt may go through. The two brothers die close together.
+unit	29684	Ticking Bomb	non_combat=1	A bomb that blows up on its own and is gone when attacked; it is no creature to fight.
+unit	32246	Ticking Time Bomb	non_combat=1	A bomb that blows up on its own and is gone when attacked; it is no creature to fight.

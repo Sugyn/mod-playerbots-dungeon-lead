@@ -1,0 +1,5 @@
+# Facts for this dungeon; format and rules: tools/threat/overrides.py, docs/threat-table.md.
+# The data wins where a fact here does not fit it (see the conflict report of tools/gen_threat_table.py).
+map	601	Azjol-Nerub
+pack	28732,28733,28734	Anub'ar Warrior;Anub'ar Shadowcaster;Anub'ar Skirmisher	kill=28734	In the three add waves of the first boss on heroic the skirmishers die first.
+unit	29117	Anub'ar Champion	weak=1	The third champion of the Hadronox event runs a script that casts Rend and Pummel itself; it is the same creature kind as the other two, with the same hit points, and dies as fast, so it gets their verdict.
