@@ -7,6 +7,7 @@
  */
 
 #include "DungeonRouteMgr.h"
+#include "DungeonEnemyCasts.h"
 
 #include "Log.h"
 #include "DatabaseEnv.h"
@@ -336,6 +337,7 @@ void DungeonRouteMgr::ResetState(ObjectGuid guid)
         }
         states.erase(it);
     }
+    DungeonLead::EnemyCastsClose(guid.GetRawValue());
     if (observer)
         observer(guid, tag);
 }

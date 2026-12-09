@@ -176,6 +176,18 @@ A pull waits for patrols to pass and for the party to stand still, each
 wait bounded. A fight that does not start, or a pack
 that resets too often, is a failed attempt; when attempts run out the objective policy decides.
 
+A bear tank is brought into its form before the ranged order. mod-playerbots' druid pull casts Faerie Fire (Feral)
+(Growl where that is not learned yet) from a bear form, and its own step into the form is "dire bear form", learned at
+level 40, which fails below that and is useless in the form, so a bear out of its form received the order and cast
+nothing until the try timed out. The controller now shifts the leader into the best bear form it knows (Dire Bear
+Form, else Bear Form) with its own cast on the pass that gives the order, and gives the order once the leader is in
+the form; a shift that does not happen (no mana, mounted, silenced) is given up after 4 seconds (or half of
+`PullInitiateTimeoutSeconds` if that is shorter) and the order goes out as it did before. The `pull_start` detail
+has `form=` for a bear tank: `in` (was in a form), `shifted`, `failed` (the wait ran out) or `none` (no form
+learned). A bear tank without Faerie Fire (Feral) (learned at 18) has no ranged pull and is sent in with the attack
+order; a stand spot row is still pulled by the ranged order, which is its only way. Other classes' pulls are not
+changed.
+
 ### Boss cast cones
 
 Some boss casts hit a cone in front of the boss and take their targets when the cast ends. The one the module

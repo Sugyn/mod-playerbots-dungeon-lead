@@ -45,6 +45,19 @@ def _profile(scenario_id):
     return parts[2] if len(parts) == 3 and parts[0].startswith("lfg") and parts[1].startswith("lvl") else None
 
 
+PARTY_SET_PROFILE = "bot5-party-set-lfg-target-level"  # the profile a campaign with a party set names
+
+
+def _party(scenario_id):
+    # "lfg8-lvl20-p2-bot5-lfg-target-level" -> "P2" (a party of the validation party set); None for the
+    # single party every campaign had before the set
+    parts = (scenario_id or "").split("-", 2)
+    if len(parts) == 3 and parts[0].startswith("lfg") and parts[1].startswith("lvl") \
+            and len(parts[2]) > 2 and parts[2][0] == "p" and parts[2][1] in "12345" and parts[2][2] == "-":
+        return "P" + parts[2][1]
+    return None
+
+
 def _row(m, v, campaign_id, profile, source):
     md, mt = m["metadata"], m["metrics"]
     d = md.get("dungeon") or {}
@@ -56,6 +69,9 @@ def _row(m, v, campaign_id, profile, source):
         "context_id": (ctx or {}).get("context_id"),
         "context": {k: ctx.get(k) for k in CONTEXT_PARTS + ("incomplete",)} if ctx else None,
         "profile": profile or _profile(md.get("scenario_id")),
+        # a run of a campaign with a party set whose scenario names no party: no party of the set fitted its level
+        # and the single party was sent in
+        "party": _party(md.get("scenario_id")) or ("legacy" if profile == PARTY_SET_PROFILE else None),
         "started_at": md.get("started_at"), "complete_record": md.get("complete_record"),
         "result": v["result"], "health": v["health"], "warnings": v.get("warnings", []),
         "duration_ms": md["duration_ms"], "wipes": mt["wipes"], "deaths": mt["deaths"],
@@ -277,9 +293,19 @@ def build(inputs):
              "campaigns": sorted({r["campaign_id"] or "-" for r in rs})}
         g.update(aggregate(rs))
         out_groups.append(g)
+    # runs of a validation party set, pooled per party and per dungeon and party (not per context: one
+    # set is one table; the contexts of its runs are in "groups")
+    parties, dungeon_parties = [], []
+    for party in sorted({r["party"] for r in rows if r.get("party")}):
+        rs = [r for r in rows if r.get("party") == party]
+        parties.append(dict(aggregate(rs), party=party))
+        for key in sorted({dungeon_key(r) for r in rs}):
+            ds = [r for r in rs if dungeon_key(r) == key]
+            dungeon_parties.append(dict(aggregate(ds), party=party, dungeon=key[1], lfg_id=key[0] or None))
     return {"summary_version": SUMMARY_VERSION, "metrics_version": run_metrics.METRICS_VERSION,
             "inputs": [os.path.normpath(p) for p in inputs], "campaigns": campaigns,
-            "overall": aggregate(rows), "groups": out_groups, "runs": rows}
+            "overall": aggregate(rows), "groups": out_groups, "parties": parties,
+            "dungeon_parties": dungeon_parties, "runs": rows}
 
 
 # -- presentation --------------------------------------------------------------------------------
@@ -327,6 +353,24 @@ def summary_md(s):
         ws = g["waiting_share"]
         cells = " | ".join(_pct(ws[w]) if ws else "-" for w in run_metrics.WAIT_REASONS)
         out.append(f"| {g['dungeon']} | {g['context_id'] or ''} | {cells} |")
+    if s.get("parties"):
+        out += ["", "## By party (validation party set)", "",
+                "| Party | Runs | Full route | Full / finished | Minutes median | Wipes / run | Deaths / run | CC landed |",
+                "|---|---|---|---|---|---|---|---|"]
+        for g in s["parties"]:
+            cc = g["cc"]
+            out.append(f"| {g['party']} | {g['runs']} ({g['unknown']} unknown) | {g['full_route']} | "
+                       f"{_pct(g['full_route_rate'])} | {_f(g['duration_min']['median'])} | {_f(g['wipes_per_run'])} | "
+                       f"{_f(g['deaths_per_run'])} | {'-' if not cc else _f(cc['landed_ratio']) + ' of ' + str(cc['moons'])} |")
+        names = [g["party"] for g in s["parties"]]
+        out += ["", "Full route / finished runs, per dungeon and party:", "",
+                "| Dungeon | " + " | ".join(names) + " |", "|---|" + "---|" * len(names)]
+        for dname in sorted({g["dungeon"] for g in s["dungeon_parties"]}):
+            cells = []
+            for n in names:
+                g = next((x for x in s["dungeon_parties"] if x["dungeon"] == dname and x["party"] == n), None)
+                cells.append("-" if not g else f"{g['full_route']} / {g['finished']}")
+            out.append(f"| {dname} | " + " | ".join(cells) + " |")
     groups = [g for g in s["groups"] + [dict(s["overall"], dungeon="**All**", context_id="")] if g.get("run_back")]
     if groups:
         out += ["", "## Run back (dead and straggling party bots)", "",

@@ -9,6 +9,7 @@
 #ifndef PLAYERBOTS_DUNGEONROUTEMGR_H
 #define PLAYERBOTS_DUNGEONROUTEMGR_H
 
+#include "DungeonExtraPack.h"
 #include "DungeonLeadKernels.h"
 #include "DungeonRouteTypes.h"
 #include "Common.h"
@@ -377,6 +378,8 @@ struct DungeonLeadState
     uint32 pullStateTs = 0;          // getMSTime() of the last pull state change
     uint8 pullAttempts = 0;          // pulls initiated on the current pack
     bool pullOrderRefused = false;   // upstream's Attack() refused the current attempt's order
+    bool pullOrderGiven = false;     // the order of the current Initiating try has been given (a bear tank's waits for its form)
+    uint32 pullFormSince = 0;        // since when a bear tank has been asked into its form for this try
     uint32 pullNoSightSince = 0;     // leader standing still in pull range without sight of the target
     uint32 pullPatrolSince = 0;      // first wait for a patrol on the current pack (bounds the waits)
     uint32 pullStopSince = 0;        // walk stopped in pull range, waiting for the controller (StopForPull)
@@ -458,6 +461,7 @@ struct DungeonLeadState
     uint32 eventSeq = 0;
     std::string campaignId;
     std::string scenarioId;
+    std::string partyId;  // "P1".."P5": the party of the validation party set the run is for, else empty
     // last position_sample, for the sampling policy (DungeonTelemetryV2.h)
     bool sampleHave = false;
     float sampleX = 0.f, sampleY = 0.f, sampleZ = 0.f;
@@ -550,6 +554,8 @@ struct DungeonLeadState
     std::vector<ObjectGuid> fightUnits;
     std::vector<ObjectGuid> fightDead;
     std::vector<ObjectGuid> fleeReported;  // mob_fleeing written once per unit and fight
+    // Which of the fight's units came with the pull and which joined from another pack (telemetry only).
+    DungeonExtraPack::Tracker extraPack;
     // Units that went into evade mode (DungeonLeadKernel::NoteEvade): when, how often, and the fight
     // the unit_evaded event was last written for. Read by the pull gates (EvadeVerdictFor).
     std::vector<DungeonLeadKernel::EvadeEntry> evaded;
@@ -733,6 +739,8 @@ struct DungeonLeadState
         pullStateTs = 0;
         pullAttempts = 0;
         pullOrderRefused = false;
+        pullOrderGiven = false;
+        pullFormSince = 0;
         pullFights = 0;
         pullPackFought = false;
         bossOpenOrderTs = bossOpenLeaderSince = bossOpenHeldSince = 0;
