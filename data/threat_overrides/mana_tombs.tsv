@@ -1,0 +1,8 @@
+# Facts for this dungeon; format and rules: tools/threat/overrides.py, docs/threat-table.md.
+# The data wins where a fact here does not fit it (see the conflict report of tools/gen_threat_table.py).
+map	557	Mana-Tombs
+unit	18331	Ethereal Darkcaster	prio=3;goes_for_healer=1;interrupt=34930,34931	Mana burn is the cast to stop: unstopped it empties the healer. The most dangerous unit of the dungeon.
+unit	19306	Mana Leech	prio=3;goes_for_healer=1	Weak and in packs; each one dies with an arcane burst that hurts melee, so they die at range and the healer keeps its distance.
+unit	18309	Ethereal Scavenger	goes_for_healer=1	Leaves the tank and attacks casters.
+unit	18314	Nexus Stalker	prio=2	Gouges the tank: every mob of the pack loses its tank target for a few seconds.
+boss	18344	Nexus-Prince Shaffar	adds_first=18431	Beacons keep appearing every ten seconds and die at once; left alive they turn into strong ethereals.

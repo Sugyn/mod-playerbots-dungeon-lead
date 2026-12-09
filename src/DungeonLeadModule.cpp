@@ -33,6 +33,7 @@
 #include "DungeonLead/DungeonValidationCampaign.h"
 #include "DungeonLead/DungeonLeadTriggers.h"
 #include "DungeonLead/DungeonTestBotPool.h"
+#include "DungeonLead/DungeonThreatMgr.h"
 #include "DungeonLeadAccess.h"
 #include "DungeonLeadConfig.h"
 #include "DungeonLeadOverrides.h"
@@ -309,6 +310,8 @@ namespace
                 // Route/config/mmap digests once, here on the world thread, not on the first event
                 // an AI tick records.
                 DungeonLead::Context();
+                // The threat table is read here, once, not on the first fight that asks for it.
+                DungeonThreatMgr::instance().Rows();
                 LOG_INFO("playerbots",
                          "[DungeonLead] registered into base + 10 per-class contexts, "
                          "'dungeon lead commands' added to default non-combat strategies");

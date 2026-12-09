@@ -1,0 +1,5 @@
+# Facts for this dungeon; format and rules: tools/threat/overrides.py, docs/threat-table.md.
+# The data wins where a fact here does not fit it (see the conflict report of tools/gen_threat_table.py).
+map	547	The Slave Pens
+pack	17959,17963	Coilfang Slavehandler;Wastewalker Slave	kill=17963,17959	When the handler dies the slaves run off into other packs, so the slaves die first.
+boss	17941	Mennu the Betrayer	adds_first=20208,18179,18176,18177	The totems die early: the healing ward first, the nova totem next, then the other two.

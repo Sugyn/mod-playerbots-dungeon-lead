@@ -204,6 +204,17 @@ uses a temporary table, so the database user needs the `CREATE TEMPORARY TABLES`
 AzerothCore user with all rights on `acore_playerbots` has it. Without it, loading stops with an
 access error and the previous routes stay.
 
+## The threat table (optional for now)
+
+`sql/playerbots_dungeon_threat.sql` holds the threat table, in the same database and loaded the same way
+as the route file, with the file name changed. The file drops both tables and creates them again, so the
+columns are always those of the file. The module reads the tables once, when the server starts: restart the
+worldserver after loading the file. It does not act on them yet, so a server without them works as before; with
+tables that have other columns than the module reads, it logs an error and runs without a threat table (with
+tables that hold no rows it logs a warning). Loading the file again replaces both tables with the content of the
+file: a row you corrected or added by a query is lost, so make it again after the load or, better, put the fact
+into `data/threat_overrides` and regenerate the file. See [threat-table.md](threat-table.md).
+
 ## Check the mmaps
 
 Bots find their way with mmaps. The tool that makes them is `mmaps_generator`, part of AzerothCore's

@@ -1,0 +1,9 @@
+# Facts for this dungeon; format and rules: tools/threat/overrides.py, docs/threat-table.md.
+# The data wins where a fact here does not fit it (see the conflict report of tools/gen_threat_table.py).
+map	542	The Blood Furnace
+unit	17414	Shadowmoon Technician	prio=2	Silences the group and drops bombs and mines; dies first in any pack it stands in.
+unit	17491	Laughing Skull Rogue	goes_for_healer=1	Leaves stealth and goes for cloth wearers, healers first; the tank walks in front into every new area.
+unit	17653	Shadowmoon Channeler	interrupt=12739	Caster; the group stops its casts as often as it can.
+unit	17398	Nascent Fel Orc	cc=polymorph	Cage orcs of the first fight room; holding some of them delays the next cage while the group recovers.
+boss	17377	Keli'dan the Breaker	adds_first=17653;cc_adds=17653:polymorph	Five channelers hold the pentagram: they die or are held before the boss, and the shadow debuff is removed quickly. The three fire blasts need everyone to run out.
+boss	17381	The Maker		A random member is mind controlled for a short time and can be polymorphed out of it; the tank is kited if it is the one.

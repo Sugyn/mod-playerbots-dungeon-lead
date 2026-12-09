@@ -1,0 +1,28 @@
+# Creatures that fight in a route map without a spawn of their own: the instance script swaps them in, a boss script
+# summons them, or a boss splits into copies. They get a row like every other creature. `none` rows are entries that
+# stay without a row on purpose. Columns: map, entry, name (checked against the database), row|boss|none, note.
+map	entry	name	use	note
+543	17517	Hellfire Sentry	row	Brought into a boss fight by a script.
+543	17536	Nazan	boss	The dragon that the Herald rides; it lands and fights on its own.
+543	17537	Vazruden	boss	The Herald on foot, after his dragon is hurt.
+574	23970	Vrykul Skeleton	row	Brought into a fight by a script.
+576	26798	Commander Kolurg	boss	The first hall's commander for an Alliance party: the instance script swaps it in for the other commander.
+576	26799	Horde Berserker	row	The Horde party's side of the first hall: swapped in by the instance script.
+576	26801	Horde Ranger	row	The Horde party's side of the first hall: swapped in by the instance script.
+576	26803	Horde Cleric	row	The Horde party's side of the first hall: swapped in by the instance script.
+576	26928	Grand Magus Telestra	boss	A copy of the boss in her split phase.
+576	26929	Grand Magus Telestra	boss	A copy of the boss in her split phase.
+576	26930	Grand Magus Telestra	boss	A copy of the boss in her split phase.
+576	27947	Horde Commander	boss	The first hall's commander for a Horde party in the normal mode: a boss of the same kind as Commander Stoutbeard of the heroic mode, never crowd controlled.
+576	27949	Alliance Commander	boss	The first hall's commander for an Alliance party in the normal mode: a boss of the same kind as Commander Stoutbeard of the heroic mode, never crowd controlled.
+601	28736	Skittering Infector	row	Brought into a boss fight by a script.
+601	29062	Anub'ar Champion	row	Brought into a boss fight by a script.
+601	29063	Anub'ar Crypt Fiend	row	Brought into a boss fight by a script.
+601	29064	Anub'ar Necromancer	row	Brought into a boss fight by a script.
+601	29096	Anub'ar Champion	row	Brought into a boss fight by a script.
+601	29097	Anub'ar Crypt Fiend	row	Brought into a boss fight by a script.
+601	29098	Anub'ar Necromancer	row	Brought into a boss fight by a script.
+601	29153	Animated Bones	row	Brought into a boss fight by a script.
+0	19668	Shadowfiend	none	A pet of a party member, never an enemy.
+0	31216	Mirror Image	none	A pet of a party member, never an enemy.
+0	37994	Water Elemental	none	A pet of a party member, never an enemy.
