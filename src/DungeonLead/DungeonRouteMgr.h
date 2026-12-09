@@ -9,6 +9,7 @@
 #ifndef PLAYERBOTS_DUNGEONROUTEMGR_H
 #define PLAYERBOTS_DUNGEONROUTEMGR_H
 
+#include "DungeonExtraPack.h"
 #include "DungeonLeadKernels.h"
 #include "DungeonRouteTypes.h"
 #include "Common.h"
@@ -553,6 +554,8 @@ struct DungeonLeadState
     std::vector<ObjectGuid> fightUnits;
     std::vector<ObjectGuid> fightDead;
     std::vector<ObjectGuid> fleeReported;  // mob_fleeing written once per unit and fight
+    // Which of the fight's units came with the pull and which joined from another pack (telemetry only).
+    DungeonExtraPack::Tracker extraPack;
     // Units that went into evade mode (DungeonLeadKernel::NoteEvade): when, how often, and the fight
     // the unit_evaded event was last written for. Read by the pull gates (EvadeVerdictFor).
     std::vector<DungeonLeadKernel::EvadeEntry> evaded;
