@@ -6924,6 +6924,192 @@ void TestBossFightTelemetry()
           "neither record is progress of the session");
 }
 
+void TestEnemyCasts()
+{
+    auto note = [](CastKind k, uint32_t ts, uint32_t entry, uint32_t spell, uint64_t target = 0, CastEnd end = CastEnd::None,
+                   char const* by = "", bool timed = true) {
+        CastNote n;
+        n.kind = k;
+        n.ts = ts;
+        n.casterEntry = entry;
+        n.casterGuid = entry * 100;
+        n.spellId = spell;
+        n.aim = target ? CastAim::Unit : CastAim::Area;
+        n.targetGuid = target;
+        n.end = end;
+        n.timed = timed;
+        if (*by)
+        {
+            n.by.name = by;
+            n.by.role = "dps";
+            n.by.cls = "rogue";
+            n.by.spell = "Kick";
+            n.by.how = "interrupt";
+        }
+        return n;
+    };
+    Check(CastIsTimed(1500, false) && CastIsTimed(0, true) && !CastIsTimed(0, false), "casts with a cast time and channels are timed, instants are not");
+
+    // a death marks the casts that could have killed the member
+    std::vector<CastNote> notes;
+    notes.push_back(note(CastKind::Start, 1000, 7, 11));
+    notes.push_back(note(CastKind::Done, 2500, 7, 11, 55));
+    notes.push_back(note(CastKind::Done, 20000, 8, 22, 0));
+    MarkCastsBeforeDeath(notes, 55, 9000);
+    Check(!notes[1].preDeath, "a cast at the member that is older than the window is not before the death");
+    MarkCastsBeforeDeath(notes, 55, 5500);
+    Check(notes[1].preDeath && !notes[0].preDeath, "a completed cast at the member within the window is before its death, a start never");
+    MarkCastsBeforeDeath(notes, 66, 22000);
+    Check(notes[2].preDeath, "an area cast counts for any member's death");
+    CastNote cone = note(CastKind::Done, 1000, 9, 33, 77);  // a cone aimed at the tank, killing another member
+    cone.aim = CastAim::Area;
+    std::vector<CastNote> coneNotes{cone};
+    MarkCastsBeforeDeath(coneNotes, 88, 2000);
+    Check(coneNotes[0].preDeath, "a cone aimed at the tank that kills another member is not missed");
+    CastNote heal = note(CastKind::Done, 1000, 9, 34, 0);
+    heal.harmful = false;
+    CastNote self = note(CastKind::Done, 1000, 9, 35, 0);
+    self.aim = CastAim::Self;
+    std::vector<CastNote> harmless{heal, self};
+    MarkCastsBeforeDeath(harmless, 88, 2000);
+    Check(!harmless[0].preDeath && !harmless[1].preDeath, "a positive spell and a cast at the caster itself are not before a death");
+
+    // a channel that kills late is still marked, and a cut one only for as long as it worked
+    CastNote channel = note(CastKind::Done, 1000, 5, 50, 0);
+    channel.spanMs = 12000;
+    std::vector<CastNote> channels{channel};
+    MarkCastsBeforeDeath(channels, 1, 15000);
+    Check(channels[0].preDeath, "a channel is marked for a death while it works and shortly after");
+    CastBook cutBook;
+    CastPush(cutBook, channel);
+    CastNote cut = note(CastKind::Cut, 3000, 5, 50, 0, CastEnd::Other);
+    CastPushCut(cutBook, cut);
+    Check(cutBook.notes[1].spanMs == 2000 && cutBook.notes.size() == 3 && cutBook.notes[0].kind == CastKind::Start, "a cut channel learns how long it worked");
+    MarkCastsBeforeDeath(cutBook.notes, 1, 8000);
+    Check(!cutBook.notes[1].preDeath, "a death long after a cut channel is not marked");
+    MarkCastsBeforeDeath(cutBook.notes, 1, 7000);
+    Check(cutBook.notes[1].preDeath, "a death shortly after a cut channel is");
+    Check(CastCancelRoleFor(true, kSpellStateCasting) == CastCancelRole::Cut &&
+              CastCancelRoleFor(false, kSpellStatePreparing) == CastCancelRole::Abort &&
+              CastCancelRoleFor(true, kSpellStatePreparing) == CastCancelRole::Abort &&
+              CastCancelRoleFor(false, kSpellStateDelayed) == CastCancelRole::Ignore &&
+              CastCancelRoleFor(false, kSpellStateCasting) == CastCancelRole::Ignore,
+          "a channel in progress is cut, a cast bar is aborted, a projectile in flight is not a cancel");
+
+    // an interrupt is credited only to the cast it hit, inside its own window
+    CastBook one, two;  // two instances; the same unit guid in both
+    CastBy kick;
+    kick.name = "Rogue";
+    kick.cls = "rogue";
+    kick.spell = "Kick";
+    kick.how = "interrupt";
+    CastNoteKick(one, 1000, 4242, kick);
+    CastBy got;
+    Check(!CastClaimKick(two, 1010, 4242, got), "an interrupt in one instance does not credit a cancel of the same guid in another");
+    Check(CastClaimKick(one, 1050, 4242, got) && got == kick, "the cancel inside the window takes the interrupt");
+    Check(!CastClaimKick(one, 1060, 4242, got), "an interrupt is credited once");
+    CastNoteKick(one, 2000, 4242, kick);  // a kick that failed its check, missed or came late
+    Check(!CastClaimKick(one, 2400, 4242, got), "a stale interrupt does not take a later cancel");
+    CastNoteKick(one, 3000, 4242, kick);
+    CastNoteKick(one, 3050, 4243, kick);
+    CastNoteKick(one, 3090, 4244, kick);
+    Check(CastClaimKick(one, 3100, 4242, got), "the records of other units stay");
+    CastNoteKick(one, 3500, 1, kick);
+    Check(one.kicks.size() == 1 && one.kicks[0].targetGuid == 1, "only expired records are dropped when a new one comes");
+    for (uint64_t i = 0; i < 40; ++i)
+        CastNoteKick(one, 3500, 100 + i, kick);
+    Check(one.kicks.size() == kCastKicksMax && one.droppedKicks > 0, "the records are bounded and the loss is counted");
+    CastNoteKick(two, 5000, 9, kick);
+    CastSpendKick(two, 9, kick);
+    Check(two.kicks.empty(), "an interrupt that went off has spent its record");
+
+    // the cause of a cancel: the death first
+    CastCancelFacts f;
+    f.casterDead = true;
+    f.kicked = true;
+    f.controlled = true;
+    Check(ClassifyCastCancel(f) == CastEnd::CasterDied, "a caster that died did not get interrupted");
+    f.casterDead = false;
+    Check(ClassifyCastCancel(f) == CastEnd::Interrupted, "an interrupt before a hold");
+    f.kicked = false;
+    Check(ClassifyCastCancel(f) == CastEnd::Controlled, "a member's hold");
+    f.controlled = false;
+    Check(ClassifyCastCancel(f) == CastEnd::Other && (f.bySelf = true, ClassifyCastCancel(f) == CastEnd::Self), "other, self");
+
+    // the rows: counts, no outcome, instants, the telling rows first
+    std::vector<CastNote> day;
+    day.push_back(note(CastKind::Start, 1000, 7, 11));
+    day.push_back(note(CastKind::Done, 2500, 7, 11, 55));
+    day.push_back(note(CastKind::Start, 3000, 7, 11));
+    day.push_back(note(CastKind::Cancel, 3050, 7, 11, 0, CastEnd::Interrupted, "Rogue"));
+    day.push_back(note(CastKind::Start, 4000, 7, 11));
+    day.push_back(note(CastKind::Cancel, 4050, 7, 11, 0, CastEnd::Interrupted, "Rogue"));
+    day.push_back(note(CastKind::Start, 5000, 7, 11));  // failed its last check: no hook
+    day.push_back(note(CastKind::Start, 6000, 50, 5));  // a channel
+    day.push_back(note(CastKind::Done, 6000, 50, 5));
+    day.push_back(note(CastKind::Cut, 7000, 50, 5, 0, CastEnd::Interrupted, "Mage"));
+    for (int i = 0; i < 6; ++i)
+        day.push_back(note(CastKind::Done, 8000 + i, 60, 6, 0, CastEnd::None, "", false));
+    day[1].preDeath = true;
+    CastSummary const sum = AggregateCasts(day);
+    Check(sum.total.started == 5 && sum.total.completed == 2 && sum.total.instant == 6 && sum.total.interrupted == 2 &&
+              sum.total.cut == 1 && sum.total.cutInterrupted == 1 && sum.total.noOutcome == 1 && sum.total.preDeath == 1,
+          "the totals add up: started = completed + interrupted + no outcome (a cut channel counts apart)");
+    Check(sum.rows.size() == 3 && sum.rows[0].casterEntry == 7 && sum.rows[0].started == 4 && sum.rows[0].noOutcome == 1 &&
+              sum.rows[0].by.size() == 1 && sum.rows[0].by[0].n == 2 && sum.rows[0].by[0].by.name == "Rogue",
+          "interrupts are counted by who made them and with what");
+    Check(sum.rows[1].casterEntry == 50 && sum.rows[1].cut == 1 && sum.rows[1].cutInterrupted == 1 && sum.rows[1].completed == 1 &&
+              sum.rows[1].noOutcome == 0,
+          "a cut channel is its own count and does not count twice");
+    Check(sum.rows[2].casterEntry == 60 && sum.rows[2].instant == 6 && sum.rows[2].started == 0, "instant casts are counted without a start");
+    std::vector<CastNote> many;
+    for (uint32_t i = 0; i < 40; ++i)
+        many.push_back(note(CastKind::Start, i, 100 + i, 1));
+    many.push_back(note(CastKind::Done, 50, 999, 1, 0));
+    many.back().preDeath = true;
+    CastSummary const big = AggregateCasts(many);
+    Check(big.rows.size() == kCastRowsMax && big.omitted == 41 - kCastRowsMax && big.rows[0].casterEntry == 999,
+          "the record is bounded, the row before a death comes first, the rest is counted");
+    CastBook full;
+    for (uint32_t i = 0; i < kCastNotesMax + 5; ++i)
+        CastPush(full, note(CastKind::Start, i, 1, 1));
+    Check(full.notes.size() == kCastNotesMax && full.dropped == 5 && CastInstanceKey(1, 2) != CastInstanceKey(2, 1),
+          "a book is bounded and tells how much it dropped; instance keys differ");
+
+    // every end has a start: a cast that began before the fight, and a failed cast of the same spell beside it
+    CastBook paired;
+    CastPush(paired, note(CastKind::Done, 1000, 7, 11));
+    CastPush(paired, note(CastKind::Start, 3000, 7, 11));
+    CastPush(paired, note(CastKind::Start, 6000, 7, 11));
+    Check(CastUnderWay(paired, paired.notes[0].casterGuid, 11), "the last start is under way");
+    CastPush(paired, note(CastKind::Done, 7500, 7, 11));
+    CastRow const pairedTotal = AggregateCasts(CastTakeFight(paired, 8000, 0)).total;
+    Check(pairedTotal.started == 3 && pairedTotal.completed == 2 && pairedTotal.noOutcome == 1 && paired.notes.empty(),
+          "a completion without a start brings its own and hides no failed cast");
+
+    // the cast that killed the last member: its caster is out of combat when the hook runs
+    CastBook wiped;
+    CastNote nova = note(CastKind::Done, 20000, 7, 33);
+    nova.timed = false;
+    Check(!CastEndsFight(wiped, nova, false) && CastEndsFight(wiped, nova, true), "a harmful cast at a player belongs to the fight, an idle one not");
+    CastPush(wiped, note(CastKind::Start, 10000, 7, 11));
+    Check(CastEndsFight(wiped, nova, false), "so does an area cast of a creature that fought a moment ago");
+    nova.harmful = false;
+    Check(!CastEndsFight(wiped, nova, false), "a buff after the fight does not");
+    CastNote begun = note(CastKind::Done, 12000, 7, 11);
+    begun.harmful = false;
+    Check(CastEndsFight(wiped, begun, false), "a cast whose start was noted does, whatever it is");
+
+    // taking a fight leaves the notes of an earlier one and drops the ones too old for any
+    CastBook twoFights;
+    CastPush(twoFights, note(CastKind::Start, 1000, 1, 1));
+    CastPush(twoFights, note(CastKind::Start, 400000, 1, 1));
+    CastPush(twoFights, note(CastKind::Start, 650000, 1, 1));
+    Check(CastTakeFight(twoFights, 651000, 640000).size() == 1 && twoFights.notes.size() == 1 && twoFights.notes[0].ts == 400000,
+          "a fight takes its own notes");
+    Check(LivenessRepeatEvent("enemy_casts") && !LivenessCountsEvent("enemy_casts"), "the record is no progress of the session");
+}
+
 void TestEvadingUnits()
 {
     // the verdict on a unit
@@ -7748,6 +7934,7 @@ int main()
     TestConeDodge();
     TestBossFightTelemetry();
     TestEvadingUnits();
+    TestEnemyCasts();
     TestLivenessMove();
     TestSkipAfterWipe();
     TestBossState();

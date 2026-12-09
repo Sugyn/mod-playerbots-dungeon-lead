@@ -6,6 +6,7 @@
  * License, version 2, or (at your option) any later version - see LICENSE in this repository.
  */
 
+#include "DungeonEnemyCasts.h"
 #include "DungeonLeadActions.h"
 #include "DungeonLeadConfig.h"
 #include "DungeonLeadCanary.h"
@@ -1423,6 +1424,7 @@ void DungeonLead::ObserveCombatEvidence(PlayerbotAI* botAI, DungeonLeadState& st
 {
     using DungeonLeadKernel::JsonLine;
     Player* bot = botAI->GetBot();
+    DungeonLead::EnemyCastsOpen(botAI);
     bool partyInCombat = false;
     std::vector<std::pair<Creature*, Player*>> attackers;  // unit, the member it attacks
     if (st.memberAlive.empty())
@@ -1504,6 +1506,8 @@ void DungeonLead::ObserveCombatEvidence(PlayerbotAI* botAI, DungeonLeadState& st
                     .Raw("units", DeathUnitsJson(st, watch->units))
                     .Num("units_age_ms", uint32(watch->unitsTs ? evidenceNow - watch->unitsTs : 0))
                     .Raw("healers", "[" + healers + before + "]");
+                DungeonLead::NoteMemberDeathCasts(member->GetMapId(), member->GetInstanceId(), member->GetGUID().GetRawValue(),
+                                                  evidenceNow);
                 std::lock_guard<std::mutex> lock(st.holdBook->mtx);
                 st.holdBook->ledger.NoteMemberDeath(member->GetGUID().GetRawValue(), evidenceNow);
             }
@@ -1670,6 +1674,7 @@ void DungeonLead::ObserveCombatEvidence(PlayerbotAI* botAI, DungeonLeadState& st
         if (!bosses.empty())
             ended.Raw("bosses", "[" + bosses + "]");
         RecordEventV2(botAI, "fight_ended", ended.Done());
+        DungeonLead::WriteEnemyCasts(botAI, uint32_t(st.fightId), st.fightStartTs);
         st.fightBosses.clear();
         st.fightUnits.clear();
         st.fightDead.clear();

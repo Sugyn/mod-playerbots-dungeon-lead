@@ -23,6 +23,7 @@
 #include "DKAiObjectContext.h"
 #include "DruidAiObjectContext.h"
 #include "DungeonLead/DungeonConeDodge.h"
+#include "DungeonLead/DungeonEnemyCasts.h"
 #include "DungeonLead/DungeonLeadActions.h"
 #include "DungeonLead/DungeonLeadCanary.h"
 #include "DungeonLead/DungeonLeadStrategy.h"
@@ -419,4 +420,5 @@ void AddDungeonLeadScripts()
     new DungeonLeadPlayerScript();
     new DungeonLeadUnitScript();
     DungeonLead::AddConeDodgeScripts();
+    DungeonLead::AddEnemyCastScripts();
 }
