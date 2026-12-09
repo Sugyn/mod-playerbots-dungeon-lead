@@ -110,6 +110,9 @@ public:
     bool dungeonLeadValidationQueue;
     // A validation party's damage dealers get a damage spec (a warrior is never Protection, a priest never Holy).
     bool dungeonLeadValidationDpsSpec;
+    // The parties a validation campaign rotates over (DungeonLeadKernel::ParsePartySet); empty = the one
+    // party every campaign used before the set existed.
+    std::vector<DungeonLeadKernel::PartySlot> dungeonLeadValidationPartySlots;
     uint32 dungeonLeadValidationSimPlayerSeed;
     uint32 dungeonLeadValidationSimAbsenceScale;
 
@@ -208,6 +211,19 @@ private:
         dungeonLeadQueueAutoStart = Bounded("AiPlayerbot.DungeonLead.QueueAutoStart", 0, 0, 1) != 0;
         dungeonLeadValidationQueue = Bounded("AiPlayerbot.DungeonLead.ValidationQueue", 0, 0, 1) != 0;
         dungeonLeadValidationDpsSpec = Bounded("AiPlayerbot.DungeonLead.ValidationDpsSpec", 1, 0, 1) != 0;
+        {
+            std::string const partySet =
+                sConfigMgr->GetOption<std::string>("AiPlayerbot.DungeonLead.ValidationPartySet", "");
+            uint32 bad = 0;
+            dungeonLeadValidationPartySlots = DungeonLeadKernel::ParsePartySet(partySet, &bad);
+            if (bad)
+                LOG_ERROR("playerbots.dungeonlead", "[DungeonLead] ValidationPartySet \"{}\": {} entr{} ignored (a slot is "
+                          "a party 1-5, or a/b for party b where it can be formed, else a)",
+                          partySet, bad, bad == 1 ? "y" : "ies");
+            if (!partySet.empty() && dungeonLeadValidationPartySlots.empty())
+                LOG_ERROR("playerbots.dungeonlead", "[DungeonLead] ValidationPartySet \"{}\" has no slot, using the "
+                          "single party", partySet);
+        }
         dungeonLeadValidationSimPlayerSeed = Bounded("AiPlayerbot.DungeonLead.ValidationSimPlayerSeed", 0, 0, 0x7fffffff);
         dungeonLeadValidationSimAbsenceScale =
             Bounded("AiPlayerbot.DungeonLead.ValidationSimAbsenceScale", DungeonLeadKernel::kSimAbsenceScaleMin,

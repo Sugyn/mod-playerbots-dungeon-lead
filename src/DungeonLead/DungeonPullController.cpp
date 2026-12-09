@@ -61,6 +61,50 @@ namespace
         DungeonLead::RecordEvent(botAI, "pull_state", line);
     }
 
+    // A bear tank's own form is what its pull casts from (DungeonLeadKernel::DecidePullForm): before the ranged
+    // order it shifts into the best bear form it knows, instantly and by its own cast, not by an action of the
+    // class AI (the pull's multiplier refuses those while a pull is pending, and its "dire bear form" is only
+    // learned at 40). True when the order may go out now; `form` says what the controller saw, for the record
+    // ("" for anything but a bear tank, whose pull is unchanged).
+    constexpr uint32 kSpellBearForm = 5487;
+    constexpr uint32 kSpellDireBearForm = 9634;
+
+    bool InBearForm(Player const* bot)
+    {
+        return bot->GetShapeshiftForm() == FORM_BEAR || bot->GetShapeshiftForm() == FORM_DIREBEAR;
+    }
+
+    bool BearTank(Player* bot)
+    {
+        return bot->getClass() == CLASS_DRUID && PlayerbotAI::IsTank(bot);
+    }
+
+    bool BearFormReady(PlayerbotAI* botAI, DungeonLeadState& st, uint32 waitMaxMs, std::string& form)
+    {
+        Player* bot = botAI->GetBot();
+        form.clear();
+        if (!BearTank(bot))
+            return true;
+        using DungeonLeadKernel::BearForm;
+        BearForm const best = DungeonLeadKernel::BestBearForm(bot->HasSpell(kSpellDireBearForm), bot->HasSpell(kSpellBearForm));
+        uint32 const waited = st.pullFormSince ? GetMSTimeDiffToNow(st.pullFormSince) : 0;
+        if (DungeonLeadKernel::DecidePullForm(true, InBearForm(bot), best != BearForm::None, waited, waitMaxMs) ==
+            DungeonLeadKernel::PullFormStep::Order)
+        {
+            form = InBearForm(bot) ? (st.pullFormSince ? "shifted" : "in") : best == BearForm::None ? "none" : "failed";
+            return true;
+        }
+        if (!st.pullFormSince)
+            st.pullFormSince = std::max<uint32>(getMSTime(), 1);
+        uint32 const spell = best == BearForm::Dire ? kSpellDireBearForm : kSpellBearForm;
+        if (botAI->CanCastSpell(spell, bot))
+            botAI->CastSpell(spell, bot);
+        if (!InBearForm(bot))
+            return false;  // the next pass tries again, until the wait is over
+        form = "shifted";
+        return true;
+    }
+
     bool IsPackMember(DungeonPack const& pack, Unit const* u)
     {
         Creature const* c = u ? u->ToCreature() : nullptr;
@@ -430,16 +474,32 @@ void DungeonPullController::Update(PlayerbotAI* botAI, DungeonPartySnapshot cons
             if (changed)
             {
                 ++st.pullAttempts;
-                st.bossOpenOrderTs = getMSTime();
+                st.pullOrderGiven = false;
+                st.pullOrderRefused = false;
+                st.pullFormSince = 0;
+            }
+            // (a bear tank's order waits here for its form: the passes after the first come with `changed` false)
+            if (!st.pullOrderGiven)
+            {
                 // Trash: a ranged pull from here - the tank stays at this spot ("pull back") and the
                 // fight comes to it, away from the room's other packs, which a fight inside joins
                 // through creature assistance (10 yd, every 3 s). The boss itself is fought at its
                 // home, so it is attacked - unless its row names a stand spot to fight it from.
                 // (a row with a stand spot is pulled from the spot like trash, boss or not)
+                // A bear tank that has no Faerie Fire (Feral) yet has no ranged pull and runs in.
                 bool const bossTarget = pack.bossPack && !pack.hasStand && target && IsPackMember(pack, target);
+                bool const ranged = sDungeonLeadConfig.dungeonLeadRangedPull && !bossTarget &&
+                                    !DungeonLeadKernel::BearPullsByAttack(BearTank(bot), botAI->HasSpell("faerie fire (feral)"),
+                                                                          pack.hasStand);
+                std::string form;
+                if (ranged &&
+                    !BearFormReady(botAI, st, std::min(DungeonLeadKernel::kPullFormWaitMs, policy.initiateTimeoutMs / 2), form))
+                    break;  // the order follows once the tank is in its form, or the wait is over
+                st.pullOrderGiven = true;
+                st.bossOpenOrderTs = getMSTime();
                 char const* how = "attack";
                 bool ordered = false;
-                if (sDungeonLeadConfig.dungeonLeadRangedPull && !bossTarget)
+                if (ranged)
                 {
                     ordered = botAI->DoSpecificAction("pull rti target", Event(), /*silent*/ true);
                     how = "ranged";
@@ -462,6 +522,8 @@ void DungeonPullController::Update(PlayerbotAI* botAI, DungeonPartySnapshot cons
                               " los=" + std::to_string(bot->IsWithinLOSInMap(target)) +
                               " attackable=" + std::to_string(bot->IsValidAttackTarget(target)) +
                               " skull=" + std::to_string(f.targetMarked);
+                if (!form.empty())
+                    detail += " form=" + form;
                 LOG_INFO("playerbots.dungeonlead", "[DungeonLead] {} pulling #{} {}", bot->GetName(), pack.id, detail);
                 DungeonLead::RecordEvent(botAI, "pull_start", detail);
             }

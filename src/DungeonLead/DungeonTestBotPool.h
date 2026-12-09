@@ -73,6 +73,14 @@ namespace DungeonLead
     // CC is not independently verified.
     bool AcquireDpsTestBot(uint8 classId, uint32 targetLevel, std::string& outMessage, std::string* outName = nullptr,
                            int partyTeam = TEAM_NEUTRAL);
+    // A seat of the validation party set (DungeonLeadKernel::PartySeats): any class in any role, with
+    // the seat's own premade spec (`specNo`, DungeonLeadKernel::kKeepSpec = the randomizer's). The bot
+    // is prepared for the seat - the spec set unless the randomizer rolled it, fitted out for it - and
+    // verified by it; a tank also needs its ranged pull tool.
+    bool AcquireTestSeat(TestBotRole role, uint8 classId, int specNo, uint32 targetLevel, std::string& outMessage,
+                         std::string* outName = nullptr, int partyTeam = TEAM_NEUTRAL);
+    // ChooseTestPartyTeam() for a party of any `classes` (one entry per seat).
+    int ChooseTestPartyTeamFor(std::vector<uint8> const& classes);
     // The faction (TeamId) for a new validation party of a tank, a healer and `dpsClasses`: the one
     // whose free characters make more whole parties (the scarcest class decides), TEAM_NEUTRAL when
     // neither makes one.

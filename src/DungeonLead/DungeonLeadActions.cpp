@@ -1449,6 +1449,7 @@ void DungeonLead::ObserveCombatEvidence(PlayerbotAI* botAI, DungeonLeadState& st
         RecordEventV2(botAI, "party_roster",
                       JsonLine()
                           .Num("difficulty", uint32_t(bot->GetMap() ? bot->GetMap()->GetDifficulty() : 0))
+                          .Str("party_id", st.partyId)
                           .Raw("members", "[" + roster + "]")
                           .Done());
     }
@@ -3387,7 +3388,7 @@ bool DungeonLead::StartSession(PlayerbotAI* botAI, Group* group, DungeonLeadSess
         st.origin = origin;
         st.sessionStartTs = getMSTime();
         st.tankName = bot->GetName();
-        DungeonLead::ValidationLineage(st.tankName, st.campaignId, st.scenarioId);
+        DungeonLead::ValidationLineage(st.tankName, st.campaignId, st.scenarioId, st.partyId);
         st.requestedLfgId = requestedLfgId;
         st.expectedDifficulty = expectedDifficulty;
         if (testMode)
@@ -3498,6 +3499,7 @@ void DungeonLead::ActivateSession(PlayerbotAI* botAI, Group* group, Player* mast
                               DungeonLeadKernel::JsonLine()
                                   .Raw("context", DungeonLead::ContextJson())
                                   .Num("difficulty", uint32_t(bot->GetMap() ? bot->GetMap()->GetDifficulty() : 0))
+                                  .Str("party_id", sDungeonRouteMgr.State(bot->GetGUID()).partyId)
                                   .Bool("run_back", true)  // dead and straggling bots come back on foot
                                   .Done());
 
@@ -4212,6 +4214,8 @@ void DungeonLead::AdvanceStep(DungeonLeadState& st, bool confirmed)
     st.pullStateTs = 0;
     st.pullAttempts = 0;
     st.pullOrderRefused = false;
+    st.pullOrderGiven = false;
+    st.pullFormSince = 0;
     st.pullFights = 0;
     st.pullPackFought = false;
     st.pullNoSightSince = 0;
@@ -4247,6 +4251,8 @@ void DungeonLead::ResetStepState(DungeonLeadState& st)
     st.pullStateTs = 0;
     st.pullAttempts = 0;
     st.pullOrderRefused = false;
+    st.pullOrderGiven = false;
+    st.pullFormSince = 0;
     st.pullFights = 0;
     st.pullPackFought = false;
     st.pullNoSightSince = 0;
