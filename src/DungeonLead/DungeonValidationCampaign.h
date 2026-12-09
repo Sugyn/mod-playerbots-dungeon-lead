@@ -16,8 +16,9 @@
 
 // Live validation campaign (`.dungeonlead validate ...`): runs a list of dungeons, up to
 // CanaryMaxConcurrent at a time, each with its own fresh bot-only test party (DungeonTestBotPool:
-// warrior tank, priest healer, warrior + mage + rogue dps, one faction) at the dungeon's LFG target
-// level. A run ends when its session ends - route end, failure, or CanaryTimeoutMinutes - and that
+// warrior tank, priest healer, warrior + mage + rogue dps, one faction - or, with
+// AiPlayerbot.DungeonLead.ValidationPartySet, the party of the set the run is given) at the
+// dungeon's LFG target level. A run ends when its session ends - route end, failure, or CanaryTimeoutMinutes - and that
 // party's bots are released before its slot takes the next dungeon. One
 // `[DungeonLead][Validation] RESULT` line per dungeon; details per run come from the telemetry CSVs
 // (tools/summarize_runs.py). See tools/live_validation/README.md.
@@ -30,9 +31,11 @@ namespace DungeonLead
     // World thread, every update (throttled internally).
     void ValidationTick();
 
-    // Telemetry lineage: when `tankName` leads a party of the running campaign, its campaign_id and
-    // scenario_id (both left empty otherwise).
-    void ValidationLineage(std::string const& tankName, std::string& campaignId, std::string& scenarioId);
+    // Telemetry lineage: when `tankName` leads a party of the running campaign, its campaign_id,
+    // scenario_id and party_id ("P1".."P5" for a party of the set; all left empty otherwise, the
+    // party id also for the single party every campaign had before the set).
+    void ValidationLineage(std::string const& tankName, std::string& campaignId, std::string& scenarioId,
+                           std::string& partyId);
 }
 
 #endif

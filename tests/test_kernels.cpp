@@ -4045,6 +4045,156 @@ namespace
     }
 
 
+    void TestPartySet()
+    {
+        // seats: one tank, one healer, three damage dealers; the classes of the set
+        for (int p = 1; p <= kPartyMax; ++p)
+        {
+            std::vector<PartySeat> const seats = PartySeats(p);
+            int tanks = 0, healers = 0, dps = 0;
+            for (PartySeat const& s : seats)
+                (s.role == SeatRole::Tank ? tanks : s.role == SeatRole::Healer ? healers : dps)++;
+            Check(seats.size() == 5 && tanks == 1 && healers == 1 && dps == 3, "a party has a tank, a healer and three damage dealers");
+        }
+        Check(PartySeats(0).empty() && PartySeats(6).empty(), "no seats for the legacy party or an unknown one");
+        Check(PartySeats(1)[0].classId == 1 && PartySeats(2)[0].classId == 2 && PartySeats(3)[0].classId == 11 &&
+                  PartySeats(4)[0].classId == 1 && PartySeats(5)[0].classId == 6,
+              "the tanks: warrior, paladin, druid, warrior, death knight");
+        Check(PartySeats(3)[0].specNo == 1 && PartySeats(5)[0].specNo == 0, "a bear druid and a Blood death knight tank");
+        Check(PartySeats(1)[2].classId == 1 && PartySeats(1)[2].specNo == 0, "P1 keeps its warrior, now Arms");
+
+        // the slots of the set
+        uint32_t bad = 99;
+        std::vector<PartySlot> slots = ParsePartySet("1 2 3 4/5", &bad);
+        Check(slots.size() == 4 && bad == 0 && slots[3].party == 4 && slots[3].replacement == 5, "a slot a/b names a replacement");
+        slots = ParsePartySet(" 1,2,\t3  4 ", &bad);
+        Check(slots.size() == 4 && bad == 0, "blanks and commas separate");
+        slots = ParsePartySet("1 x 6 4/4 0 12 2/", &bad);
+        Check(slots.size() == 1 && slots[0].party == 1 && bad == 6, "entries that are no party are counted, not used");
+        Check(ParsePartySet("", &bad).empty() && bad == 0, "an empty set has no slots (the legacy party)");
+
+        // levels
+        Check(PartyUsableAt(1, 15) && PartyUsableAt(4, 15), "P1 and P4 at level 15");
+        Check(!PartyUsableAt(2, 15) && PartyUsableAt(2, 16), "P2: Hand of Reckoning from 16");
+        Check(!PartyUsableAt(3, 15) && PartyUsableAt(3, 16) && PartyUsableAt(3, 20) && PartyUsableAt(3, 21),
+              "P3: the bear tanks from 16, through 20 and 21 too");
+        Check(!PartyUsableAt(5, 54) && PartyUsableAt(5, 55), "P5: death knights from 55");
+
+        // rotation: 16 passes give every usable slot the same number of runs, whatever the dungeon
+        std::vector<PartySlot> const four = ParsePartySet("1 2 3 4");
+        for (uint32_t dungeon = 0; dungeon < 12; ++dungeon)
+        {
+            int count[kPartyMax + 1] = {};
+            for (uint32_t pass = 1; pass <= 16; ++pass)
+                ++count[PartyForRun(four, 40, pass, dungeon)];
+            Check(count[1] == 4 && count[2] == 4 && count[3] == 4 && count[4] == 4 && count[0] == 0 && count[5] == 0,
+                  "16 passes: four runs of each of P1-P4");
+        }
+        // a party that cannot be formed at the level is left out; the rest share the passes
+        {
+            int count[kPartyMax + 1] = {};
+            for (uint32_t pass = 1; pass <= 16; ++pass)
+                ++count[PartyForRun(four, 15, pass, 5)];
+            Check(count[2] == 0 && count[3] == 0 && count[1] == 8 && count[4] == 8, "level 15: P2 and P3 are out, P1 and P4 take 8 each");
+            int at16[kPartyMax + 1] = {};
+            for (uint32_t pass = 1; pass <= 16; ++pass)
+                ++at16[PartyForRun(four, 16, pass, 5)];
+            Check(at16[1] == 4 && at16[2] == 4 && at16[3] == 4 && at16[4] == 4, "level 16: the four parties take four runs each");
+        }
+        // P5 takes the place of P4 where death knights exist, and only there
+        std::vector<PartySlot> const withDk = ParsePartySet("1 2 3 4/5");
+        for (uint32_t dungeon = 0; dungeon < 12; ++dungeon)
+        {
+            int high[kPartyMax + 1] = {}, low[kPartyMax + 1] = {};
+            for (uint32_t pass = 1; pass <= 16; ++pass)
+            {
+                ++high[PartyForRun(withDk, 70, pass, dungeon)];
+                ++low[PartyForRun(withDk, 40, pass, dungeon)];
+            }
+            Check(high[1] == 4 && high[2] == 4 && high[3] == 4 && high[4] == 0 && high[5] == 4,
+                  "level 70: P5 replaces P4, four runs each of P1, P2, P3, P5");
+            Check(low[1] == 4 && low[2] == 4 && low[3] == 4 && low[4] == 4 && low[5] == 0,
+                  "level 40: no P5, four runs of P1-P4");
+        }
+        // the party depends on the run alone, not on the order of anything else
+        Check(PartyForRun(four, 40, 7, 3) == PartyForRun(four, 40, 7, 3), "same dungeon, same pass: same party");
+        {
+            bool differ = false;
+            for (uint32_t dungeon = 1; dungeon < 4; ++dungeon)
+                differ = differ || PartyForRun(four, 40, 1, dungeon) != PartyForRun(four, 40, 1, 0);
+            Check(differ, "the first pass does not send one party everywhere");
+        }
+        Check(PartyForRun(ParsePartySet("5"), 40, 1, 0) == 0, "no slot can be formed: the legacy party");
+        Check(PartyForRun(ParsePartySet("5"), 70, 3, 2) == 5, "a lone P5 at level 70");
+        Check(PartyForRun(std::vector<PartySlot>{}, 70, 1, 0) == 0, "no slots: the legacy party");
+        Check(PartyForRun(four, 40, 0, 0) == 1, "pass 0 is read as the first");
+
+        // names
+        Check(PartyName(3) == "P3" && PartyName(0).empty() && PartyName(9).empty(), "party names");
+        Check(PartyId(3, true) == "P3" && PartyId(3, false) == "P3", "the id of a party of the set");
+        Check(PartyId(0, true) == "legacy" && PartyId(0, false).empty(),
+              "the single party sent in by a campaign with a set is named, without a set it has no id");
+        Check(PartyOfProfile(PartyProfile(4)) == 4 && PartyOfProfile(PartyProfile(0)) == 0, "profile round trip");
+        Check(PartyProfile(0) == "bot5-wtank-phealer-wmr-dps-lfg-target-level", "the legacy profile name is kept");
+        Check(PartyOfProfile("p6-bot5") == 0 && PartyOfProfile("p2x") == 0 && PartyOfProfile("") == 0, "not a party profile");
+
+        // a seat whose spec is already there is left alone
+        Check(SeatSpecMet(1, 2, 2, true) && !SeatSpecMet(1, 2, 0, false), "warrior Protection by tab");
+        Check(SeatSpecMet(11, 1, 1, true) && !SeatSpecMet(11, 1, 1, false), "a Feral druid is a bear only as a tank");
+        Check(!SeatSpecMet(11, 1, 2, false) && SeatSpecMet(11, 2, 2, false), "druid Restoration by tab");
+        Check(SeatSpecMet(3, kKeepSpec, 1, false), "a seat that keeps the randomizer's spec is always met");
+
+        // a Feral druid is a bear unless it knows Cat Form without Thick Hide, and at 20 and 21 gets its talents from a link
+        Check(DruidBears(false, false) && DruidBears(false, true) && DruidBears(true, true) && !DruidBears(true, false),
+              "a Feral druid plays the cat from level 20 unless it has Thick Hide");
+        Check(BearTalentLink(19).empty() && BearTalentLink(22).empty() && BearTalentLink(80).empty(),
+              "the premade build is the bear's below 20 and from 22");
+        for (uint32_t level : {20u, 21u})
+        {
+            std::string const link = BearTalentLink(level);
+            // "-" then the Feral tab's digits: Ferocity, Feral Aggression, Feral Instinct, Savage Fury, Thick Hide
+            uint32_t points = 0;
+            for (char c : link.substr(1))
+                points += uint32_t(c - '0');
+            Check(link.size() == 6 && link[0] == '-' && points == level - 9, "the link spends all the points of the level");
+            Check(link[1] == '5' && link[5] == '3', "Ferocity 5 opens the row of Thick Hide 3/3");
+        }
+    }
+
+    void TestBearPull()
+    {
+        // the best form a bear knows: Dire Bear Form from 40, else Bear Form (10), else none
+        Check(BestBearForm(true, true) == BearForm::Dire && BestBearForm(true, false) == BearForm::Dire,
+              "Dire Bear Form is the best form");
+        Check(BestBearForm(false, true) == BearForm::Bear, "Bear Form where there is no Dire Bear Form");
+        Check(BestBearForm(false, false) == BearForm::None, "no form learned");
+
+        // a bear tank that is in neither form shifts first; in a form, or with none to shift into, it orders at once
+        Check(DecidePullForm(true, false, true, 0, kPullFormWaitMs) == PullFormStep::Shift, "a bear out of form shifts");
+        Check(DecidePullForm(true, true, true, 0, kPullFormWaitMs) == PullFormStep::Order, "a bear in its form orders");
+        Check(DecidePullForm(true, false, false, 0, kPullFormWaitMs) == PullFormStep::Order, "no form to shift into: order");
+        // the wait is bounded: a shift that does not happen is given up and the order goes out as before
+        Check(DecidePullForm(true, false, true, kPullFormWaitMs - 1, kPullFormWaitMs) == PullFormStep::Shift,
+              "still waiting just before the bound");
+        Check(DecidePullForm(true, false, true, kPullFormWaitMs, kPullFormWaitMs) == PullFormStep::Order,
+              "the order goes out at the bound");
+        // no other class's pull changes: whatever else the facts say, a tank that is no bear tank orders at once
+        for (bool inForm : {false, true})
+            for (bool knows : {false, true})
+                for (uint32_t waited : {0u, 1000u, kPullFormWaitMs})
+                    Check(DecidePullForm(false, inForm, knows, waited, kPullFormWaitMs) == PullFormStep::Order,
+                          "a tank that is not a bear orders at once");
+        // the wait is shorter than the pull's own default timeout
+        Check(kPullFormWaitMs < PullPolicy().initiateTimeoutMs, "the wait is shorter than the default timeout");
+
+        // a bear without Faerie Fire (Feral) (level 18) has no ranged pull: it attacks, unless the row has a stand spot
+        Check(BearPullsByAttack(true, false, false), "a bear of level 17 runs in");
+        Check(!BearPullsByAttack(true, true, false), "a bear with Faerie Fire (Feral) pulls ranged");
+        Check(!BearPullsByAttack(true, false, true), "a stand spot is never pulled by attack");
+        Check(!BearPullsByAttack(false, false, false) && !BearPullsByAttack(false, true, true),
+              "no other tank's pull is changed");
+    }
+
     void TestDpsSpec()
     {
         constexpr uint8_t warrior = 1, paladin = 2, hunter = 3, rogue = 4, priest = 5, dk = 6, shaman = 7, mage = 8,
@@ -7566,6 +7716,8 @@ int main()
     TestFallRescue();
     TestPartyTeam();
     TestDpsSpec();
+    TestPartySet();
+    TestBearPull();
     TestBossOutOfPackScan();
     TestQueueStart();
     TestSimPlayer();

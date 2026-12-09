@@ -4045,6 +4045,44 @@ namespace DungeonLeadKernel
         }
     }
 
+    // A bear tank's ranged pull. mod-playerbots' druid pull casts Faerie Fire (Feral), or Growl where that is not
+    // learned yet, and both need a bear form, but its own step into the form ("dire bear form", learned at level
+    // 40) fails below 40 and is no use in the form: a bear that is not in its form when the order is given casts
+    // nothing, and the try ends at the controller's timeout. So before the ranged order a bear tank that is in
+    // neither bear form shifts into the best one it knows; the order follows when it is in the form. The wait is
+    // bounded: a shift that does not happen (no mana, mounted, silenced) is given up and the order goes out as it
+    // did before, after kPullFormWaitMs.
+    enum class BearForm : uint8_t { None, Bear, Dire };
+
+    inline BearForm BestBearForm(bool knowsDire, bool knowsBear)
+    {
+        return knowsDire ? BearForm::Dire : knowsBear ? BearForm::Bear : BearForm::None;
+    }
+
+    enum class PullFormStep : uint8_t
+    {
+        Order,  // give the ranged order now
+        Shift,  // shift into the bear form (again) and give the order once it is there
+    };
+
+    constexpr uint32_t kPullFormWaitMs = 4000;
+
+    inline PullFormStep DecidePullForm(bool bearTank, bool inBearForm, bool knowsAForm, uint32_t msWaited,
+                                       uint32_t waitMaxMs)
+    {
+        if (!bearTank || inBearForm || !knowsAForm)
+            return PullFormStep::Order;
+        return msWaited >= waitMaxMs ? PullFormStep::Order : PullFormStep::Shift;
+    }
+
+    // A bear tank that has not learned Faerie Fire (Feral) (level 18) has no ranged pull: Growl is all it has,
+    // and a bear of that level runs in and fights. The attack order is its pull - unless the row names a stand
+    // spot, where an attack order is no pull and a ranged one is the only way to open.
+    inline bool BearPullsByAttack(bool bearTank, bool knowsFaerieFireFeral, bool rowHasStand)
+    {
+        return bearTank && !knowsFaerieFireFeral && !rowHasStand;
+    }
+
     // How long a pull waits for the party standing still before the party's spread is a regroup
     // recovery, instead of the leader walking on toward the pack into proximity aggro with the
     // party still unready.
@@ -6800,6 +6838,189 @@ namespace DungeonLeadKernel
             default:  // hunter, rogue, mage, warlock: every spec deals damage
                 return kKeepSpec;
         }
+    }
+
+    // ---- Validation party set (test tool) ---------------------------------------------------
+    // The parties a validation campaign can send in. Party 0 is the one every campaign used before
+    // the set existed (warrior tank, priest healer, warrior + mage + rogue, specs by the rules above);
+    // parties 1-5 are the set: every seat names its class and the premade spec index of
+    // Playerbots.PremadeSpec*.<class>.<index> (a hunter, mage, rogue or warlock keeps the randomizer's
+    // spec: every spec of those classes deals damage).
+    //
+    //   P1 warrior (prot) | priest (holy)     | warrior (arms), mage, rogue
+    //   P2 paladin (prot) | shaman (resto)    | hunter, warlock, warrior (fury)
+    //   P3 druid (bear)   | paladin (holy)    | druid (balance), rogue, priest (shadow)
+    //   P4 warrior (prot) | druid (resto)     | paladin (ret), shaman (enh), warrior (arms)
+    //   P5 death knight (blood) | shaman (resto) | hunter, mage, death knight (unholy)
+    enum class SeatRole : uint8_t { Tank, Healer, Dps };
+
+    struct PartySeat
+    {
+        SeatRole role;
+        uint8_t classId;  // SharedDefines.h class id
+        int specNo;       // premade spec index, kKeepSpec: the randomizer's spec
+    };
+
+    constexpr int kPartyLegacy = 0;
+    constexpr int kPartyMax = 5;
+
+    inline std::vector<PartySeat> PartySeats(int party)
+    {
+        constexpr uint8_t warrior = 1, paladin = 2, hunter = 3, rogue = 4, priest = 5, dk = 6, shaman = 7, mage = 8,
+                          warlock = 9, druid = 11;
+        constexpr SeatRole T = SeatRole::Tank, H = SeatRole::Healer, D = SeatRole::Dps;
+        switch (party)
+        {
+            case 1:
+                return {{T, warrior, 2}, {H, priest, 1}, {D, warrior, 0}, {D, mage, kKeepSpec}, {D, rogue, kKeepSpec}};
+            case 2:
+                return {{T, paladin, 1}, {H, shaman, 2}, {D, hunter, kKeepSpec}, {D, warlock, kKeepSpec}, {D, warrior, 1}};
+            case 3:
+                return {{T, druid, 1}, {H, paladin, 0}, {D, druid, 0}, {D, rogue, kKeepSpec}, {D, priest, 2}};
+            case 4:
+                return {{T, warrior, 2}, {H, druid, 2}, {D, paladin, 2}, {D, shaman, 1}, {D, warrior, 0}};
+            case 5:
+                return {{T, dk, 0}, {H, shaman, 2}, {D, hunter, kKeepSpec}, {D, mage, kKeepSpec}, {D, dk, 2}};
+            default:
+                return {};
+        }
+    }
+
+    // The lowest level a party can be formed at: a seat's spec or pull tool does not exist below it.
+    // P2: a Protection paladin has Righteous Fury and Hand of Reckoning from 16. P3: the bear is learned
+    // at 10, and 16 is the lowest level a dungeon of the campaigns is run at; below level 20 there is no
+    // cat form and a Feral druid is a bear for mod-playerbots, at 20 and 21 the talents are set so that
+    // Thick Hide keeps it one (BearTalentLink), from 22 the premade build has it. P5: death knights
+    // start at 55.
+    constexpr uint32_t kPartyMinLevel[kPartyMax + 1] = {0, 0, 16, 16, 0, 55};
+
+    inline bool PartyUsableAt(int party, uint32_t level)
+    {
+        return party >= 0 && party <= kPartyMax && level >= kPartyMinLevel[party];
+    }
+
+    // "P1".."P5" for telemetry; empty for the legacy party.
+    inline std::string PartyName(int party)
+    {
+        return party >= 1 && party <= kPartyMax ? "P" + std::to_string(party) : std::string();
+    }
+
+    // party_id of a run's records: P1-P5, "legacy" for a campaign that has a party set when none of its slots
+    // could be formed at the dungeon's level (the single party was sent in), empty for a campaign without a set.
+    inline std::string PartyId(int party, bool setNamed)
+    {
+        return party >= 1 && party <= kPartyMax ? PartyName(party) : setNamed ? std::string("legacy") : std::string();
+    }
+
+    // scenario_id's profile part: the legacy party keeps its name, so a campaign without a party set
+    // reads as before.
+    inline std::string PartyProfile(int party)
+    {
+        if (party < 1 || party > kPartyMax)
+            return "bot5-wtank-phealer-wmr-dps-lfg-target-level";
+        return "p" + std::to_string(party) + "-bot5-lfg-target-level";
+    }
+
+    // The party number in a scenario_id's profile ("p2-bot5-..." -> 2), 0 for any other profile.
+    inline int PartyOfProfile(std::string_view profile)
+    {
+        if (profile.size() >= 3 && profile[0] == 'p' && profile[1] >= '1' && profile[1] <= char('0' + kPartyMax) &&
+            profile[2] == '-')
+            return profile[1] - '0';
+        return 0;
+    }
+
+    // ValidationPartySet: the slots of the rotation, e.g. "1 2 3 4/5" - a slot is a party, or "a/b": party
+    // b where b can be formed at the dungeon's level, else a. Numbers 1-5, separated by blanks or
+    // commas; an entry that is none of these is not a slot (`bad` counts them).
+    struct PartySlot
+    {
+        int party;        // 1-5
+        int replacement;  // 0 = none, else 1-5
+    };
+
+    inline std::vector<PartySlot> ParsePartySet(std::string_view text, uint32_t* bad = nullptr)
+    {
+        std::vector<PartySlot> slots;
+        uint32_t invalid = 0;
+        size_t i = 0;
+        while (i < text.size())
+        {
+            while (i < text.size() && (text[i] == ' ' || text[i] == ',' || text[i] == '\t'))
+                ++i;
+            size_t const start = i;
+            while (i < text.size() && text[i] != ' ' && text[i] != ',' && text[i] != '\t')
+                ++i;
+            std::string_view const tok = text.substr(start, i - start);
+            if (tok.empty())
+                continue;
+            auto const digit = [](char c) { return c >= '1' && c <= char('0' + kPartyMax); };
+            if (tok.size() == 1 && digit(tok[0]))
+                slots.push_back({tok[0] - '0', 0});
+            else if (tok.size() == 3 && digit(tok[0]) && tok[1] == '/' && digit(tok[2]) && tok[0] != tok[2])
+                slots.push_back({tok[0] - '0', tok[2] - '0'});
+            else
+                ++invalid;
+        }
+        if (bad)
+            *bad = invalid;
+        return slots;
+    }
+
+    // The party of one run: the slots that can be formed at `level` (a slot "a/b" is b when b can be,
+    // else a), taken in turn by the run's pass number, shifted by the dungeon's place in the
+    // campaign's list so the first runs of a campaign do not all send the same party. The party is a
+    // function of the run (dungeon, pass) alone: no order in which runs end, and no retry, moves it,
+    // and over passes 1..4n of a dungeon with n usable slots every slot has exactly 4 runs. 0 = no slot
+    // can be formed at that level (the caller uses the legacy party).
+    inline int PartyForRun(std::vector<PartySlot> const& slots, uint32_t level, uint32_t pass, uint32_t dungeonIndex)
+    {
+        std::vector<int> usable;
+        for (PartySlot const& s : slots)
+        {
+            int const party = s.replacement && PartyUsableAt(s.replacement, level) ? s.replacement
+                              : PartyUsableAt(s.party, level)                      ? s.party
+                                                                                   : 0;
+            if (party)
+                usable.push_back(party);
+        }
+        if (usable.empty())
+            return 0;
+        uint32_t const turn = (pass ? pass - 1 : 0) + dungeonIndex;
+        return usable[turn % usable.size()];
+    }
+
+    // Whether a bot whose spec points are mostly in `tab` already has the seat's spec, so the spec is
+    // not set again (and the gear for it not made again). The bear and the cat share the Feral tab:
+    // the bear needs to be one (DruidBears), the other seats to be a tank (PlayerbotAI::IsTank with bySpec).
+    inline bool SeatSpecMet(uint8_t classId, int specNo, int tab, bool tanking)
+    {
+        if (specNo < 0)
+            return true;
+        if (classId == 11 && specNo == 1)  // druid bear
+            return tab == 1 && tanking;
+        return tab == specNo;
+    }
+
+    // Whether mod-playerbots makes a Feral druid a bear (AiFactory::AddDefaultCombatStrategies): it plays the cat
+    // when it knows Cat Form (level 20) and has not got Thick Hide 3/3 (aura 16931), the bear otherwise.
+    inline bool DruidBears(bool knowsCatForm, bool hasThickHide)
+    {
+        return !knowsCatForm || hasThickHide;
+    }
+
+    // Thick Hide 3/3 (Feral tab, row 1, column 2, behind five points in the tab) comes at 13 talent points (level
+    // 22) in the premade bear build. At 20 and 21 (11 and 12 points) the build is set from this link instead:
+    // Ferocity 5, Feral Instinct 3, (Savage Fury 1 at 21), Thick Hide 3, in PlayerbotAIConfig::
+    // ParseTempTalentsOrder's order, the Feral tab sorted by row and column (Ferocity, Feral Aggression, Feral
+    // Instinct, Savage Fury, Thick Hide, ...). Empty where the premade build does it.
+    inline std::string BearTalentLink(uint32_t level)
+    {
+        if (level == 20)
+            return "-50303";
+        if (level == 21)
+            return "-50313";
+        return std::string();
     }
 
     // A damage dealer that is ready: neither a tank nor a healer by its spec.
