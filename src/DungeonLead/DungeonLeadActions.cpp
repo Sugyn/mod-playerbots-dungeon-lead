@@ -6,6 +6,7 @@
  * License, version 2, or (at your option) any later version - see LICENSE in this repository.
  */
 
+#include "DungeonEnemyCasts.h"
 #include "DungeonLeadActions.h"
 #include "DungeonLeadConfig.h"
 #include "DungeonLeadCanary.h"
@@ -1424,6 +1425,7 @@ void DungeonLead::ObserveCombatEvidence(PlayerbotAI* botAI, DungeonLeadState& st
 {
     using DungeonLeadKernel::JsonLine;
     Player* bot = botAI->GetBot();
+    DungeonLead::EnemyCastsOpen(botAI);
     bool partyInCombat = false;
     std::vector<std::pair<Creature*, Player*>> attackers;  // unit, the member it attacks
     if (st.memberAlive.empty())
@@ -1448,6 +1450,7 @@ void DungeonLead::ObserveCombatEvidence(PlayerbotAI* botAI, DungeonLeadState& st
         RecordEventV2(botAI, "party_roster",
                       JsonLine()
                           .Num("difficulty", uint32_t(bot->GetMap() ? bot->GetMap()->GetDifficulty() : 0))
+                          .Str("party_id", st.partyId)
                           .Raw("members", "[" + roster + "]")
                           .Done());
     }
@@ -1504,6 +1507,8 @@ void DungeonLead::ObserveCombatEvidence(PlayerbotAI* botAI, DungeonLeadState& st
                     .Raw("units", DeathUnitsJson(st, watch->units))
                     .Num("units_age_ms", uint32(watch->unitsTs ? evidenceNow - watch->unitsTs : 0))
                     .Raw("healers", "[" + healers + before + "]");
+                DungeonLead::NoteMemberDeathCasts(member->GetMapId(), member->GetInstanceId(), member->GetGUID().GetRawValue(),
+                                                  evidenceNow);
                 std::lock_guard<std::mutex> lock(st.holdBook->mtx);
                 st.holdBook->ledger.NoteMemberDeath(member->GetGUID().GetRawValue(), evidenceNow);
             }
@@ -1707,6 +1712,7 @@ void DungeonLead::ObserveCombatEvidence(PlayerbotAI* botAI, DungeonLeadState& st
         if (!bosses.empty())
             ended.Raw("bosses", "[" + bosses + "]");
         RecordEventV2(botAI, "fight_ended", ended.Done());
+        DungeonLead::WriteEnemyCasts(botAI, uint32_t(st.fightId), st.fightStartTs);
         st.fightBosses.clear();
         st.fightUnits.clear();
         st.fightDead.clear();
@@ -3421,7 +3427,7 @@ bool DungeonLead::StartSession(PlayerbotAI* botAI, Group* group, DungeonLeadSess
         st.origin = origin;
         st.sessionStartTs = getMSTime();
         st.tankName = bot->GetName();
-        DungeonLead::ValidationLineage(st.tankName, st.campaignId, st.scenarioId);
+        DungeonLead::ValidationLineage(st.tankName, st.campaignId, st.scenarioId, st.partyId);
         st.requestedLfgId = requestedLfgId;
         st.expectedDifficulty = expectedDifficulty;
         if (testMode)
@@ -3532,6 +3538,7 @@ void DungeonLead::ActivateSession(PlayerbotAI* botAI, Group* group, Player* mast
                               DungeonLeadKernel::JsonLine()
                                   .Raw("context", DungeonLead::ContextJson())
                                   .Num("difficulty", uint32_t(bot->GetMap() ? bot->GetMap()->GetDifficulty() : 0))
+                                  .Str("party_id", sDungeonRouteMgr.State(bot->GetGUID()).partyId)
                                   .Bool("run_back", true)  // dead and straggling bots come back on foot
                                   .Done());
 
@@ -4246,6 +4253,8 @@ void DungeonLead::AdvanceStep(DungeonLeadState& st, bool confirmed)
     st.pullStateTs = 0;
     st.pullAttempts = 0;
     st.pullOrderRefused = false;
+    st.pullOrderGiven = false;
+    st.pullFormSince = 0;
     st.pullFights = 0;
     st.pullPackFought = false;
     st.pullNoSightSince = 0;
@@ -4281,6 +4290,8 @@ void DungeonLead::ResetStepState(DungeonLeadState& st)
     st.pullStateTs = 0;
     st.pullAttempts = 0;
     st.pullOrderRefused = false;
+    st.pullOrderGiven = false;
+    st.pullFormSince = 0;
     st.pullFights = 0;
     st.pullPackFought = false;
     st.pullNoSightSince = 0;

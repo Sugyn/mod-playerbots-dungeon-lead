@@ -4046,6 +4046,156 @@ namespace
     }
 
 
+    void TestPartySet()
+    {
+        // seats: one tank, one healer, three damage dealers; the classes of the set
+        for (int p = 1; p <= kPartyMax; ++p)
+        {
+            std::vector<PartySeat> const seats = PartySeats(p);
+            int tanks = 0, healers = 0, dps = 0;
+            for (PartySeat const& s : seats)
+                (s.role == SeatRole::Tank ? tanks : s.role == SeatRole::Healer ? healers : dps)++;
+            Check(seats.size() == 5 && tanks == 1 && healers == 1 && dps == 3, "a party has a tank, a healer and three damage dealers");
+        }
+        Check(PartySeats(0).empty() && PartySeats(6).empty(), "no seats for the legacy party or an unknown one");
+        Check(PartySeats(1)[0].classId == 1 && PartySeats(2)[0].classId == 2 && PartySeats(3)[0].classId == 11 &&
+                  PartySeats(4)[0].classId == 1 && PartySeats(5)[0].classId == 6,
+              "the tanks: warrior, paladin, druid, warrior, death knight");
+        Check(PartySeats(3)[0].specNo == 1 && PartySeats(5)[0].specNo == 0, "a bear druid and a Blood death knight tank");
+        Check(PartySeats(1)[2].classId == 1 && PartySeats(1)[2].specNo == 0, "P1 keeps its warrior, now Arms");
+
+        // the slots of the set
+        uint32_t bad = 99;
+        std::vector<PartySlot> slots = ParsePartySet("1 2 3 4/5", &bad);
+        Check(slots.size() == 4 && bad == 0 && slots[3].party == 4 && slots[3].replacement == 5, "a slot a/b names a replacement");
+        slots = ParsePartySet(" 1,2,\t3  4 ", &bad);
+        Check(slots.size() == 4 && bad == 0, "blanks and commas separate");
+        slots = ParsePartySet("1 x 6 4/4 0 12 2/", &bad);
+        Check(slots.size() == 1 && slots[0].party == 1 && bad == 6, "entries that are no party are counted, not used");
+        Check(ParsePartySet("", &bad).empty() && bad == 0, "an empty set has no slots (the legacy party)");
+
+        // levels
+        Check(PartyUsableAt(1, 15) && PartyUsableAt(4, 15), "P1 and P4 at level 15");
+        Check(!PartyUsableAt(2, 15) && PartyUsableAt(2, 16), "P2: Hand of Reckoning from 16");
+        Check(!PartyUsableAt(3, 15) && PartyUsableAt(3, 16) && PartyUsableAt(3, 20) && PartyUsableAt(3, 21),
+              "P3: the bear tanks from 16, through 20 and 21 too");
+        Check(!PartyUsableAt(5, 54) && PartyUsableAt(5, 55), "P5: death knights from 55");
+
+        // rotation: 16 passes give every usable slot the same number of runs, whatever the dungeon
+        std::vector<PartySlot> const four = ParsePartySet("1 2 3 4");
+        for (uint32_t dungeon = 0; dungeon < 12; ++dungeon)
+        {
+            int count[kPartyMax + 1] = {};
+            for (uint32_t pass = 1; pass <= 16; ++pass)
+                ++count[PartyForRun(four, 40, pass, dungeon)];
+            Check(count[1] == 4 && count[2] == 4 && count[3] == 4 && count[4] == 4 && count[0] == 0 && count[5] == 0,
+                  "16 passes: four runs of each of P1-P4");
+        }
+        // a party that cannot be formed at the level is left out; the rest share the passes
+        {
+            int count[kPartyMax + 1] = {};
+            for (uint32_t pass = 1; pass <= 16; ++pass)
+                ++count[PartyForRun(four, 15, pass, 5)];
+            Check(count[2] == 0 && count[3] == 0 && count[1] == 8 && count[4] == 8, "level 15: P2 and P3 are out, P1 and P4 take 8 each");
+            int at16[kPartyMax + 1] = {};
+            for (uint32_t pass = 1; pass <= 16; ++pass)
+                ++at16[PartyForRun(four, 16, pass, 5)];
+            Check(at16[1] == 4 && at16[2] == 4 && at16[3] == 4 && at16[4] == 4, "level 16: the four parties take four runs each");
+        }
+        // P5 takes the place of P4 where death knights exist, and only there
+        std::vector<PartySlot> const withDk = ParsePartySet("1 2 3 4/5");
+        for (uint32_t dungeon = 0; dungeon < 12; ++dungeon)
+        {
+            int high[kPartyMax + 1] = {}, low[kPartyMax + 1] = {};
+            for (uint32_t pass = 1; pass <= 16; ++pass)
+            {
+                ++high[PartyForRun(withDk, 70, pass, dungeon)];
+                ++low[PartyForRun(withDk, 40, pass, dungeon)];
+            }
+            Check(high[1] == 4 && high[2] == 4 && high[3] == 4 && high[4] == 0 && high[5] == 4,
+                  "level 70: P5 replaces P4, four runs each of P1, P2, P3, P5");
+            Check(low[1] == 4 && low[2] == 4 && low[3] == 4 && low[4] == 4 && low[5] == 0,
+                  "level 40: no P5, four runs of P1-P4");
+        }
+        // the party depends on the run alone, not on the order of anything else
+        Check(PartyForRun(four, 40, 7, 3) == PartyForRun(four, 40, 7, 3), "same dungeon, same pass: same party");
+        {
+            bool differ = false;
+            for (uint32_t dungeon = 1; dungeon < 4; ++dungeon)
+                differ = differ || PartyForRun(four, 40, 1, dungeon) != PartyForRun(four, 40, 1, 0);
+            Check(differ, "the first pass does not send one party everywhere");
+        }
+        Check(PartyForRun(ParsePartySet("5"), 40, 1, 0) == 0, "no slot can be formed: the legacy party");
+        Check(PartyForRun(ParsePartySet("5"), 70, 3, 2) == 5, "a lone P5 at level 70");
+        Check(PartyForRun(std::vector<PartySlot>{}, 70, 1, 0) == 0, "no slots: the legacy party");
+        Check(PartyForRun(four, 40, 0, 0) == 1, "pass 0 is read as the first");
+
+        // names
+        Check(PartyName(3) == "P3" && PartyName(0).empty() && PartyName(9).empty(), "party names");
+        Check(PartyId(3, true) == "P3" && PartyId(3, false) == "P3", "the id of a party of the set");
+        Check(PartyId(0, true) == "legacy" && PartyId(0, false).empty(),
+              "the single party sent in by a campaign with a set is named, without a set it has no id");
+        Check(PartyOfProfile(PartyProfile(4)) == 4 && PartyOfProfile(PartyProfile(0)) == 0, "profile round trip");
+        Check(PartyProfile(0) == "bot5-wtank-phealer-wmr-dps-lfg-target-level", "the legacy profile name is kept");
+        Check(PartyOfProfile("p6-bot5") == 0 && PartyOfProfile("p2x") == 0 && PartyOfProfile("") == 0, "not a party profile");
+
+        // a seat whose spec is already there is left alone
+        Check(SeatSpecMet(1, 2, 2, true) && !SeatSpecMet(1, 2, 0, false), "warrior Protection by tab");
+        Check(SeatSpecMet(11, 1, 1, true) && !SeatSpecMet(11, 1, 1, false), "a Feral druid is a bear only as a tank");
+        Check(!SeatSpecMet(11, 1, 2, false) && SeatSpecMet(11, 2, 2, false), "druid Restoration by tab");
+        Check(SeatSpecMet(3, kKeepSpec, 1, false), "a seat that keeps the randomizer's spec is always met");
+
+        // a Feral druid is a bear unless it knows Cat Form without Thick Hide, and at 20 and 21 gets its talents from a link
+        Check(DruidBears(false, false) && DruidBears(false, true) && DruidBears(true, true) && !DruidBears(true, false),
+              "a Feral druid plays the cat from level 20 unless it has Thick Hide");
+        Check(BearTalentLink(19).empty() && BearTalentLink(22).empty() && BearTalentLink(80).empty(),
+              "the premade build is the bear's below 20 and from 22");
+        for (uint32_t level : {20u, 21u})
+        {
+            std::string const link = BearTalentLink(level);
+            // "-" then the Feral tab's digits: Ferocity, Feral Aggression, Feral Instinct, Savage Fury, Thick Hide
+            uint32_t points = 0;
+            for (char c : link.substr(1))
+                points += uint32_t(c - '0');
+            Check(link.size() == 6 && link[0] == '-' && points == level - 9, "the link spends all the points of the level");
+            Check(link[1] == '5' && link[5] == '3', "Ferocity 5 opens the row of Thick Hide 3/3");
+        }
+    }
+
+    void TestBearPull()
+    {
+        // the best form a bear knows: Dire Bear Form from 40, else Bear Form (10), else none
+        Check(BestBearForm(true, true) == BearForm::Dire && BestBearForm(true, false) == BearForm::Dire,
+              "Dire Bear Form is the best form");
+        Check(BestBearForm(false, true) == BearForm::Bear, "Bear Form where there is no Dire Bear Form");
+        Check(BestBearForm(false, false) == BearForm::None, "no form learned");
+
+        // a bear tank that is in neither form shifts first; in a form, or with none to shift into, it orders at once
+        Check(DecidePullForm(true, false, true, 0, kPullFormWaitMs) == PullFormStep::Shift, "a bear out of form shifts");
+        Check(DecidePullForm(true, true, true, 0, kPullFormWaitMs) == PullFormStep::Order, "a bear in its form orders");
+        Check(DecidePullForm(true, false, false, 0, kPullFormWaitMs) == PullFormStep::Order, "no form to shift into: order");
+        // the wait is bounded: a shift that does not happen is given up and the order goes out as before
+        Check(DecidePullForm(true, false, true, kPullFormWaitMs - 1, kPullFormWaitMs) == PullFormStep::Shift,
+              "still waiting just before the bound");
+        Check(DecidePullForm(true, false, true, kPullFormWaitMs, kPullFormWaitMs) == PullFormStep::Order,
+              "the order goes out at the bound");
+        // no other class's pull changes: whatever else the facts say, a tank that is no bear tank orders at once
+        for (bool inForm : {false, true})
+            for (bool knows : {false, true})
+                for (uint32_t waited : {0u, 1000u, kPullFormWaitMs})
+                    Check(DecidePullForm(false, inForm, knows, waited, kPullFormWaitMs) == PullFormStep::Order,
+                          "a tank that is not a bear orders at once");
+        // the wait is shorter than the pull's own default timeout
+        Check(kPullFormWaitMs < PullPolicy().initiateTimeoutMs, "the wait is shorter than the default timeout");
+
+        // a bear without Faerie Fire (Feral) (level 18) has no ranged pull: it attacks, unless the row has a stand spot
+        Check(BearPullsByAttack(true, false, false), "a bear of level 17 runs in");
+        Check(!BearPullsByAttack(true, true, false), "a bear with Faerie Fire (Feral) pulls ranged");
+        Check(!BearPullsByAttack(true, false, true), "a stand spot is never pulled by attack");
+        Check(!BearPullsByAttack(false, false, false) && !BearPullsByAttack(false, true, true),
+              "no other tank's pull is changed");
+    }
+
     void TestDpsSpec()
     {
         constexpr uint8_t warrior = 1, paladin = 2, hunter = 3, rogue = 4, priest = 5, dk = 6, shaman = 7, mage = 8,
@@ -6775,6 +6925,192 @@ void TestBossFightTelemetry()
           "neither record is progress of the session");
 }
 
+void TestEnemyCasts()
+{
+    auto note = [](CastKind k, uint32_t ts, uint32_t entry, uint32_t spell, uint64_t target = 0, CastEnd end = CastEnd::None,
+                   char const* by = "", bool timed = true) {
+        CastNote n;
+        n.kind = k;
+        n.ts = ts;
+        n.casterEntry = entry;
+        n.casterGuid = entry * 100;
+        n.spellId = spell;
+        n.aim = target ? CastAim::Unit : CastAim::Area;
+        n.targetGuid = target;
+        n.end = end;
+        n.timed = timed;
+        if (*by)
+        {
+            n.by.name = by;
+            n.by.role = "dps";
+            n.by.cls = "rogue";
+            n.by.spell = "Kick";
+            n.by.how = "interrupt";
+        }
+        return n;
+    };
+    Check(CastIsTimed(1500, false) && CastIsTimed(0, true) && !CastIsTimed(0, false), "casts with a cast time and channels are timed, instants are not");
+
+    // a death marks the casts that could have killed the member
+    std::vector<CastNote> notes;
+    notes.push_back(note(CastKind::Start, 1000, 7, 11));
+    notes.push_back(note(CastKind::Done, 2500, 7, 11, 55));
+    notes.push_back(note(CastKind::Done, 20000, 8, 22, 0));
+    MarkCastsBeforeDeath(notes, 55, 9000);
+    Check(!notes[1].preDeath, "a cast at the member that is older than the window is not before the death");
+    MarkCastsBeforeDeath(notes, 55, 5500);
+    Check(notes[1].preDeath && !notes[0].preDeath, "a completed cast at the member within the window is before its death, a start never");
+    MarkCastsBeforeDeath(notes, 66, 22000);
+    Check(notes[2].preDeath, "an area cast counts for any member's death");
+    CastNote cone = note(CastKind::Done, 1000, 9, 33, 77);  // a cone aimed at the tank, killing another member
+    cone.aim = CastAim::Area;
+    std::vector<CastNote> coneNotes{cone};
+    MarkCastsBeforeDeath(coneNotes, 88, 2000);
+    Check(coneNotes[0].preDeath, "a cone aimed at the tank that kills another member is not missed");
+    CastNote heal = note(CastKind::Done, 1000, 9, 34, 0);
+    heal.harmful = false;
+    CastNote self = note(CastKind::Done, 1000, 9, 35, 0);
+    self.aim = CastAim::Self;
+    std::vector<CastNote> harmless{heal, self};
+    MarkCastsBeforeDeath(harmless, 88, 2000);
+    Check(!harmless[0].preDeath && !harmless[1].preDeath, "a positive spell and a cast at the caster itself are not before a death");
+
+    // a channel that kills late is still marked, and a cut one only for as long as it worked
+    CastNote channel = note(CastKind::Done, 1000, 5, 50, 0);
+    channel.spanMs = 12000;
+    std::vector<CastNote> channels{channel};
+    MarkCastsBeforeDeath(channels, 1, 15000);
+    Check(channels[0].preDeath, "a channel is marked for a death while it works and shortly after");
+    CastBook cutBook;
+    CastPush(cutBook, channel);
+    CastNote cut = note(CastKind::Cut, 3000, 5, 50, 0, CastEnd::Other);
+    CastPushCut(cutBook, cut);
+    Check(cutBook.notes[1].spanMs == 2000 && cutBook.notes.size() == 3 && cutBook.notes[0].kind == CastKind::Start, "a cut channel learns how long it worked");
+    MarkCastsBeforeDeath(cutBook.notes, 1, 8000);
+    Check(!cutBook.notes[1].preDeath, "a death long after a cut channel is not marked");
+    MarkCastsBeforeDeath(cutBook.notes, 1, 7000);
+    Check(cutBook.notes[1].preDeath, "a death shortly after a cut channel is");
+    Check(CastCancelRoleFor(true, kSpellStateCasting) == CastCancelRole::Cut &&
+              CastCancelRoleFor(false, kSpellStatePreparing) == CastCancelRole::Abort &&
+              CastCancelRoleFor(true, kSpellStatePreparing) == CastCancelRole::Abort &&
+              CastCancelRoleFor(false, kSpellStateDelayed) == CastCancelRole::Ignore &&
+              CastCancelRoleFor(false, kSpellStateCasting) == CastCancelRole::Ignore,
+          "a channel in progress is cut, a cast bar is aborted, a projectile in flight is not a cancel");
+
+    // an interrupt is credited only to the cast it hit, inside its own window
+    CastBook one, two;  // two instances; the same unit guid in both
+    CastBy kick;
+    kick.name = "Rogue";
+    kick.cls = "rogue";
+    kick.spell = "Kick";
+    kick.how = "interrupt";
+    CastNoteKick(one, 1000, 4242, kick);
+    CastBy got;
+    Check(!CastClaimKick(two, 1010, 4242, got), "an interrupt in one instance does not credit a cancel of the same guid in another");
+    Check(CastClaimKick(one, 1050, 4242, got) && got == kick, "the cancel inside the window takes the interrupt");
+    Check(!CastClaimKick(one, 1060, 4242, got), "an interrupt is credited once");
+    CastNoteKick(one, 2000, 4242, kick);  // a kick that failed its check, missed or came late
+    Check(!CastClaimKick(one, 2400, 4242, got), "a stale interrupt does not take a later cancel");
+    CastNoteKick(one, 3000, 4242, kick);
+    CastNoteKick(one, 3050, 4243, kick);
+    CastNoteKick(one, 3090, 4244, kick);
+    Check(CastClaimKick(one, 3100, 4242, got), "the records of other units stay");
+    CastNoteKick(one, 3500, 1, kick);
+    Check(one.kicks.size() == 1 && one.kicks[0].targetGuid == 1, "only expired records are dropped when a new one comes");
+    for (uint64_t i = 0; i < 40; ++i)
+        CastNoteKick(one, 3500, 100 + i, kick);
+    Check(one.kicks.size() == kCastKicksMax && one.droppedKicks > 0, "the records are bounded and the loss is counted");
+    CastNoteKick(two, 5000, 9, kick);
+    CastSpendKick(two, 9, kick);
+    Check(two.kicks.empty(), "an interrupt that went off has spent its record");
+
+    // the cause of a cancel: the death first
+    CastCancelFacts f;
+    f.casterDead = true;
+    f.kicked = true;
+    f.controlled = true;
+    Check(ClassifyCastCancel(f) == CastEnd::CasterDied, "a caster that died did not get interrupted");
+    f.casterDead = false;
+    Check(ClassifyCastCancel(f) == CastEnd::Interrupted, "an interrupt before a hold");
+    f.kicked = false;
+    Check(ClassifyCastCancel(f) == CastEnd::Controlled, "a member's hold");
+    f.controlled = false;
+    Check(ClassifyCastCancel(f) == CastEnd::Other && (f.bySelf = true, ClassifyCastCancel(f) == CastEnd::Self), "other, self");
+
+    // the rows: counts, no outcome, instants, the telling rows first
+    std::vector<CastNote> day;
+    day.push_back(note(CastKind::Start, 1000, 7, 11));
+    day.push_back(note(CastKind::Done, 2500, 7, 11, 55));
+    day.push_back(note(CastKind::Start, 3000, 7, 11));
+    day.push_back(note(CastKind::Cancel, 3050, 7, 11, 0, CastEnd::Interrupted, "Rogue"));
+    day.push_back(note(CastKind::Start, 4000, 7, 11));
+    day.push_back(note(CastKind::Cancel, 4050, 7, 11, 0, CastEnd::Interrupted, "Rogue"));
+    day.push_back(note(CastKind::Start, 5000, 7, 11));  // failed its last check: no hook
+    day.push_back(note(CastKind::Start, 6000, 50, 5));  // a channel
+    day.push_back(note(CastKind::Done, 6000, 50, 5));
+    day.push_back(note(CastKind::Cut, 7000, 50, 5, 0, CastEnd::Interrupted, "Mage"));
+    for (int i = 0; i < 6; ++i)
+        day.push_back(note(CastKind::Done, 8000 + i, 60, 6, 0, CastEnd::None, "", false));
+    day[1].preDeath = true;
+    CastSummary const sum = AggregateCasts(day);
+    Check(sum.total.started == 5 && sum.total.completed == 2 && sum.total.instant == 6 && sum.total.interrupted == 2 &&
+              sum.total.cut == 1 && sum.total.cutInterrupted == 1 && sum.total.noOutcome == 1 && sum.total.preDeath == 1,
+          "the totals add up: started = completed + interrupted + no outcome (a cut channel counts apart)");
+    Check(sum.rows.size() == 3 && sum.rows[0].casterEntry == 7 && sum.rows[0].started == 4 && sum.rows[0].noOutcome == 1 &&
+              sum.rows[0].by.size() == 1 && sum.rows[0].by[0].n == 2 && sum.rows[0].by[0].by.name == "Rogue",
+          "interrupts are counted by who made them and with what");
+    Check(sum.rows[1].casterEntry == 50 && sum.rows[1].cut == 1 && sum.rows[1].cutInterrupted == 1 && sum.rows[1].completed == 1 &&
+              sum.rows[1].noOutcome == 0,
+          "a cut channel is its own count and does not count twice");
+    Check(sum.rows[2].casterEntry == 60 && sum.rows[2].instant == 6 && sum.rows[2].started == 0, "instant casts are counted without a start");
+    std::vector<CastNote> many;
+    for (uint32_t i = 0; i < 40; ++i)
+        many.push_back(note(CastKind::Start, i, 100 + i, 1));
+    many.push_back(note(CastKind::Done, 50, 999, 1, 0));
+    many.back().preDeath = true;
+    CastSummary const big = AggregateCasts(many);
+    Check(big.rows.size() == kCastRowsMax && big.omitted == 41 - kCastRowsMax && big.rows[0].casterEntry == 999,
+          "the record is bounded, the row before a death comes first, the rest is counted");
+    CastBook full;
+    for (uint32_t i = 0; i < kCastNotesMax + 5; ++i)
+        CastPush(full, note(CastKind::Start, i, 1, 1));
+    Check(full.notes.size() == kCastNotesMax && full.dropped == 5 && CastInstanceKey(1, 2) != CastInstanceKey(2, 1),
+          "a book is bounded and tells how much it dropped; instance keys differ");
+
+    // every end has a start: a cast that began before the fight, and a failed cast of the same spell beside it
+    CastBook paired;
+    CastPush(paired, note(CastKind::Done, 1000, 7, 11));
+    CastPush(paired, note(CastKind::Start, 3000, 7, 11));
+    CastPush(paired, note(CastKind::Start, 6000, 7, 11));
+    Check(CastUnderWay(paired, paired.notes[0].casterGuid, 11), "the last start is under way");
+    CastPush(paired, note(CastKind::Done, 7500, 7, 11));
+    CastRow const pairedTotal = AggregateCasts(CastTakeFight(paired, 8000, 0)).total;
+    Check(pairedTotal.started == 3 && pairedTotal.completed == 2 && pairedTotal.noOutcome == 1 && paired.notes.empty(),
+          "a completion without a start brings its own and hides no failed cast");
+
+    // the cast that killed the last member: its caster is out of combat when the hook runs
+    CastBook wiped;
+    CastNote nova = note(CastKind::Done, 20000, 7, 33);
+    nova.timed = false;
+    Check(!CastEndsFight(wiped, nova, false) && CastEndsFight(wiped, nova, true), "a harmful cast at a player belongs to the fight, an idle one not");
+    CastPush(wiped, note(CastKind::Start, 10000, 7, 11));
+    Check(CastEndsFight(wiped, nova, false), "so does an area cast of a creature that fought a moment ago");
+    nova.harmful = false;
+    Check(!CastEndsFight(wiped, nova, false), "a buff after the fight does not");
+    CastNote begun = note(CastKind::Done, 12000, 7, 11);
+    begun.harmful = false;
+    Check(CastEndsFight(wiped, begun, false), "a cast whose start was noted does, whatever it is");
+
+    // taking a fight leaves the notes of an earlier one and drops the ones too old for any
+    CastBook twoFights;
+    CastPush(twoFights, note(CastKind::Start, 1000, 1, 1));
+    CastPush(twoFights, note(CastKind::Start, 400000, 1, 1));
+    CastPush(twoFights, note(CastKind::Start, 650000, 1, 1));
+    Check(CastTakeFight(twoFights, 651000, 640000).size() == 1 && twoFights.notes.size() == 1 && twoFights.notes[0].ts == 400000,
+          "a fight takes its own notes");
+    Check(LivenessRepeatEvent("enemy_casts") && !LivenessCountsEvent("enemy_casts"), "the record is no progress of the session");
+}
+
 void TestEvadingUnits()
 {
     // the verdict on a unit
@@ -7653,6 +7989,8 @@ int main()
     TestFallRescue();
     TestPartyTeam();
     TestDpsSpec();
+    TestPartySet();
+    TestBearPull();
     TestBossOutOfPackScan();
     TestQueueStart();
     TestSimPlayer();
@@ -7683,6 +8021,7 @@ int main()
     TestConeDodge();
     TestBossFightTelemetry();
     TestEvadingUnits();
+    TestEnemyCasts();
     TestLivenessMove();
     TestSkipAfterWipe();
     TestExtraPack();

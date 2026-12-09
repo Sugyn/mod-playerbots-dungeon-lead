@@ -412,6 +412,21 @@ AiPlayerbot.DungeonLead.HeroicRestSeconds = 20
 
 AiPlayerbot.DungeonLead.ConeDodge = 1
 
+#    AiPlayerbot.DungeonLead.EnemyCastTelemetry
+#        Description: Telemetry only: what the hostile creatures that fight a dungeon session's party cast, per
+#                      fight - casts with a cast time or a channel: started, completed, cancelled by an interrupt of
+#                      a party member (who, which role and class, with which spell), cancelled by a member's stun
+#                      or silence on the caster, cancelled otherwise, caster died, a channel cut short, begun and
+#                      without an outcome; casts without a cast time that went off; and the completed harmful casts
+#                      that came shortly before a member's death. One `enemy_casts` event is written when a fight
+#                      ends. The notes are kept per dungeon instance that has a session and dropped with it; a spell
+#                      outside such an instance costs a few cheap checks and no lock. No decision depends on it.
+#                      0 = off. Read at server start.
+#        Range:       0-1
+#        Default:     1
+
+AiPlayerbot.DungeonLead.EnemyCastTelemetry = 1
+
 #    AiPlayerbot.DungeonLead.BossStateFromInstance
 #        Description: 1 = a route boss that the instance's completed-encounter mask credits as done, with
 #                      nothing of it alive, counts as killed, so the party does not walk to and wait for
@@ -479,6 +494,33 @@ AiPlayerbot.DungeonLead.ValidationQueue = 0
 #        Default:     1
 
 AiPlayerbot.DungeonLead.ValidationDpsSpec = 1
+
+#    AiPlayerbot.DungeonLead.ValidationPartySet
+#        Description: Test tool: the parties a validation campaign rotates over. Empty = every run
+#                      has the one party the campaigns always had (warrior tank, priest healer,
+#                      warrior + mage + rogue). Otherwise a list of slots, separated by blanks or
+#                      commas, each a party number 1-5 or "a/b" (party b where it can be formed at
+#                      the dungeon's level, else party a):
+#                        1  warrior (prot), priest (holy); warrior (arms), mage, rogue
+#                        2  paladin (prot), shaman (resto); hunter, warlock, warrior (fury)
+#                        3  druid (bear), paladin (holy); druid (balance), rogue, priest (shadow)
+#                        4  warrior (prot), druid (resto); paladin (ret), shaman (enh), warrior (arms)
+#                        5  death knight (blood), shaman (resto); hunter, mage, death knight (unholy)
+#                      The party of a run follows from the run alone - its dungeon's place in the
+#                      campaign's list and its pass number - so ValidationRepeat 16 with "1 2 3 4"
+#                      gives each party four runs of every dungeon, whatever order the runs end in,
+#                      and a run that is tried again keeps its party. A party that cannot be formed
+#                      at the dungeon's level is left out of that dungeon's rotation (party 2 below
+#                      level 16, party 3 below 22, party 5 below 55), so "1 2 3 4" at level 19 has
+#                      three parties; "1 2 3 4/5" puts the death knights in the place of party 4
+#                      from level 55. Every tank has a ranged pull tool (a ranged weapon with ammunition,
+#                      Hand of Reckoning or Avenger's Shield, Faerie Fire (Feral), Death Grip);
+#                      a tank without one is not used. ValidationDpsSpec does not apply to a party of
+#                      the set: its seats name their specs. The party is in scenario_id (p1-p5) and
+#                      the party_id of the start and party_roster events. Read at server start.
+#        Default:     ""
+
+AiPlayerbot.DungeonLead.ValidationPartySet = ""
 
 #    AiPlayerbot.DungeonLead.ValidationSimPlayer
 #        Description: Test tool, never for a normal server. 1 = the first dps, 2 = the healer of each

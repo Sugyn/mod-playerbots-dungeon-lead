@@ -20,6 +20,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <deque>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -1275,7 +1276,7 @@ namespace DungeonLeadKernel
                event == "boss_state" || event == "boss_state_conflict" || event == "unit_evaded" ||
                event == "recovery_clock_restart" || event == "fight_opener" || event == "first_hit" ||
                event == "mark_hold" || event == "boss_open" || event == "boss_fight_sample" || event == "boss_phase" ||
-               event == "fall_rescue" || event == "rest_hold" || event == "cone_dodge";
+               event == "fall_rescue" || event == "rest_hold" || event == "cone_dodge" || event == "enemy_casts";
     }
     // Events that say nothing has moved on do not count as progress: diagnostics, position samples
     // and path decisions of a leader that stands (or re-paths) in place, the player's comings and
@@ -4045,6 +4046,44 @@ namespace DungeonLeadKernel
         }
     }
 
+    // A bear tank's ranged pull. mod-playerbots' druid pull casts Faerie Fire (Feral), or Growl where that is not
+    // learned yet, and both need a bear form, but its own step into the form ("dire bear form", learned at level
+    // 40) fails below 40 and is no use in the form: a bear that is not in its form when the order is given casts
+    // nothing, and the try ends at the controller's timeout. So before the ranged order a bear tank that is in
+    // neither bear form shifts into the best one it knows; the order follows when it is in the form. The wait is
+    // bounded: a shift that does not happen (no mana, mounted, silenced) is given up and the order goes out as it
+    // did before, after kPullFormWaitMs.
+    enum class BearForm : uint8_t { None, Bear, Dire };
+
+    inline BearForm BestBearForm(bool knowsDire, bool knowsBear)
+    {
+        return knowsDire ? BearForm::Dire : knowsBear ? BearForm::Bear : BearForm::None;
+    }
+
+    enum class PullFormStep : uint8_t
+    {
+        Order,  // give the ranged order now
+        Shift,  // shift into the bear form (again) and give the order once it is there
+    };
+
+    constexpr uint32_t kPullFormWaitMs = 4000;
+
+    inline PullFormStep DecidePullForm(bool bearTank, bool inBearForm, bool knowsAForm, uint32_t msWaited,
+                                       uint32_t waitMaxMs)
+    {
+        if (!bearTank || inBearForm || !knowsAForm)
+            return PullFormStep::Order;
+        return msWaited >= waitMaxMs ? PullFormStep::Order : PullFormStep::Shift;
+    }
+
+    // A bear tank that has not learned Faerie Fire (Feral) (level 18) has no ranged pull: Growl is all it has,
+    // and a bear of that level runs in and fights. The attack order is its pull - unless the row names a stand
+    // spot, where an attack order is no pull and a ranged one is the only way to open.
+    inline bool BearPullsByAttack(bool bearTank, bool knowsFaerieFireFeral, bool rowHasStand)
+    {
+        return bearTank && !knowsFaerieFireFeral && !rowHasStand;
+    }
+
     // How long a pull waits for the party standing still before the party's spread is a regroup
     // recovery, instead of the leader walking on toward the pack into proximity aggro with the
     // party still unready.
@@ -6802,6 +6841,189 @@ namespace DungeonLeadKernel
         }
     }
 
+    // ---- Validation party set (test tool) ---------------------------------------------------
+    // The parties a validation campaign can send in. Party 0 is the one every campaign used before
+    // the set existed (warrior tank, priest healer, warrior + mage + rogue, specs by the rules above);
+    // parties 1-5 are the set: every seat names its class and the premade spec index of
+    // Playerbots.PremadeSpec*.<class>.<index> (a hunter, mage, rogue or warlock keeps the randomizer's
+    // spec: every spec of those classes deals damage).
+    //
+    //   P1 warrior (prot) | priest (holy)     | warrior (arms), mage, rogue
+    //   P2 paladin (prot) | shaman (resto)    | hunter, warlock, warrior (fury)
+    //   P3 druid (bear)   | paladin (holy)    | druid (balance), rogue, priest (shadow)
+    //   P4 warrior (prot) | druid (resto)     | paladin (ret), shaman (enh), warrior (arms)
+    //   P5 death knight (blood) | shaman (resto) | hunter, mage, death knight (unholy)
+    enum class SeatRole : uint8_t { Tank, Healer, Dps };
+
+    struct PartySeat
+    {
+        SeatRole role;
+        uint8_t classId;  // SharedDefines.h class id
+        int specNo;       // premade spec index, kKeepSpec: the randomizer's spec
+    };
+
+    constexpr int kPartyLegacy = 0;
+    constexpr int kPartyMax = 5;
+
+    inline std::vector<PartySeat> PartySeats(int party)
+    {
+        constexpr uint8_t warrior = 1, paladin = 2, hunter = 3, rogue = 4, priest = 5, dk = 6, shaman = 7, mage = 8,
+                          warlock = 9, druid = 11;
+        constexpr SeatRole T = SeatRole::Tank, H = SeatRole::Healer, D = SeatRole::Dps;
+        switch (party)
+        {
+            case 1:
+                return {{T, warrior, 2}, {H, priest, 1}, {D, warrior, 0}, {D, mage, kKeepSpec}, {D, rogue, kKeepSpec}};
+            case 2:
+                return {{T, paladin, 1}, {H, shaman, 2}, {D, hunter, kKeepSpec}, {D, warlock, kKeepSpec}, {D, warrior, 1}};
+            case 3:
+                return {{T, druid, 1}, {H, paladin, 0}, {D, druid, 0}, {D, rogue, kKeepSpec}, {D, priest, 2}};
+            case 4:
+                return {{T, warrior, 2}, {H, druid, 2}, {D, paladin, 2}, {D, shaman, 1}, {D, warrior, 0}};
+            case 5:
+                return {{T, dk, 0}, {H, shaman, 2}, {D, hunter, kKeepSpec}, {D, mage, kKeepSpec}, {D, dk, 2}};
+            default:
+                return {};
+        }
+    }
+
+    // The lowest level a party can be formed at: a seat's spec or pull tool does not exist below it.
+    // P2: a Protection paladin has Righteous Fury and Hand of Reckoning from 16. P3: the bear is learned
+    // at 10, and 16 is the lowest level a dungeon of the campaigns is run at; below level 20 there is no
+    // cat form and a Feral druid is a bear for mod-playerbots, at 20 and 21 the talents are set so that
+    // Thick Hide keeps it one (BearTalentLink), from 22 the premade build has it. P5: death knights
+    // start at 55.
+    constexpr uint32_t kPartyMinLevel[kPartyMax + 1] = {0, 0, 16, 16, 0, 55};
+
+    inline bool PartyUsableAt(int party, uint32_t level)
+    {
+        return party >= 0 && party <= kPartyMax && level >= kPartyMinLevel[party];
+    }
+
+    // "P1".."P5" for telemetry; empty for the legacy party.
+    inline std::string PartyName(int party)
+    {
+        return party >= 1 && party <= kPartyMax ? "P" + std::to_string(party) : std::string();
+    }
+
+    // party_id of a run's records: P1-P5, "legacy" for a campaign that has a party set when none of its slots
+    // could be formed at the dungeon's level (the single party was sent in), empty for a campaign without a set.
+    inline std::string PartyId(int party, bool setNamed)
+    {
+        return party >= 1 && party <= kPartyMax ? PartyName(party) : setNamed ? std::string("legacy") : std::string();
+    }
+
+    // scenario_id's profile part: the legacy party keeps its name, so a campaign without a party set
+    // reads as before.
+    inline std::string PartyProfile(int party)
+    {
+        if (party < 1 || party > kPartyMax)
+            return "bot5-wtank-phealer-wmr-dps-lfg-target-level";
+        return "p" + std::to_string(party) + "-bot5-lfg-target-level";
+    }
+
+    // The party number in a scenario_id's profile ("p2-bot5-..." -> 2), 0 for any other profile.
+    inline int PartyOfProfile(std::string_view profile)
+    {
+        if (profile.size() >= 3 && profile[0] == 'p' && profile[1] >= '1' && profile[1] <= char('0' + kPartyMax) &&
+            profile[2] == '-')
+            return profile[1] - '0';
+        return 0;
+    }
+
+    // ValidationPartySet: the slots of the rotation, e.g. "1 2 3 4/5" - a slot is a party, or "a/b": party
+    // b where b can be formed at the dungeon's level, else a. Numbers 1-5, separated by blanks or
+    // commas; an entry that is none of these is not a slot (`bad` counts them).
+    struct PartySlot
+    {
+        int party;        // 1-5
+        int replacement;  // 0 = none, else 1-5
+    };
+
+    inline std::vector<PartySlot> ParsePartySet(std::string_view text, uint32_t* bad = nullptr)
+    {
+        std::vector<PartySlot> slots;
+        uint32_t invalid = 0;
+        size_t i = 0;
+        while (i < text.size())
+        {
+            while (i < text.size() && (text[i] == ' ' || text[i] == ',' || text[i] == '\t'))
+                ++i;
+            size_t const start = i;
+            while (i < text.size() && text[i] != ' ' && text[i] != ',' && text[i] != '\t')
+                ++i;
+            std::string_view const tok = text.substr(start, i - start);
+            if (tok.empty())
+                continue;
+            auto const digit = [](char c) { return c >= '1' && c <= char('0' + kPartyMax); };
+            if (tok.size() == 1 && digit(tok[0]))
+                slots.push_back({tok[0] - '0', 0});
+            else if (tok.size() == 3 && digit(tok[0]) && tok[1] == '/' && digit(tok[2]) && tok[0] != tok[2])
+                slots.push_back({tok[0] - '0', tok[2] - '0'});
+            else
+                ++invalid;
+        }
+        if (bad)
+            *bad = invalid;
+        return slots;
+    }
+
+    // The party of one run: the slots that can be formed at `level` (a slot "a/b" is b when b can be,
+    // else a), taken in turn by the run's pass number, shifted by the dungeon's place in the
+    // campaign's list so the first runs of a campaign do not all send the same party. The party is a
+    // function of the run (dungeon, pass) alone: no order in which runs end, and no retry, moves it,
+    // and over passes 1..4n of a dungeon with n usable slots every slot has exactly 4 runs. 0 = no slot
+    // can be formed at that level (the caller uses the legacy party).
+    inline int PartyForRun(std::vector<PartySlot> const& slots, uint32_t level, uint32_t pass, uint32_t dungeonIndex)
+    {
+        std::vector<int> usable;
+        for (PartySlot const& s : slots)
+        {
+            int const party = s.replacement && PartyUsableAt(s.replacement, level) ? s.replacement
+                              : PartyUsableAt(s.party, level)                      ? s.party
+                                                                                   : 0;
+            if (party)
+                usable.push_back(party);
+        }
+        if (usable.empty())
+            return 0;
+        uint32_t const turn = (pass ? pass - 1 : 0) + dungeonIndex;
+        return usable[turn % usable.size()];
+    }
+
+    // Whether a bot whose spec points are mostly in `tab` already has the seat's spec, so the spec is
+    // not set again (and the gear for it not made again). The bear and the cat share the Feral tab:
+    // the bear needs to be one (DruidBears), the other seats to be a tank (PlayerbotAI::IsTank with bySpec).
+    inline bool SeatSpecMet(uint8_t classId, int specNo, int tab, bool tanking)
+    {
+        if (specNo < 0)
+            return true;
+        if (classId == 11 && specNo == 1)  // druid bear
+            return tab == 1 && tanking;
+        return tab == specNo;
+    }
+
+    // Whether mod-playerbots makes a Feral druid a bear (AiFactory::AddDefaultCombatStrategies): it plays the cat
+    // when it knows Cat Form (level 20) and has not got Thick Hide 3/3 (aura 16931), the bear otherwise.
+    inline bool DruidBears(bool knowsCatForm, bool hasThickHide)
+    {
+        return !knowsCatForm || hasThickHide;
+    }
+
+    // Thick Hide 3/3 (Feral tab, row 1, column 2, behind five points in the tab) comes at 13 talent points (level
+    // 22) in the premade bear build. At 20 and 21 (11 and 12 points) the build is set from this link instead:
+    // Ferocity 5, Feral Instinct 3, (Savage Fury 1 at 21), Thick Hide 3, in PlayerbotAIConfig::
+    // ParseTempTalentsOrder's order, the Feral tab sorted by row and column (Ferocity, Feral Aggression, Feral
+    // Instinct, Savage Fury, Thick Hide, ...). Empty where the premade build does it.
+    inline std::string BearTalentLink(uint32_t level)
+    {
+        if (level == 20)
+            return "-50303";
+        if (level == 21)
+            return "-50313";
+        return std::string();
+    }
+
     // A damage dealer that is ready: neither a tank nor a healer by its spec.
     inline bool DpsSpecReady(bool tanking, bool healing)
     {
@@ -7235,6 +7457,378 @@ namespace DungeonLeadKernel
         memo.tickMs = tickMs;
         memo.verdict = verdict;
     }
+
+    // ---------------------------------------------------------------------------------------
+    // What the enemies cast in a fight
+    // ---------------------------------------------------------------------------------------
+    // The casts of the hostile creatures that fight a dungeon session's party are noted by the core's spell hooks, in
+    // one small book per instance that has a session: a cast with a cast time (or a channel) when it begins, when it
+    // completes (the spell goes off, a channel starts), and when it is cancelled before that; a channel when it is cut
+    // short; a cast without a cast time only when it goes off. The cancel of a cast is credited to a member's interrupt
+    // (who, with which spell) when that interrupt was cast at the unit a moment before, to a member's stun or silence
+    // that is on the caster, or to nothing in particular; the caster's death comes first. The notes of a fight are
+    // written as one `enemy_casts` event when it ends, with the completed casts shortly before a member's death marked.
+    enum class CastKind : uint8_t { Start, Done, Cancel, Cut };
+    enum class CastEnd : uint8_t { None, Interrupted, Controlled, Other, Self, CasterDied };
+    // Whom a cast can hit: anyone near (an area, a cone, no unit target), a named unit, or the caster itself.
+    enum class CastAim : uint8_t { Area, Unit, Self };
+
+    constexpr uint32_t kCastNotesMax = 1024;          // per instance; the oldest go first
+    constexpr uint32_t kCastKicksMax = 16;            // interrupt spells seen and not yet matched, per instance
+    constexpr uint32_t kCastNoteMaxAgeMs = 600000;    // notes of a fight that nobody wrote down
+    constexpr uint32_t kCastInterruptMatchMs = 100;   // the interrupt's effect cancels the cast inside the interrupt's own cast
+    constexpr uint32_t kCastBeforeDeathMs = 4500;     // a completed cast this close before a death is "before a death"
+    constexpr uint32_t kCastChannelSpanMaxMs = 30000;
+    constexpr uint32_t kCastFoughtMs = 15000;         // a caster with a note this recent was fighting a moment ago
+    constexpr uint32_t kCastRowsMax = 12;
+    constexpr uint32_t kCastSlots = 128;              // instances with a session that are looked at at the same time
+
+    // The core's Spell states, as the cancel hook sees them (the state the spell was in when it was cancelled).
+    constexpr uint32_t kSpellStatePreparing = 1;  // the cast bar
+    constexpr uint32_t kSpellStateCasting = 2;    // a channel in progress
+    constexpr uint32_t kSpellStateDelayed = 5;    // gone off, the projectile is in flight
+
+    // A member (or its pet) that interrupted or held a caster.
+    struct CastBy
+    {
+        std::string name;
+        std::string role;
+        std::string cls;
+        std::string spell;
+        std::string how;  // "interrupt" or "control"
+        bool operator==(CastBy const& o) const
+        {
+            return name == o.name && role == o.role && cls == o.cls && spell == o.spell && how == o.how;
+        }
+    };
+
+    struct CastNote
+    {
+        uint32_t ts = 0;
+        CastKind kind = CastKind::Start;
+        CastEnd end = CastEnd::None;
+        uint32_t casterEntry = 0;
+        uint64_t casterGuid = 0;
+        uint32_t spellId = 0;
+        CastAim aim = CastAim::Area;
+        uint64_t targetGuid = 0;  // the explicit unit target, for CastAim::Unit
+        bool timed = true;        // a cast time or a channel (a note with a start), not an instant cast
+        bool harmful = true;      // a positive spell cannot kill a member
+        uint32_t spanMs = 0;      // a channel: how long it works (the planned length, then the real one when cut)
+        CastBy by;                // the interrupter or holder, for Interrupted and Controlled
+        bool preDeath = false;
+    };
+
+    struct CastKick
+    {
+        uint32_t ts = 0;
+        uint64_t targetGuid = 0;
+        CastBy by;
+    };
+
+    struct CastBook
+    {
+        std::deque<CastNote> notes;
+        std::vector<CastKick> kicks;
+        uint32_t dropped = 0;       // notes lost to the bound
+        uint32_t droppedKicks = 0;  // interrupt spells lost to the bound
+    };
+
+    inline uint64_t CastInstanceKey(uint32_t mapId, uint32_t instanceId) { return (uint64_t(mapId) << 32) | instanceId; }
+
+    // The caster's last note of this spell is a start: the cast is under way.
+    inline bool CastUnderWay(CastBook const& book, uint64_t caster, uint32_t spellId)
+    {
+        for (auto it = book.notes.rbegin(); it != book.notes.rend(); ++it)
+            if (it->casterGuid == caster && it->spellId == spellId)
+                return it->kind == CastKind::Start;
+        return false;
+    }
+
+    // A cast that went off while its caster is alive and no longer in combat: the core clears the combat flag with the
+    // death of the last member, before the spell's own hook runs. It belongs to the fight when its start was noted, or
+    // when it is harmful and was aimed at a player or its caster has a note of the last seconds.
+    inline bool CastEndsFight(CastBook const& book, CastNote const& n, bool atPlayer)
+    {
+        if (n.timed && CastUnderWay(book, n.casterGuid, n.spellId))
+            return true;
+        if (!n.harmful)
+            return false;
+        if (atPlayer)
+            return true;
+        for (auto it = book.notes.rbegin(); it != book.notes.rend() && n.ts - it->ts <= kCastFoughtMs; ++it)
+            if (it->casterGuid == n.casterGuid)
+                return true;
+        return false;
+    }
+
+    inline void CastPushRaw(CastBook& book, CastNote const& n)
+    {
+        if (book.notes.size() >= kCastNotesMax)
+        {
+            book.notes.pop_front();
+            ++book.dropped;
+        }
+        book.notes.push_back(n);
+    }
+
+    // The end of a cast whose start is not in the book (it began before the creature was in combat, or the start went
+    // with the fight before) brings its start with it, so every end has one.
+    inline void CastPush(CastBook& book, CastNote const& n)
+    {
+        if (n.timed && (n.kind == CastKind::Done || n.kind == CastKind::Cancel) && !CastUnderWay(book, n.casterGuid, n.spellId))
+        {
+            CastNote start = n;
+            start.kind = CastKind::Start;
+            start.end = CastEnd::None;
+            start.by = {};
+            CastPushRaw(book, start);
+        }
+        CastPushRaw(book, n);
+    }
+
+    // Takes the notes of the fight that began at `fightStartTs` (0 = all) from the book; notes too old for any fight go.
+    inline std::vector<CastNote> CastTakeFight(CastBook& book, uint32_t now, uint32_t fightStartTs)
+    {
+        std::vector<CastNote> taken;
+        std::deque<CastNote> rest;
+        for (CastNote& n : book.notes)
+        {
+            if (int32_t(now - n.ts) > int32_t(kCastNoteMaxAgeMs))
+                continue;
+            if (!fightStartTs || int32_t(n.ts - fightStartTs) >= -3000)
+                taken.push_back(std::move(n));
+            else
+                rest.push_back(std::move(n));
+        }
+        book.notes.swap(rest);
+        return taken;
+    }
+
+    // An interrupt spell of a member is about to be cast at `target`. Expired records go, fresh ones of other casters
+    // stay; when the book is full the new record is dropped (and counted).
+    inline void CastNoteKick(CastBook& book, uint32_t now, uint64_t target, CastBy const& by)
+    {
+        book.kicks.erase(std::remove_if(book.kicks.begin(), book.kicks.end(),
+                                        [&](CastKick const& k) { return now - k.ts > kCastInterruptMatchMs || k.targetGuid == target; }),
+                         book.kicks.end());
+        if (book.kicks.size() >= kCastKicksMax)
+        {
+            ++book.droppedKicks;
+            return;
+        }
+        book.kicks.push_back({now, target, by});
+    }
+
+    // A cast of `target` was cancelled: the interrupt aimed at it within the match window, taken from the book.
+    inline bool CastClaimKick(CastBook& book, uint32_t now, uint64_t target, CastBy& out)
+    {
+        for (auto it = book.kicks.begin(); it != book.kicks.end(); ++it)
+            if (it->targetGuid == target)
+            {
+                bool const fresh = now - it->ts <= kCastInterruptMatchMs;
+                if (fresh)
+                    out = it->by;
+                book.kicks.erase(it);
+                return fresh;
+            }
+        return false;
+    }
+
+    // The interrupt spell finished its own cast: whatever it cancelled is cancelled by now, the record is spent.
+    inline void CastSpendKick(CastBook& book, uint64_t target, CastBy const& by)
+    {
+        book.kicks.erase(std::remove_if(book.kicks.begin(), book.kicks.end(),
+                                        [&](CastKick const& k) { return k.targetGuid == target && k.by == by; }),
+                         book.kicks.end());
+    }
+
+    struct CastCancelFacts
+    {
+        bool casterDead = false;
+        bool kicked = false;      // a member's interrupt aimed at it a moment before
+        bool controlled = false;  // a member's stun or silence is on it
+        bool bySelf = false;
+    };
+
+    inline CastEnd ClassifyCastCancel(CastCancelFacts const& f)
+    {
+        if (f.casterDead)
+            return CastEnd::CasterDied;
+        if (f.kicked)
+            return CastEnd::Interrupted;
+        if (f.controlled)
+            return CastEnd::Controlled;
+        return f.bySelf ? CastEnd::Self : CastEnd::Other;
+    }
+
+    // What a cancel is, by the state the spell was in: the cast bar cancelled (a cast that does not complete), a
+    // channel cut short (it counted as completed when it began), or a spell that had gone off already (a projectile
+    // in flight; nothing to count again).
+    enum class CastCancelRole : uint8_t { Ignore, Abort, Cut };
+
+    inline CastCancelRole CastCancelRoleFor(bool channeled, uint32_t spellState)
+    {
+        if (spellState == kSpellStatePreparing)
+            return CastCancelRole::Abort;
+        if (spellState == kSpellStateCasting && channeled)
+            return CastCancelRole::Cut;
+        return CastCancelRole::Ignore;
+    }
+
+    // A channel was cut: the cut is noted and the channel's own note learns how long it really worked.
+    inline void CastPushCut(CastBook& book, CastNote const& cut)
+    {
+        for (auto it = book.notes.rbegin(); it != book.notes.rend(); ++it)
+            if (it->kind == CastKind::Done && it->casterGuid == cut.casterGuid && it->spellId == cut.spellId && it->spanMs)
+            {
+                it->spanMs = std::min<uint32_t>(it->spanMs, cut.ts - it->ts);
+                break;
+            }
+        CastPush(book, cut);
+    }
+
+    // A member died at `deathTs`: the completed harmful casts that could have killed it are marked - aimed at it or
+    // at nobody in particular (an area, a cone: whoever it was aimed at), not at the caster itself - from
+    // kCastBeforeDeathMs before the death, a channel until that long after it ended.
+    template <typename Notes>
+    inline void MarkCastsBeforeDeath(Notes& notes, uint64_t memberGuid, uint32_t deathTs)
+    {
+        for (CastNote& n : notes)
+        {
+            if (n.kind != CastKind::Done || n.preDeath || !n.harmful || n.aim == CastAim::Self)
+                continue;
+            if (n.aim == CastAim::Unit && n.targetGuid != memberGuid)
+                continue;
+            int32_t const since = int32_t(deathTs - n.ts);
+            if (since >= 0 && uint32_t(since) <= n.spanMs + kCastBeforeDeathMs)
+                n.preDeath = true;
+        }
+    }
+
+    struct CastByCount
+    {
+        CastBy by;
+        uint32_t n = 0;
+    };
+
+    struct CastRow
+    {
+        uint32_t casterEntry = 0;
+        uint32_t spellId = 0;
+        uint32_t started = 0;       // casts with a cast time or a channel that began
+        uint32_t completed = 0;     // ... that went off (a channel: began)
+        uint32_t instant = 0;       // casts without a cast time that went off
+        uint32_t interrupted = 0;
+        uint32_t controlled = 0;
+        uint32_t other = 0;
+        uint32_t self = 0;
+        uint32_t died = 0;
+        uint32_t cut = 0;           // channels cut short
+        uint32_t cutInterrupted = 0;
+        uint32_t cutControlled = 0;
+        uint32_t noOutcome = 0;     // began and neither went off nor was cancelled: failed its last check, or still on
+        uint32_t preDeath = 0;
+        std::vector<CastByCount> by;  // who interrupted or held, with what
+    };
+
+    struct CastSummary
+    {
+        std::vector<CastRow> rows;  // the kCastRowsMax most telling
+        uint32_t omitted = 0;       // rows left out
+        CastRow total;
+    };
+
+    inline void CastCredit(CastRow& r, CastBy const& by)
+    {
+        auto b = std::find_if(r.by.begin(), r.by.end(), [&](CastByCount const& e) { return e.by == by; });
+        if (b == r.by.end())
+            r.by.push_back({by, 1});
+        else
+            ++b->n;
+    }
+
+    inline CastSummary AggregateCasts(std::vector<CastNote> const& notes)
+    {
+        std::vector<CastRow> all;
+        CastSummary out;
+        auto const add = [](CastRow& r, CastNote const& n)
+        {
+            switch (n.kind)
+            {
+                case CastKind::Start:
+                    ++r.started;
+                    break;
+                case CastKind::Done:
+                    ++(n.timed ? r.completed : r.instant);
+                    r.preDeath += n.preDeath;
+                    break;
+                case CastKind::Cancel:
+                case CastKind::Cut:
+                {
+                    bool const cut = n.kind == CastKind::Cut;
+                    r.cut += cut;
+                    switch (n.end)
+                    {
+                        case CastEnd::Interrupted:
+                            ++(cut ? r.cutInterrupted : r.interrupted);
+                            CastCredit(r, n.by);
+                            break;
+                        case CastEnd::Controlled:
+                            ++(cut ? r.cutControlled : r.controlled);
+                            CastCredit(r, n.by);
+                            break;
+                        case CastEnd::Other:      r.other += !cut; break;
+                        case CastEnd::Self:       r.self += !cut; break;
+                        case CastEnd::CasterDied: r.died += !cut; break;
+                        case CastEnd::None:       break;
+                    }
+                    break;
+                }
+            }
+        };
+        for (CastNote const& n : notes)
+        {
+            auto it = std::find_if(all.begin(), all.end(),
+                                   [&](CastRow const& r) { return r.casterEntry == n.casterEntry && r.spellId == n.spellId; });
+            if (it == all.end())
+            {
+                all.push_back({});
+                it = all.end() - 1;
+                it->casterEntry = n.casterEntry;
+                it->spellId = n.spellId;
+            }
+            add(*it, n);
+            add(out.total, n);
+        }
+        auto const settle = [](CastRow& r)
+        {
+            uint32_t const ended = r.completed + r.interrupted + r.controlled + r.other + r.self + r.died;
+            r.noOutcome = r.started > ended ? r.started - ended : 0;
+        };
+        for (CastRow& r : all)
+            settle(r);
+        settle(out.total);
+        // the telling rows first: a cast before a death, an interrupt or a cut; then the busy ones
+        auto const telling = [](CastRow const& r) { return r.preDeath || r.interrupted || r.cutInterrupted || r.controlled || r.cutControlled; };
+        std::stable_sort(all.begin(), all.end(), [&](CastRow const& a, CastRow const& b)
+                         {
+                             if (telling(a) != telling(b))
+                                 return telling(a);
+                             uint32_t const wa = a.started + a.instant, wb = b.started + b.instant;
+                             return wa != wb ? wa > wb : a.completed > b.completed;
+                         });
+        if (all.size() > kCastRowsMax)
+        {
+            out.omitted = uint32_t(all.size() - kCastRowsMax);
+            all.resize(kCastRowsMax);
+        }
+        out.rows = std::move(all);
+        return out;
+    }
+
+    // What is noted with a start: a cast that takes time, or a channel. Anything else is noted when it goes off.
+    inline bool CastIsTimed(int32_t castTimeMs, bool channeled) { return castTimeMs > 0 || channeled; }
 }
 
 #endif

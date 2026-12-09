@@ -142,6 +142,13 @@ class TextTest(unittest.TestCase):
         text = flat(results_table.render([summary([run("1", profile="p-one")], validation_profile="p-one")]))
         self.assertIn("the party `p-one`", text)
 
+    def test_a_party_set_is_described(self):
+        s = summary([run("r1", profile="bot5-party-set-lfg-target-level", party="P2")],
+                    validation_profile="bot5-party-set-lfg-target-level")
+        text = flat(results_table.render([s]))
+        self.assertIn("from a set of parties that take turns", text)
+        self.assertNotIn("the party `bot5-party-set", text)
+
     def test_parallelism_of_several_campaigns(self):
         s = summary([run("1")])
         s["campaigns"].append(dict(s["campaigns"][0], campaign_id="camp-y", parallelism=10))
