@@ -1183,7 +1183,11 @@ its spawn state already (used by a player, or saved so) makes the step done at o
 leader does not use the object while it is not selectable (the world ignores such a use without a
 word): it waits, bounded by `EventWaitSeconds`, and the step fails through the objective retry
 rounds when the object never becomes usable or never changes. `tools/validate_routes.py` allows the
-token on `use` rows only. A `talk` step whose NPC is dead is settled at once instead of waited out:
+token on `use` rows only. A `use` step at a ritual
+object (an altar the user channels at for five seconds) keeps the leader standing until the channel has run its time, and
+uses the object again, a few times at most, when the channel was broken off (`DecideRitualUse`). The step sets no
+checkpoint: after a wipe the altar is used again, because what it woke sleeps again. That holds until the next confirmed
+step, so the row of what the altar wakes follows it directly, without a path anchor in between. A `talk` step whose NPC is dead is settled at once instead of waited out:
 skipped when the NPC is hostile to the party (the route lists the NPCs of both factions, and only
 the party's own can be talked to), done when what the talk is for is already in the world, failed
 through the objective retry rounds when the party's own NPC is dead for good; only an NPC that is not

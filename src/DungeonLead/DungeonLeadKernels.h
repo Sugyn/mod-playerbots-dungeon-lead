@@ -12041,6 +12041,50 @@ namespace DungeonLeadKernel
         return objectSeen && !stateReady;
     }
 
+    // ---- a use step at a ritual object (an altar) ----
+    //
+    // Using a summoning ritual object starts a channel on the user, and the object acts only if the
+    // user is still channeling five seconds later. A step takes the use as the start: the leader
+    // stands until the channel has run its time, and uses the object again when it was broken off.
+    constexpr uint32_t kRitualChannelMs = 4700;     // the core acts 5 s after the last use: a channel gone before this was broken
+    constexpr uint32_t kRitualDoneMs = 5500;        // the effect has happened by then
+    constexpr uint32_t kRitualHeldEnoughMs = 4000;  // seen channeling this late: it ran its time, also when a fight followed
+    constexpr uint32_t kRitualLookGapMs = 4000;     // looks at a channeling bot are up to three seconds apart
+    constexpr uint32_t kRitualAttemptsMax = 5;
+    constexpr uint32_t kRitualWaitMaxMs = 15000;    // a use not judged by then no longer keeps the stall watch off
+
+    enum class RitualUse : uint8_t
+    {
+        Hold,
+        Done,
+        Retry,
+        Fail,
+    };
+
+    struct RitualUseFacts
+    {
+        bool channeling = false;
+        bool started = false;      // the channel was seen at all after the last use
+        bool fightSince = false;   // a fight has begun since that use
+        uint32_t sinceUseMs = 0;
+        uint32_t heldMs = 0;       // from that use to the last look that saw the channel
+        uint32_t goneMs = 0;       // from that use to the first look that did not see it any more
+        uint32_t attempts = 0;
+    };
+
+    // The last look that saw the channel can be well before its end. Gone at a look before the core can have acted, it was
+    // broken off. Gone later, it ran its time when it was seen just before and no fight began in between. In doubt the altar
+    // is used once more, which costs seconds: also when what it woke attacked before the next look.
+    inline RitualUse DecideRitualUse(RitualUseFacts const& f)
+    {
+        bool const seenLate = f.heldMs >= kRitualHeldEnoughMs;
+        bool const quiet = !f.fightSince && f.goneMs - f.heldMs <= kRitualLookGapMs;
+        bool const ranOut = f.started && f.goneMs >= kRitualChannelMs && (seenLate || quiet);
+        if (f.channeling || ranOut)
+            return f.sinceUseMs >= kRitualDoneMs ? RitualUse::Done : RitualUse::Hold;
+        return f.attempts >= kRitualAttemptsMax ? RitualUse::Fail : RitualUse::Retry;
+    }
+
     // ---------------------------------------------------------------------------------------
     // Interaction / gating (DungeonInteractionController)
     // ---------------------------------------------------------------------------------------

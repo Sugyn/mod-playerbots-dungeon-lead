@@ -386,8 +386,10 @@ struct DungeonLeadState
     float talkNpcX = 0.f, talkNpcY = 0.f;
     uint32 talkNpcStillSince = 0;
     bool talkGoneTold = false;  // the talk step's wait for an NPC that is not alive was reported
-    uint8 useAttempts = 0;  // a chest use step: attempts made, and when the last one was
+    uint8 useAttempts = 0;  // a use step at a chest or a ritual object: attempts made, and when the last one was
     uint32 useAttemptTs = 0;
+    uint32 ritualSeenTs = 0;  // a ritual use step: when the user was last seen channeling at the object
+    uint32 ritualGoneTs = 0;  // ... and when it was first seen not channeling any more
     uint32 talkGoneAtSpotMs = 0;  // time at the spot of a talk NPC that is not there (DungeonLeadKernel::kTalkMissingMaxMs)
     uint32 talkGoneLastTs = 0;
     bool talkSeen = false;  // the step's NPC was found in this round, and where (talkSeenX/Y/Z)
@@ -944,6 +946,7 @@ struct DungeonLeadState
         talkSeen = false;
         useAttempts = 0;
         useAttemptTs = 0;
+        ritualSeenTs = ritualGoneTs = 0;
         interactionIssued = false;
         interactionAskedPlayer = false;
         pullNoSightSince = pullPatrolSince = pullStopSince = 0;
