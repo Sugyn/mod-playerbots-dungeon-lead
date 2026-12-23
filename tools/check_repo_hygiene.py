@@ -9,7 +9,7 @@ Scans every file tracked by git (gzip files decompressed) for content that must 
                      ids (H1, H7) in comments
   dated comments     a YYYY-MM-DD date in a code comment under src/, tests/ or tools/
   attribution        tool attribution lines ("Generated with ...", a tool's Co-Authored-By)
-  changelog          CHANGELOG.md structure (Keep a Changelog, Added/Changed/Fixed/Removed only)
+  changelog          CHANGELOG.md structure (Keep a Changelog, Added/Changed/Fixed/Removed, plus Known issues)
 
   python3 tools/check_repo_hygiene.py [--list-files]
 """
@@ -30,12 +30,30 @@ OPERATIONAL = [
     ("home/root path", re.compile(r"(?<![\w.])/(?:home|root|Users)/[A-Za-z_][\w.-]*")),
     ("windows user path", re.compile(r"[A-Za-z]:\\Users\\", re.I)),
     ("vm/container id", re.compile(r"\b(?:VM|CT|vmid)\s?#?\d{3,4}\b")),
-    ("internal host", re.compile(r"\b(?:acore-clean|czprox|mgmt-station|prgadm|proxmox|pcbackup)\b", re.I)),
-    ("internal domain", re.compile(r"\b[\w-]+\.(?:hungryvessel\.com|local|lan|internal)\b", re.I)),
+    ("internal domain", re.compile(r"\b[\w-]+\.(?:local|lan|internal)\b", re.I)),
     ("ssh target", re.compile(r"\bssh\s+[\w.-]+@[\w.-]+")),
     ("run id", re.compile(r"(?<![\w.])\d{15,19}(?![\w.])")),
     ("campaign id", re.compile(r"\bverify-\d{8}-\d{4}-[0-9a-f]{7}\b")),
 ]
+
+
+def private_patterns():
+    """Names of the maintainers' own hosts and domains: one word per line in the untracked file
+    .git/info/hygiene-private (the path git gives for it in a worktree too). Absent in a fresh clone."""
+    out = subprocess.run(["git", "-C", str(ROOT), "rev-parse", "--git-path", "info/hygiene-private"],
+                         capture_output=True, text=True)
+    path = Path(out.stdout.strip()) if out.returncode == 0 else None
+    if path is not None and not path.is_absolute():
+        path = ROOT / path
+    if path is None or not path.is_file():
+        return []
+    words = [w.strip() for w in path.read_text().splitlines() if w.strip() and not w.startswith("#")]
+    if not words:
+        return []
+    return [("internal name", re.compile(r"\b(?:" + "|".join(re.escape(w) for w in words) + r")\b", re.I))]
+
+
+OPERATIONAL += private_patterns()
 TASK_IDS = re.compile(r"\b(?:DLN?|AUDIT)-\d{1,4}\b")
 ROUND_IDS = re.compile(r"\bH\d{1,2}\b")
 DATE = re.compile(r"\b20\d\d-[01]\d-[0-3]\d\b")
@@ -58,7 +76,7 @@ ALLOW = [
 
 CODE_DIRS = ("src/", "tests/", "tools/")
 CPP_EXT = (".cpp", ".h", ".hpp", ".cc")
-CHANGELOG_SECTIONS = {"Added", "Changed", "Fixed", "Removed"}
+CHANGELOG_SECTIONS = {"Added", "Changed", "Fixed", "Removed", "Known issues"}
 
 
 def tracked_files():
@@ -209,7 +227,7 @@ def check_changelog(src, findings):
             if version is None:
                 bad(no, "section before the first version")
             if name not in CHANGELOG_SECTIONS:
-                bad(no, f'section "{name}" (allowed: Added, Changed, Fixed, Removed)')
+                bad(no, f'section "{name}" (allowed: Added, Changed, Fixed, Removed, Known issues)')
             if name in seen_sections:
                 bad(no, f'section "{name}" twice in [{version}]')
             seen_sections.add(name)

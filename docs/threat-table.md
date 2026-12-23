@@ -2,8 +2,8 @@
 
 One row for every creature template entry (normal and heroic) of the creatures on the routes' maps: what the
 creature is, what crowd control works on it, what it casts, and how urgently the party should kill it. The
-module loads it when the server starts and only reads it. Nothing in the module acts on it yet; it is the input for the
-kill order and the crowd control plan.
+module loads it when the server starts and only reads it. With `AiPlayerbot.DungeonLead.ThreatTable` (default 2, every
+dungeon) it decides the crowd control plan, the kill order and the danger of an enemy cast; see "What the module does with it".
 
 Files:
 
@@ -16,7 +16,7 @@ Files:
 | `tools/gen_threat_table.py`, `tools/threat/` | the generator |
 | `src/DungeonLead/DungeonThreat.h` | the lookup (pure, tested in `tests/test_kernels.cpp`) |
 | `src/DungeonLead/DungeonThreatMgr.*` | loads the two tables once, when the server starts |
-| `data/threat_extra_entries.tsv` | entries that get a row though no spawn names them (script summons, swapped-in units), and entries that stay without one on purpose |
+| `data/threat_extra_entries.tsv` | entries that get a row though no spawn names them (script summons, swapped-in units), entries that stay without one on purpose, and entries that no route row may make a boss (`notboss`) |
 
 ## Why a SQL table
 
@@ -54,7 +54,9 @@ be made again after every load of the file.
 | `spell_sources` | where the spells came from, comma separated: `sai` (SmartAI rows), `tpl` (template spell columns), `cpp` (script source) |
 | `maps` | map ids the entry is used on |
 | `spawns` | number of spawns on those maps |
-| `ov_prio`, `ov_cc`, `ov_interrupt`, `notes` | what the override files said for the entry (empty where nothing) |
+| `ov_prio`, `ov_cc`, `ov_interrupt` | what the override files said for the entry (empty where nothing) |
+| `kick` | the must-kick list of the unit: the spell ids of its own mode that are worth an interrupt order, comma separated; `none` when the unit has a `kick=none` fact (nothing of it is ordered); empty when the unit has no list |
+| `notes` | generator notes (spells the client data does not know, scripts not found) |
 
 Crowd control kind bits: 0 sap, 1 polymorph, 2 hex, 3 shackle, 4 banish, 5 hibernate, 6 roots, 7 fear,
 8 trap, 9 seduce, 10 enslave, 11 repentance, 12 cyclone, 13 scare beast, 14 turn evil, 15 sap of the low ranks.
@@ -67,7 +69,9 @@ Flag bits: 0 heals others, 1 self heal, 2 crowd control on players, 3 big hit, 4
 18 crowd control worth spending only if nothing better is left (a strong melee elite).
 
 The second table, `playerbots_dungeon_threat_pack`, holds the plans: `kind` (`pack` or `boss`), `map_id`,
-`entries`, `kill_order` (first dies first), `cc_plan` (`entry:kind` list) and `interrupt` (spell ids).
+`entries`, `kill_order` (first dies first), `cc_plan` (`entry:kind` list), `interrupt` (spell ids), `min_units` (the plan
+applies to a group of at least that many living units, 0 = any) and `holds` (the crowd control holds the group needs, 0 to 2,
+-1 = the plan says nothing).
 A pack plan names the entries of one group; a boss plan names the boss, the adds in the order they die and
 the casts to stop.
 
@@ -98,7 +102,9 @@ the casts to stop.
 The generator needs a mysql client that can run SELECT statements on the world database, the DBC folder and
 the core's script folder; `--cache` keeps every answer so that a later run needs no database.
 Run `tools/gen_threat_table.py --help` for the options. It writes the TSV files and the SQL file together.
-`--check` only parses the override files and compares their names with the data. `--report` prints the rows
+`--check` only parses the override files and compares their names with the data. `--verify` builds the three files in a
+temporary folder and compares them byte for byte with the committed ones (exit status 1 on a difference); run it with the
+same options as for a real run after a change of an override file, of the generator or of the world data. `--report` prints the rows
 per class and dungeon. `--conflicts FILE` writes the places where an override fact and the database disagree.
 
 ## The rule of the priority class
@@ -173,8 +179,8 @@ are generated without it. A hint that is worth keeping becomes a fact in an over
 
 ```
 map    <map id>   <dungeon name>
-unit   <entry>    <name>   prio=0..5;cc=<kind>[,<kind>]|none;interrupt=<spell id>[,...];goes_for_healer=1;non_combat=1;weak=1   <note>
-pack   <entries>  <names>  kill=<entry>[,...];cc=<entry>:<kind>[,...]                                     <note>
+unit   <entry>    <name>   prio=0..5;cc=<kind>[,<kind>]|none;interrupt=<spell id>[,...];damage=<spell id>[,...];goes_for_healer=1;non_combat=1;weak=1;kick=<spell id>[,...]|none   <note>
+pack   <entries>  <names>  kill=<entry>[,...];cc=<entry>:<kind>[,...];min=<units>;holds=0..2               <note>
 boss   <entry>    <name>   interrupt=<spell id>[,...];adds_first=<entry>[,...];cc_adds=<entry>:<kind>[,...] <note>
 ```
 
@@ -188,6 +194,29 @@ is immune to is dropped, a healer without a heal spell is not a healer, an inter
 does not cast is kept but marked), and each case is written as a conflict. An `interrupt` list may name the spell
 id of either mode: a row keeps the ids it casts in its own mode.
 
+`kick=` is the must-kick list of a unit: the casts worth an interrupt order, usually one spell per unit, chosen in this
+order: a heal of others, then crowd control on the party (fear, polymorph, stun, charm, silence) and mana burn, then a big
+area hit, then a big single hit, then a summon. A cast is on the list only when a kick can answer it (a cast time of at
+least a second, a silence prevention type, a unit that is not immune to interrupt, silence and stun) and is not the cast of
+a weak unit. The ids of either mode may be named (a heroic id that the client data does not link to its normal id is in
+no row of the entry; it only has to be a spell). `kick=none` says that nothing of the unit is ordered (a unit immune to
+every way of stopping a cast, or a caster whose casts are left to the class AI). A unit with no `kick` fact has no list. The
+`interrupt=` list of a boss line is the boss's own kick list.
+
+`min=` and `holds=` on a pack line describe the crowd control need of a group (the entries of a plan are a set: a count
+is no part of it, so `min` keeps a plan from fitting a smaller group of the same units). `holds` is the number of holds the
+group gets, 0 to 2; without it the length of the `cc=` list counts (at most 2). `holds=0` is a group that never hurts the
+party however large it is. A group that no plan speaks for is judged by size alone, see "What the module does with it".
+
+`damage=` names casts that hit harder in play than their numbers say. The spell is listed with the letter `D` (big
+damage) in the row's `spells`, in the id of the row's own mode (an id of either mode may be named, as for
+`interrupt`), so the interrupts judge it as damage and not as a minor cast that is left alone while only one interrupt
+is ready. It changes no flag and no class of the unit, and `interrupt=` (dangerous) is the stronger fact. The kind of fact
+to use it for: a cast that, over many recorded fights, was completed shortly before a member's death far more often than
+the other casts were (the `before_death` count of the `enemy_casts` event per completed cast, read with the generator's
+telemetry input, at least some dozens of completed casts); the danger class the rule gives a cast does not tell how often
+it kills.
+
 ## Reading it in the module
 
 `DungeonThreat::Table::Find(entry)` returns the row or null. Helpers: `CcAllowed(row, kind)` (the planned
@@ -200,6 +229,47 @@ columns it reads are there, and holds them read only. A table that is changed in
 next restart. The tables are read into local copies and put in place only when the whole read is done, so a read
 that stops halfway leaves nothing half loaded; a table with no rows is reported with a warning in the log and
 every lookup then answers null.
+
+## What the module does with it
+
+The key `AiPlayerbot.DungeonLead.ThreatTable` (0 off, 1 heroic dungeons, 2 every dungeon) switches it. A unit is looked
+up by its normal entry, in a heroic dungeon the heroic row; a unit without a row, a server without the tables and the
+key at 0 leave the module's own rules in force, unit by unit.
+
+- Crowd control (`CcOpen`): a unit with a row is held only when the row calls it worth a hold (`cc_worth`, or `cc_worth_low`
+  as the second grade, or the pack plan names a hold for it), is not weak and not a boss, and only with a kind in its
+  `cc_mask`. The order is the pack plan's hold list, then the priority class (healer, controller or hard hitting caster,
+  unit that goes for the healer, ranged caster, strong melee); within a class the unit with the ranged flag first, then
+  the stronger caster; units without a row come after the first grade and before the second. The kind a pack plan names
+  is the member's first choice when it has it. Only the pulled unit and the skull are kept out of the hold (the cross may
+  be held, the cross then moves on); when no unit of the pack is worth a hold by the table, the module's own rule decides
+  again (the strong elites of the pack), still never a weak unit, a boss or a kind that does not work on the unit. The
+  hold list of a boss plan (`cc_adds`) counts for the adds of that boss like a pack plan's.
+- Kill order (`KillOrder`, target plan): weak units get the skull first, then the pack plan's kill list (the adds of a boss
+  plan, which die before the boss) and the rows' `order_key`; two units of one class are told apart by their distance,
+  never by a list place. A held unit is last. Units that run for help, totems and the units a route row names to kill
+  first still come before. Before a pull only the units that stand near the row's lead (the row's own pack) are ranked by
+  the table, and a pack plan has to fit that pack; the units of a neighbouring group come after them.
+- Interrupts: the letters of the cast's spell in the row of the casting unit decide how dangerous the cast is (heals,
+  crowd control on the party, silence and mana burn: dangerous; a big hit, an area, a knockback and a summon: damage; a
+  listed spell with none of them is left to the runtime judgement). The table never lowers a cast that the runtime
+  judgement of the spell's effects calls more dangerous. A spell in the unit's override interrupt list or in its boss plan's is
+  dangerous. A spell the table does not list is judged by its effects as before. While an enemy healer (by its row) fights
+  the party, a minor cast gets no backup, so that the second interrupt stays ready for the heal.
+- The must-kick list (`AiPlayerbot.DungeonLead.KickList`, 0 off, 1 heroic dungeons, 2 every dungeon): with the key on, an
+  interrupt order is made only for a cast whose spell id is in the casting unit's `kick` list or in its boss plan's
+  interrupt list (the order is then a must-stop: the shorter minimum time left, the cancelled own cast of a member, the
+  stun as the fallback). A unit with a list (`kick` ids, `kick=none`, or a boss plan list) gets no order for any other cast
+  of its own, and the class AI's interrupts are left free for it. A unit with no list, and a unit without a row, falls back
+  to the rule of danger 3 for the cast alone: dangerous (a heal, control of the party, silence, mana burn) and stoppable by
+  an interrupt or a silence (a stun-only cast is no order), a cast time of at least a second (a half second cast is over
+  before an answer lands), and the unit is not weak. The module's own judgement is unchanged where the key is 0.
+- The crowd control need (`AiPlayerbot.DungeonLead.CcNeed`, same values): with the key on, a pull's crowd control plan holds
+  only as many units as the group needs. The pack plan that fits the group (all its entries are present and at least
+  `min_units` units live) says it with `holds`, or the length of its `cc_plan`; a group no plan speaks for gets two holds
+  when it has five or more strong units (elite, not weak, not a boss), none when it has fewer (so none for three or four
+  units without a named plan, and none for one or two); a group with a boss keeps the boss plan.
+- The events `cc_open_plan`, `cc_open` and `interrupt` carry `src` (`table` or `rule`) and the priority class.
 
 ## Limits
 

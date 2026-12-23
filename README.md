@@ -5,27 +5,30 @@
 Dungeon Lead is a module for [AzerothCore](https://github.com/azerothcore/azerothcore-wotlk) (a free
 server for World of Warcraft 3.3.5a) and for
 [mod-playerbots](https://github.com/mod-playerbots/mod-playerbots) (a module that adds computer
-players, called bots). With it, a bot tank leads a five-player dungeon by itself: it walks from boss
-to boss along a route (a list of stops for each dungeon), pulls one group of enemies at a time, and
+players, called bots). With it, a bot tank leads a five-player dungeon by itself. It walks from boss
+to boss along a route (a list of stops for each dungeon). It pulls one group of enemies at a time. It
 waits for the healer and for you. You do not have to give any orders.
 
 **What you see in the game:**
 
 - The tank bot runs ahead and pulls enemies one group at a time.
-- Enemies get raid markers: skull on the main target, cross on the second, moon on one that
-  should be crowd controlled (put to sleep, turned into a sheep and so on).
-- The party stops and waits when you fall behind, when the healer needs mana, or when someone is dead.
+- Enemies get raid markers (small symbols above their heads): skull on the main target, cross on
+  the second, square on the third. Other symbols, such as the moon, mark an enemy that a bot puts out
+  of the fight for a while (put to sleep, turned into a sheep and so on). That is called crowd control.
+- The party stops and waits when you fall behind, when the healer or a damage dealer needs mana, or
+  when someone is dead.
 - The bots tell you what they do in party chat, with messages that start with "Dungeon lead:".
 
-The module only decides where the party goes and what it attacks; how each bot fights and heals is
-still done by mod-playerbots. By default, dead bots come back the way players do: a party member
-resurrects them, or they walk from the graveyard back to the party (a teleport is only the fallback).
-An owner can switch this off with `AiPlayerbot.DungeonLead.RunBackOnFoot`
-([docs/configuration.md](docs/configuration.md)).
+The module decides where the party goes, what it attacks, who puts which enemy out of the fight and who
+interrupts which enemy cast. How each bot fights and heals is still done by mod-playerbots. By default,
+dead bots come back the way players do: a party member resurrects them, or they walk from the graveyard
+back to the party (a teleport is only the fallback). An owner can switch this off with
+`AiPlayerbot.DungeonLead.RunBackOnFoot` ([docs/configuration.md](docs/configuration.md)).
 
 The module is in **alpha**: behaviour, chat commands and settings can still change between releases.
-**No run with a real player in the party has been made yet**, and the start from the dungeon finder
-has not been tried with a game client (see [Known limits](#known-limits)).
+The module has been played with a real player in the party in a game client, in several dungeons, with
+runs that were started by hand. A start from the dungeon finder with a real player in a game client has
+not been tried yet (see [Known limits](#known-limits)).
 
 ## Quick start
 
@@ -33,7 +36,7 @@ You need these four things first. Dungeon Lead does not install them.
 
 1. **AzerothCore, Playerbot branch:** the
    [mod-playerbots fork of AzerothCore](https://github.com/mod-playerbots/azerothcore-wotlk), branch
-   `Playerbot`. The normal AzerothCore does not work.
+   `Playerbot`. The normal AzerothCore does not work. Minimum revision: see [Requirements](#requirements).
 2. **mod-playerbots, working:** you can already add bots to your party and they follow you. Its
    [Installation Guide](https://github.com/mod-playerbots/mod-playerbots/wiki/Installation-Guide)
    covers Linux, Windows and Docker.
@@ -45,30 +48,37 @@ You need these four things first. Dungeon Lead does not install them.
 4. **The database `acore_playerbots`:** the extra database of mod-playerbots, which creates it when the
    worldserver starts. The module keeps its list of dungeon routes in a table inside it.
 
-Tested with (also the minimum):
+### Requirements
 
-| Component | Revision |
-|---|---|
-| AzerothCore ([mod-playerbots fork](https://github.com/mod-playerbots/azerothcore-wotlk), branch `Playerbot`) | `03fe795879c9` |
-| mod-playerbots | `b239315262c4` |
+| Component | Minimum and tested revision | Also builds with |
+|---|---|---|
+| AzerothCore ([mod-playerbots fork](https://github.com/mod-playerbots/azerothcore-wotlk), branch `Playerbot`) | `03fe795879c9` | `020e207d73eb` |
+| mod-playerbots | `b239315262c4` | `43b4ac648533` |
+
+Older revisions do not build. The module reads spell cooldowns through the core's spell history, and
+older cores do not have it. The module also builds with the revisions in the last column, but the
+test runs were made on the tested revisions only. Revisions newer than the last column are untested
+and may stop the module from building.
 
 To read your own revisions: the worldserver prints `AzerothCore rev. <revision>` at start (`server info`
-in the [console](#where-to-type-commands) shows it again); for mod-playerbots run
-`git -C modules/mod-playerbots log -1 --format=%h` (a ZIP download has no revision to read). Newer
-revisions are untested and may stop the module from building; then go back to the tested ones, which
-needs git checkouts, not ZIP downloads, and [build again](#install) (step 2). Run these in your
-AzerothCore folder:
+in the [console](#where-to-type-commands) shows it again). For mod-playerbots run
+`git -C modules/mod-playerbots log -1 --format=%h`. A ZIP download has no revision to read.
+
+To go to the tested revisions, run these in your AzerothCore folder, then [build again](#install)
+(step 2). This needs git checkouts, not ZIP downloads.
 
 ```
 git checkout 03fe795879c9b076116d7fcbc19499dfc871a48c
 git -C modules/mod-playerbots checkout b239315262c40ddb968ed6f14878aded345e908a
 ```
 
-Starting by hand, with a whisper to the tank bot, is the way that has been tried; the start from the
-dungeon finder is new and has not yet been tried with a game client. **Start with the hand start.** The
-shortest way to the first run, in order: [install the module](#install) (steps 1 to 4), [check the
-log](#how-to-check-that-the-module-is-loaded) for the three lines that show it is loaded, then
-[make a first party](#your-first-party) and [start by hand](#start-by-hand).
+### The shortest way to a first run
+
+Starting by hand, with a whisper to the tank bot, is the way that has been played with a real player in
+a game client. The start from the dungeon finder has not been tried that way yet. **Start with the hand
+start.** The shortest way to the first run, in order: [install the module](#install) (steps 1 to 5),
+[check the log](#how-to-check-that-the-module-is-loaded) for the three lines that show it is loaded,
+then [make a first party](#your-first-party) and [start by hand](#start-by-hand).
 
 ## How you play with it
 
@@ -83,17 +93,21 @@ of your own characters instead.) More: [Playerbot Commands](https://github.com/m
 
 The tank should be a tank class in a tank spec: a Protection warrior or paladin, a Blood death knight
 or a bear druid. Whisper a bot `talents` to see its spec, `talents spec list` for the spec names and
-`talents spec prot pve` to give a warrior or paladin the Protection spec. The test for the role is its
-answer to `startdungeon` (below): a bot that is not a tank says "I'm not a tank, but fine - leading
-anyway" and starts the run anyway, so whisper it `stopdungeon` before you try another bot
-([details](docs/playing.md#which-bot-is-the-tank)). A party without a healer still works.
+`talents spec prot pve` to give a warrior or paladin the Protection spec.
+
+The test for the role is the bot's answer to `startdungeon` (below). A bot that is not a tank says
+"I'm not a tank, but fine - leading anyway" and starts the run anyway. Whisper it `stopdungeon` before
+you try another bot ([details](docs/playing.md#which-bot-is-the-tank)). A party without a healer still
+works.
 
 A good first dungeon is Ragefire Chasm (Horde) or Deadmines (Alliance): both have the level "Verified"
 in [docs/dungeons.md](docs/dungeons.md). The dungeon finder lists them for levels 15 to 21 and 15 to
-25; the test parties were of that level, so check your bots' levels in the party frame. Walk in with
-the party and wait until all bots are inside. A GM account (an account with game master rights,
-[how to make one](docs/install.md#gm-account)) can raise levels and teleport (`.tele RagefireChasm`,
-`.tele TheDeadmines`); see [docs/playing.md](docs/playing.md#getting-the-party-to-the-right-level).
+25. The test parties were of that level, so check your bots' levels in the party frame.
+
+Walk in with the party and wait until all bots are inside. A GM account (an account with game master
+rights, [how to make one](docs/install.md#gm-account)) can raise levels and teleport
+(`.tele RagefireChasm`, `.tele TheDeadmines`); see
+[docs/playing.md](docs/playing.md#getting-the-party-to-the-right-level).
 
 ### Start by hand
 
@@ -114,29 +128,38 @@ All commands are whispered to the bot that leads:
 | `startdungeon debug` | turns detailed notes on or off ([Debugging](#debugging-and-reporting-a-bug)) |
 | `stopdungeon` | the run ends and everyone gets their old leader, formation and behaviour back |
 
-Only the party leader can start a run (or the bot itself, if it already leads the party), and only inside a
-five-player dungeon. If you
-leave the dungeon, the run stops.
+Only the party leader can start a run (or the bot itself, if it already leads the party). A run can
+only start inside a five-player dungeon. If you leave the dungeon, the run stops.
 
 ### Start from the dungeon finder
 
 The dungeon finder is the game's tool for joining a group for a dungeon. This start is **off by
-default and new**. To turn it on, set `AiPlayerbot.DungeonLead.QueueAutoStart` to `1` and restart
-([Configuration](#configuration)). Then join the dungeon finder as a player; mod-playerbots fills the
-group with bots, and when the bot tank is in the dungeon with you it takes the lead and starts the route
-by itself (a real player who is the tank leads instead). At the end the lead goes back to you and the
-bots leave once the dungeon finder reports the dungeon finished
-([details](docs/playing.md#starting-from-the-dungeon-finder)).
+default**, because it has **not been tried yet with a real player in a game client**. To use it, set
+`AiPlayerbot.DungeonLead.QueueAutoStart` to `1` and restart ([Configuration](#configuration)).
+
+Join the dungeon finder as a player. mod-playerbots fills the group with bots. When the bot tank is in
+the dungeon with you, it takes the lead and starts the route by itself. If a real player is the tank,
+that player leads instead. At the end the lead goes back to you. The bots leave once the dungeon finder
+reports the dungeon finished ([details](docs/playing.md#starting-from-the-dungeon-finder)).
+
+With `QueueAutoStart` at `0` (the default) you start by hand.
+
+If you queue alone, mod-playerbots' own settings decide whether you get bots. This module can fill the
+other four seats itself: see `QueueFill` in [docs/configuration.md](docs/configuration.md). It is off by
+default.
 
 ### What you see during a run
 
-The tank puts a star on itself and a skull, a cross and a moon on enemies. The party waits when you
-fall behind, when the healer needs mana, or when someone is dead. A wipe is counted when the leading
-tank dies: dead bots come back and the run goes on from the last group that was cleared; if you
-died, you run back yourself and the party waits. Out of mana? Type `oom` in party chat and the party
-holds until you are ready or type `ready`
-([details](docs/playing.md#asking-the-party-to-wait)). The run is given up when the wipes pass three
-(at the fourth), by default. The tank says how it ends, in party chat:
+The tank puts a star on itself. It puts a skull, a cross and a square on enemies, in the order the party
+kills them. Other symbols mark an enemy that a bot holds with crowd control.
+
+The party waits when you fall behind, when the healer or a damage dealer needs mana, or when someone is
+dead. A wipe is counted when the leading tank dies. Dead bots come back and the run goes on from the
+last group that was cleared. If you died, you run back yourself and the party waits.
+
+Out of mana? Type `oom` in party chat and the party holds until you are ready or type `ready`
+([details](docs/playing.md#asking-the-party-to-wait)). By default the run is given up when the wipes
+pass three (at the fourth). The tank says how it ends, in party chat:
 
 - "Dungeon lead: route complete": it reached the end of the route.
 - "Dungeon lead: route PARTIAL (... stop(s) skipped ...)": it reached the end, but a required stop was
@@ -151,14 +174,27 @@ yourself, whisper `stopdungeon` to the tank, or leave the dungeon.
 
 ## What the bots do for you
 
-- **Walk the route**, boss by boss. Stops the way on depends on (bosses, doors, events) are never
-  skipped quietly; optional extra groups of enemies are skipped when they do not work out, and the tank
-  says so. It pulls one group at a time, from a distance where possible, and holds the fight there.
-- **Mark targets** (skull, cross, moon). The crowd control itself is done by the bots' own class
-  behaviour and does not always land.
-- **Wait** for you, for the healer's mana, for the dead, for eating and drinking; after a wipe, dead
-  bots are resurrected or walk back and the run goes on.
-- **Open doors and run events**: by hand, with a key that a bot carries, or with a lever. Some keys only
+- **Walk the route**, boss by boss. Stops that the way on depends on (bosses, doors, events) are never
+  skipped quietly. Optional extra groups of enemies are skipped when they do not work out, and the tank
+  says so.
+- **Pull one group at a time**, from a safe spot or from a distance where possible. The others wait
+  until the enemies have reached the tank. Before a pull the tank counts what would join the fight, and
+  waits for a patrol or steps back.
+- **Plan crowd control.** Before a bigger pull the tank picks which bot puts which enemy out of the
+  fight (sheep, shackle, sleep, banish and others) and marks it. The others leave marked enemies alone.
+  A spell can still fail, so not every try lands.
+- **Kill in order:** skull first, then cross, then square.
+- **Interrupt** dangerous enemy casts, such as heals, by naming one bot for each cast.
+- **Protect the healer.** The tank taunts an enemy that attacks the healer.
+- **Keep fights tidy.** Pets do not start fights. Enemies that run for help are finished before they
+  reach it. Bots do not make enemies run in fear.
+- **Wait:** for you, for the healer's and the damage dealers' mana, and for the dead. In heroic
+  dungeons the party also rests after a fight until it is healed. A run with you in it starts with a
+  short pause so the bots can buff. After a wipe, dead bots are resurrected or walk back and the run
+  goes on.
+- **Step out of some boss attacks**, for example Ingvar's Smash in Utgarde Keep.
+- **Keep bots from drowning.** The party does not swim after you when you go into the water.
+- **Open doors and run events:** by hand, with a key that a bot carries, or with a lever. Some keys only
   a real player can use; the tank tells you then.
 
 ## Install and upgrade
@@ -232,7 +268,21 @@ Linux and Windows: `USER` and the password are those of your database, in the li
 another computer add `-h HOST -P PORT`. A wrong login ends with `Access denied`. `mysql` must be
 installed ([more](docs/install.md#database-login)).
 
-**4. Start the worldserver again.** The route table is read at start. Docker:
+**4. Load the threat table (recommended).** The threat table says, for each creature of the route
+dungeons, what it casts, what crowd control works on it and which casts must be interrupted. The module
+uses it by default (`AiPlayerbot.DungeonLead.ThreatTable`); without it the module falls back to its own
+simpler rules. Load it the same way as the route table, with the file `playerbots_dungeon_threat.sql`
+in place of `playerbots_dungeon_route.sql`. For example, on Linux:
+
+```
+mysql -u USER -p acore_playerbots < modules/mod-dungeon-lead/sql/playerbots_dungeon_threat.sql
+```
+
+For Docker and Windows, take the commands of step 3 and change the file name. The file creates its two
+tables again each time, so it is safe to load it again.
+More: [docs/threat-table.md](docs/threat-table.md).
+
+**5. Start the worldserver again.** The tables are read at start. Docker:
 `docker restart ac-worldserver`. Then [check the log](#how-to-check-that-the-module-is-loaded).
 
 ### Upgrade
@@ -245,28 +295,47 @@ installed ([more](docs/install.md#database-login)).
 2. Update the module: `git -C modules/mod-dungeon-lead pull`, or delete the folder and unpack the new
    ZIP in its place.
 3. Read the entries of [CHANGELOG.md](CHANGELOG.md) newer than your old version. Settings and commands
-   can change in alpha; new settings are listed there.
-4. Build again (install step 2) and load the route table again (step 3): the file always holds the
-   complete table, so this is the safe upgrade. Then start the worldserver (Docker:
-   `docker restart ac-worldserver`).
+   can change in alpha; new settings are listed there. Version 0.21.0-alpha needs a newer AzerothCore
+   and mod-playerbots than earlier versions: check [Requirements](#requirements) first.
+4. Build again (install step 2). Load the route table again (step 3) and the threat table again
+   (step 4): the files always hold the complete tables, so this is the safe upgrade. The columns of the
+   threat table changed in 0.21.0-alpha. With an old table the module writes an error to the log and
+   runs without it. Then start the worldserver (Docker: `docker restart ac-worldserver`).
 
 ## Configuration
 
 You do not have to configure anything. These settings are the ones owners change most. This module
 keeps the prefix `AiPlayerbot.DungeonLead.` on purpose, in the file as well: type it exactly.
 
-- `AiPlayerbot.DungeonLead.QueueAutoStart` (default `0`, `0` or `1`): `1` turns on the start from the
-  dungeon finder.
+- `AiPlayerbot.DungeonLead.QueueAutoStart` (default `0`, `0` or `1`): `1` lets a dungeon-finder group
+  with a real player start the module's run on its own. `0` turns this off; you can still start by hand.
+- `AiPlayerbot.DungeonLead.QueueFill` (default `0`, `0` or `1`): `1` turns on the solo fill (see below).
+  It needs `QueueAutoStart` = `1` and the account in `QueueFillAccounts`.
 - `AiPlayerbot.DungeonLead.Leash` (default `60`, 10 to 300): yards you may fall behind before the party
   waits.
-- `AiPlayerbot.DungeonLead.HealerManaPct` (default `20`, 0 to 100): below this healer mana percentage,
+- `AiPlayerbot.DungeonLead.HealerManaPct` (default `85`, 0 to 100): below this healer mana percentage,
   the party waits.
+- `AiPlayerbot.DungeonLead.DpsManaPct` (default `50`, 0 to 100): the same for a damage dealer that uses
+  mana; the bot is told to drink. `0` turns this wait off.
+- `AiPlayerbot.DungeonLead.PlayerHealerManaPct` (default `50`, 0 to 100): the same as the healer line
+  for a healer who is a real player; the party waits while he is below it or sits with a drink.
+- `AiPlayerbot.DungeonLead.StartBuffSeconds` (default `20`, 0 to 120): seconds of waiting at the start
+  of a run with a real player, so the bots can buff. `0` = no pause.
+- `AiPlayerbot.DungeonLead.HeroicRestSeconds` (default `20`, 0 to 120): the longest rest after a fight
+  in a heroic dungeon while someone is hurt. `0` = no rest.
 - `AiPlayerbot.DungeonLead.SkipOptional` (default `0`, `0` or `1`): `1` skips optional groups of enemies
   (never bosses, required groups, doors or events), so runs are shorter.
 - `AiPlayerbot.DungeonLead.MaxWipesPerRun` (default `3`, 0 to 20): the run is given up when its wipes
   exceed this; `0` means no limit.
 - `AiPlayerbot.DungeonLead.DebugDefault` (default `0`, `0` or `1`): `1` writes the detailed notes for
   bug reports from the start of every run.
+
+**Solo fill (`QueueFill`).** If you queue alone for a dungeon that has a route, you can get the other
+four seats from bots. Turn on `QueueFill`, put your account id in `QueueFillAccounts` (for example
+`101`), set `QueueAutoStart` to `1` and restart. The bots are the characters of mod-playerbots'
+AddClass accounts (the accounts that have `account_type` 2 in the table `playerbots_account_type`). They
+join the dungeon finder with the roles you lack. While your queue waits, the fill keeps random bots out
+of the finder for that dungeon. It is off by default.
 
 **How to set them.** Use a file named `mod-dungeon-lead.conf` in the folder `modules` inside the
 config folder ([where](docs/install.md#words-and-places)). The build puts an example,
@@ -277,12 +346,14 @@ already, with its default. Search for the line that starts with the setting name
 with `#`) and change its value, for example `AiPlayerbot.DungeonLead.QueueAutoStart = 1`. Do not add a
 second header or a second line for a setting. Restart the worldserver; its start-up log then lists
 `mod-dungeon-lead.conf` under "Using modules configuration:". A value outside its range is written to
-`Playerbots.log` and replaced by an allowed value.
+`Playerbots.log` and replaced by an allowed value. A setting that is a switch (`0` or `1`) is read as
+on or off.
 
 Docker, if the file is not read: look in `env/dist/etc/modules` on the host, copy the `.dist` file
 there if it is missing and restart `ac-worldserver`; or use the environment variable
 `AC_AI_PLAYERBOT_DUNGEON_LEAD_QUEUE_AUTO_START=1` ([how](docs/install.md#docker-azerothcores-own-docker-setup)).
-All settings: [docs/configuration.md](docs/configuration.md).
+All settings for server owners: [docs/configuration.md](docs/configuration.md). Settings for test
+servers: [docs/testing.md](docs/testing.md).
 
 ## Troubleshooting
 
@@ -341,9 +412,11 @@ the `ac-client-data-init` container ran (`docker ps -a`), and otherwise ask Azer
 
 ### The tank does not lead by itself after I queue
 
-- `AiPlayerbot.DungeonLead.QueueAutoStart` is `0`, the default. Set it to `1` and restart.
-- A real player in the group is the tank (then that player leads), or the group has no bot tank
-  (filling the queue with bots is done by mod-playerbots).
+- `AiPlayerbot.DungeonLead.QueueAutoStart` is `0`, which is the default. Set it to `1` and restart.
+- A real player in the group is the tank (then that player leads), or the group has no bot tank.
+  Filling the queue with bots is done by mod-playerbots.
+- You are alone in the queue and the group has no bots. Turn on `QueueFill` and list your account in
+  `QueueFillAccounts` (see [Configuration](#configuration)), or fill the group yourself.
 - The dungeon has no route: the party gets "no route for this dungeon - the party plays it the usual
   way". [docs/dungeons.md](docs/dungeons.md) shows which dungeons have a route.
 - A fight is on, or the bot tank is not in the dungeon yet: the module waits and starts afterwards.
@@ -352,41 +425,40 @@ the `ac-client-data-init` container ran (`docker ps -a`), and otherwise ask Azer
 
 ## Dungeon status
 
-The table comes from test runs with parties of bots only, no human in the group, and is made by a tool
-from the run results ([docs/dungeons.md](docs/dungeons.md) lists every dungeon and what is known about
-it). A result below 100% means that some runs ended early.
+The table comes from test runs with parties of bots only, no human in the group. A tool makes it from
+the run results ([docs/dungeons.md](docs/dungeons.md) lists every dungeon and what is known about it).
+A result below 100% means that some runs ended early.
+
+What the tests show, in short: 187 of the 192 runs below reached the end of the route. All five
+others were with the druid tank party (P3): four ended after the party wiped too often, one ended in
+Deadmines because the party waited too long to recover after a fight. In earlier tests, the changes
+of this module made only a small difference to the results. Crowd control lands mostly in the party
+with a mage and a rogue (P1); the other parties have fewer ways to crowd control a target.
 
 <!-- results:begin -->
 <!-- Generated by tools/results_table.py from campaign summaries; do not edit by hand. -->
 
-Bot-only test parties: five bots of one faction (warrior tank, priest healer, and a warrior, a mage
-and a rogue for damage) at the level of the dungeon finder entry of the dungeon. Recorded on
-AzerothCore `45aabaa60`, mod-playerbots `86d1a19c7` and Dungeon Lead 0.20.0-alpha. Up to 50 parties
-ran at the same time.
+Bot-only test parties: five bots of one faction at the level of the dungeon finder entry of the
+dungeon, from a set of parties that take turns over the runs of a dungeon (P1 warrior and priest
+with warrior, mage and rogue; P2 paladin and shaman with hunter, warlock and warrior; P3 druid and
+paladin with druid, rogue and priest; P4 warrior and druid with paladin, shaman and warrior).
+Recorded on AzerothCore `03fe79587`, mod-playerbots `b23931526` and Dungeon Lead 0.21.0-alpha. Up to
+40 parties ran at the same time.
 
 | Dungeon | Runs started | Full route | Full / started | Minutes (median) | Wipes / run | Deaths / run | Crowd control landed |
 |---|---|---|---|---|---|---|---|
-| Azjol-Nerub | 10 | 0 | 0% | 22.4 | 2.60 | 15.50 | - |
-| Blood Furnace | 10 | 10 | 100% | 32.7 | 0.10 | 5.90 | 61% |
-| Deadmines | 10 | 10 | 100% | 32.6 | 0.30 | 0.90 | 54% |
-| Drak'Tharon Keep | 10 | 6 | 60% | 27.3 | 2.80 | 12.50 | 41% |
-| Hellfire Ramparts | 10 | 10 | 100% | 19.1 | 0.30 | 1.80 | 43% |
-| Mana-Tombs | 10 | 8 | 80% | 42.8 | 2.00 | 15.40 | 48% |
-| Ragefire Chasm | 10 | 10 | 100% | 21.7 | 0.20 | 2.20 | 64% |
-| Razorfen Downs | 10 | 10 | 100% | 26.6 | 0.30 | 2.30 | 73% |
-| Razorfen Kraul | 10 | 10 | 100% | 47.7 | 1.20 | 4.70 | 59% |
-| Scarlet Monastery - Armory | 9 | 9 | 100% | 14.4 | 0.00 | 0.33 | 62% |
-| Scarlet Monastery - Cathedral | 10 | 8 | 80% | 18.3 | 0.80 | 3.70 | 52% |
-| Scarlet Monastery - Graveyard | 10 | 10 | 100% | 9.6 | 0.00 | 0.20 | 56% |
-| Scarlet Monastery - Library | 10 | 10 | 100% | 16.6 | 0.20 | 2.50 | 64% |
-| Shadowfang Keep | 10 | 10 | 100% | 32.4 | 0.70 | 4.30 | 67% |
-| Slave Pens | 10 | 10 | 100% | 32.4 | 0.80 | 5.60 | 49% |
-| Stormwind Stockade | 10 | 10 | 100% | 12.5 | 0.30 | 1.30 | 63% |
-| The Nexus | 10 | 10 | 100% | 52.4 | 0.90 | 8.60 | 59% |
-| Underbog | 10 | 10 | 100% | 28.5 | 1.10 | 6.30 | 46% |
-| Utgarde Keep | 10 | 4 | 40% | 51.7 | 3.40 | 17.80 | 71% |
-| Wailing Caverns | 10 | 9 | 90% | 32.4 | 0.10 | 2.10 | 58% |
-| Zul'Farrak | 10 | 10 | 100% | 42.4 | 0.40 | 3.20 | 58% |
+| Deadmines | 16 | 15 | 94% | 42.7 | 0.31 | 1.56 | 15% |
+| Ragefire Chasm | 16 | 16 | 100% | 24.1 | 0.31 | 1.81 | 19% |
+| Razorfen Downs | 16 | 16 | 100% | 33.6 | 0.00 | 0.25 | 19% |
+| Razorfen Kraul | 16 | 14 | 88% | 53.0 | 1.25 | 4.31 | 15% |
+| Scarlet Monastery - Armory | 16 | 16 | 100% | 17.2 | 0.00 | 0.19 | 17% |
+| Scarlet Monastery - Cathedral | 16 | 14 | 88% | 20.5 | 1.12 | 4.44 | 9% |
+| Scarlet Monastery - Graveyard | 16 | 16 | 100% | 15.2 | 0.00 | 0.00 | 7% |
+| Scarlet Monastery - Library | 16 | 16 | 100% | 16.5 | 0.06 | 0.94 | 16% |
+| Shadowfang Keep | 16 | 16 | 100% | 40.0 | 0.25 | 0.75 | 40% |
+| Stormwind Stockade | 16 | 16 | 100% | 18.1 | 0.44 | 1.69 | 12% |
+| Wailing Caverns | 16 | 16 | 100% | 52.4 | 0.12 | 0.19 | 30% |
+| Zul'Farrak | 16 | 16 | 100% | 46.3 | 0.00 | 0.12 | 8% |
 
 Runs started counts every run, also one whose result is unknown. Full route: the party reached the
 end of the route with every boss and required step done (for a dungeon whose route leaves out parts,
@@ -400,10 +472,12 @@ Reflection; in The Oculus the route ends after the first boss. Only some dungeon
 
 ### Known limits
 
-- The start from the dungeon finder has not been tried with a game client yet; it was tested with a
-  simulated player in parties of bots. Whether a queued player gets bots at all depends on
-  mod-playerbots' own dungeon-finder behaviour, which this module neither controls nor changes.
-- No run with a real player in the party has been made yet; all results come from bot-only parties.
+- The module has been played with a real player in the party in a game client, in several dungeons,
+  with runs that were started by hand. A start from the dungeon finder with a real player in a game
+  client has not been tried yet. It was tested with a simulated player in parties of bots.
+- Whether a queued player gets bots at all depends on mod-playerbots' own dungeon-finder behaviour,
+  which this module neither controls nor changes (except the optional `QueueFill`).
+- The results table comes from bot-only parties, not from runs with a real player.
 - Elevators, escorts and vehicle sections are not run; such dungeons end their route early. A full
   clear takes a while (see the table).
 
@@ -436,7 +510,7 @@ account. Reports without the notes below cannot be acted on. Questions go to
    100 rows before the problem into the form, and attach the whole filtered file if you can.
 4. **Fill in the form:** what happened, the dungeon, the rows above, the part of `DungeonLeadDebug.log`
    around the problem, the Dungeon Lead version (the top dated entry of `CHANGELOG.md`), and the
-   AzerothCore and mod-playerbots revisions you run ([how to read them](#quick-start)).
+   AzerothCore and mod-playerbots revisions you run ([how to read them](#requirements)).
 
 **If the module did not load, did not answer, or the dungeon finder start did nothing,** no files were
 written. File the report anyway: write "no files" in the fields for the rows and the notes, and paste

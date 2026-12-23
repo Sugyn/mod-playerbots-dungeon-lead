@@ -22,6 +22,7 @@ Thanks for helping. This document describes how changes reach `main`.
 bash tools/run_tests.sh            # kernel tests (g++) and replay tests
 python3 tools/validate_routes.py   # route data
 python3 tools/check_route_sql.py   # route CSV == route SQL, SQL files in transaction form
+python3 tools/check_route_doors.py # no route segment crosses a closed door that nothing opens
 python3 tools/check_repo_hygiene.py
 ```
 

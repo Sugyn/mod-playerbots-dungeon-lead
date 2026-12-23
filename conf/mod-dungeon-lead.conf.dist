@@ -1,23 +1,12 @@
 [worldserver]
 
 ########################################
-# DUNGEON LEAD SETTINGS
+# WALKING AND WAITING
 ########################################
 #
-#    AiPlayerbot.DungeonLead.HealerManaPct
-#        Description: Below this healer mana %, the leader holds position instead of pulling/walking on.
-#        Range:       0-100
-#        Default:     20
-
-AiPlayerbot.DungeonLead.HealerManaPct = 20
-
-#    AiPlayerbot.DungeonLead.Leash
-#        Description: Yards from the real player before the leader stops and waits.
-#        Range:       10-300
-#        Default:     60
-
-AiPlayerbot.DungeonLead.Leash = 60
-
+# How the party walks the route and when it waits for you, for the healer's and the damage dealers'
+# mana, and for the dead. Doors and events are here too.
+#
 #    AiPlayerbot.DungeonLead.ArriveDistance
 #        Description: Yards counted as "arrived" at a route step.
 #        Range:       1-30
@@ -34,35 +23,190 @@ AiPlayerbot.DungeonLead.ArriveDistance = 8
 
 AiPlayerbot.DungeonLead.StuckSeconds = 45
 
-#    AiPlayerbot.DungeonLead.CcTimeoutSeconds
-#        Description: Combat-aware grace window before a moon-marked CC candidate nobody is
-#                      crowd-controlling is released back into normal targeting.
-#        Range:       1-120
-#        Default:     10
+#    AiPlayerbot.DungeonLead.StepWalkLimitSeconds
+#        Description: Walking time one route step (travel, trash, boss) may take before it counts
+#                     as failed (optional: skipped; boss/required: retried, then the run ends
+#                     partial). Only consecutive walking counts - fights, waits and pauses do not.
+#                     Catches a walk that keeps making progress without ever finishing the step.
+#        Range:       60-3600
+#        Default:     600
 
-AiPlayerbot.DungeonLead.CcTimeoutSeconds = 10
+AiPlayerbot.DungeonLead.StepWalkLimitSeconds = 600
 
-#    AiPlayerbot.DungeonLead.CcAbsoluteTimeoutSeconds
-#        Description: Absolute ceiling on the above, regardless of whether the candidate ever
-#                      entered combat.
-#        Range:       1-600, not below CcTimeoutSeconds
-#        Default:     45
+#    AiPlayerbot.DungeonLead.Leash
+#        Description: Yards from the real player before the leader stops and waits. Once it waits it stands still
+#                      and goes on waiting until the player is back within PartySoftRange (or within the leash, if
+#                      that is smaller), or until he is within the leash and has stood still for 10 seconds (looting, at a vendor),
+#                      so that it does not walk off again at once.
+#        Range:       10-300
+#        Default:     60
 
-AiPlayerbot.DungeonLead.CcAbsoluteTimeoutSeconds = 45
+AiPlayerbot.DungeonLead.Leash = 60
 
-#    AiPlayerbot.DungeonLead.WipeRecoverySeconds
-#        Description: Seconds to wait after a wipe before attempting to recover/continue.
-#        Range:       30-3600
-#        Default:     300
+#    AiPlayerbot.DungeonLead.PartySoftRange
+#        Description: A party member farther than this many yards from the leader holds the next
+#                      pull. The leader may still walk, except within PullRange + 10 yards of an
+#                      enemy that has not engaged: there a member beyond this range that is
+#                      also 20 yards or more above or below it (or by a way twice the straight
+#                      line) holds it, and the regroup recovery brings that member. Range 10-150.
+#        Default:     40
 
-AiPlayerbot.DungeonLead.WipeRecoverySeconds = 300
+AiPlayerbot.DungeonLead.PartySoftRange = 40
 
-#    AiPlayerbot.DungeonLead.MaxWipesPerRun
-#        Description: How many wipes one run tolerates before giving up. 0 = unlimited.
-#        Range:       0-20
+#    AiPlayerbot.DungeonLead.PartyHardRange
+#        Description: A party member farther than this stops the leader from walking on as well.
+#                      Must be above PartySoftRange. Range 20-300. (The real player is held to
+#                      the tighter Leash instead.) A bot walking back after its death and
+#                      fighting alone beyond this distance does not hold the party in combat (for
+#                      up to 5 minutes from its first such fight): the party waits for it instead.
+#        Default:     60
+
+AiPlayerbot.DungeonLead.PartyHardRange = 60
+
+#    AiPlayerbot.DungeonLead.PostCombatMinSeconds
+#        Description: Shortest pause after a fight before the leader re-checks the party and moves
+#                      on - there is always a deliberate decision between two packs. Range 0-30.
 #        Default:     3
 
-AiPlayerbot.DungeonLead.MaxWipesPerRun = 3
+AiPlayerbot.DungeonLead.PostCombatMinSeconds = 3
+
+#    AiPlayerbot.DungeonLead.PostCombatMinHealthPct
+#        Description: Out of combat, the leader waits while anyone in the party (itself included)
+#                      is below this health %. 0 turns the check off. Range 0-100.
+#        Default:     50
+
+AiPlayerbot.DungeonLead.PostCombatMinHealthPct = 50
+
+#    AiPlayerbot.DungeonLead.HealerManaPct
+#        Description: Below this healer mana %, the leader holds position instead of pulling/walking on.
+#        Range:       0-100
+#        Default:     85
+
+AiPlayerbot.DungeonLead.HealerManaPct = 85
+
+#    AiPlayerbot.DungeonLead.PlayerHealerManaPct
+#        Description: The same as HealerManaPct for a healer that is a real player: below this mana % the leader holds
+#                      instead of walking on or pulling, and a player who sits eating or drinking is waited for until he
+#                      stands up. Nothing makes a player drink, so the line is higher than a bot's. Such a wait is a
+#                      wait for the player: the recovery windows (RecoveryTimeoutSeconds plus RecoveryEscalationSeconds)
+#                      do not end the run for it, only the 15 minutes that every wait for a player is bounded by.
+#                      0 = a player healer's mana is not waited for (a player who sits with a drink still is).
+#        Range:       0-100
+#        Default:     50
+
+AiPlayerbot.DungeonLead.PlayerHealerManaPct = 50
+
+#    AiPlayerbot.DungeonLead.DpsManaPct
+#        Description: A member of the party who uses mana and is no healer (a mage, a warlock, a hunter, a shadow
+#                      priest, a caster of any kind) below this mana % holds the leader, for the walk and for a new
+#                      pull, as a healer below HealerManaPct does: the leader waits until the member has drunk (a
+#                      bot drinks by its own rules; a real player who sits eating or drinking is waited for until
+#                      he stands up). The wait is bounded as the healer's is: for a bot by the recovery windows
+#                      (RecoveryTimeoutSeconds plus RecoveryEscalationSeconds), for a real player by the 15 minutes
+#                      that every wait for a player is bounded by, and the player can end it by saying ready in
+#                      party chat (so can he for a healer's mana that he waits for in the same way). A bot that is told
+#                      to drink and has not sat down 30 seconds after the hold began (no drink to take, a druid in a form
+#                      that cannot drink) is not waited for in that rest. A member who is in a fight is not waited for.
+#                      0 = off.
+#        Range:       0-100
+#        Default:     50
+
+AiPlayerbot.DungeonLead.DpsManaPct = 50
+
+#    AiPlayerbot.DungeonLead.HeroicRestHealthPct
+#        Description: In a heroic dungeon the pause after a fight lasts while a member of the party
+#                      (the leader included, a dead one or one on its way back not counted) is below
+#                      this health %, for HeroicRestSeconds at most, counted from the end of the
+#                      fight. A heroic pack kills a member who starts the fight hurt far more often;
+#                      the healer heals a member below Playerbots.AlmostFullHealth (85 by default),
+#                      so a value above that waits for natural regeneration only. A party that is not
+#                      back up to it within the bound walks on: this is a pause, not a recovery, and
+#                      cannot end a run. Normal dungeons are not affected (they wait for
+#                      PostCombatMinHealthPct). 0 = no rest. Read at server start.
+#        Range:       0-100
+#        Default:     85
+
+AiPlayerbot.DungeonLead.HeroicRestHealthPct = 85
+
+#    AiPlayerbot.DungeonLead.HeroicRestSeconds
+#        Description: The longest the pause after a fight in a heroic dungeon is held for
+#                      HeroicRestHealthPct; the next pack is not pulled during it. A value that is
+#                      not above PostCombatMinSeconds has no effect. 0 = no rest. Read at server
+#                      start.
+#        Range:       0-120
+#        Default:     20
+
+AiPlayerbot.DungeonLead.HeroicRestSeconds = 20
+
+#    AiPlayerbot.DungeonLead.HeroicRestBleedSeconds
+#        Description: The longest the same pause is held while a member is bleeding out: below 50 %
+#                      health, out of combat, with a harmful damage-over-time aura that takes at
+#                      least 1 % of its maximum health per second (King Dred's bite in Drak'Tharon
+#                      Keep is one: it runs until the target is at full health), while a healer is
+#                      alive, within 40 yards and has mana. The pause normally ends at
+#                      HeroicRestSeconds, and a party that then walks on is a healer that follows
+#                      instead of healing. The bound is the longer of the two, counted from the end
+#                      of the fight; a member that is not healed in that time is not waited for any
+#                      longer. Once begun it goes on up to full health while the aura is on (the
+#                      bite ends only there). A value not above HeroicRestSeconds has no effect.
+#                      0 = no extension; HeroicRestSeconds 0 or HeroicRestHealthPct 0 (no rest)
+#                      asks for none either.
+#                      Read at server start.
+#        Range:       0-180
+#        Default:     60
+
+AiPlayerbot.DungeonLead.HeroicRestBleedSeconds = 60
+
+#    AiPlayerbot.DungeonLead.StartBuffSeconds
+#        Description: The party's bots cast their party buffs (Fortitude, Mark of the Wild, Arcane
+#                      Intellect, the blessings) only while they stand idle, and a leader that walks
+#                      off at once leaves them no time to. A run with a real player therefore starts
+#                      with a hold at the entrance, once the party is ready for the walk (health,
+#                      mana, drinking and spread are checked as always, before and during it); the
+#                      bots buff and the leader stands. It ends at the first of: at least 5 seconds
+#                      have passed and no member has cast a friendly buff for 4 seconds; this many
+#                      seconds are up; the player of the run says `ready` in party chat (needs
+#                      PartyChat); a fight or a pull begins. After a wipe, once everybody is up
+#                      again, the same hold is made before the party walks on. A run of bots alone
+#                      (a test run, a validation campaign, the unattended canary) has no hold, so
+#                      its timing is the same with any value. 0 = no hold. Read at server start.
+#        Range:       0-120
+#        Default:     20
+
+AiPlayerbot.DungeonLead.StartBuffSeconds = 20
+
+#    AiPlayerbot.DungeonLead.PartyChat
+#        Description: 1 = the party listens to the player of the run in party chat. The words `oom`,
+#                      `mana` and `drinking` make the party hold the next walk and pull until the player
+#                      has their mana back (80%) and is not drinking, for 90 seconds at most (a fight
+#                      that is running does not count); `ready` ends the wait at once. Only
+#                      the player the run belongs to is heard (the word anywhere in a short message), never a bot or
+#                      another player. A bot healer that the party waits for says once in party chat
+#                      that it is drinking. 0 = no word is listened to and the healer is silent.
+#                      Read at server start.
+#        Default:     1
+
+AiPlayerbot.DungeonLead.PartyChat = 1
+
+#    AiPlayerbot.DungeonLead.DoorWaitSeconds
+#        Description: When a closed door or gate blocks the way, how long the leader waits for it
+#                      to open (an event, a key, a boss death) before the step counts as failed.
+#                      Range 10-900.
+#        Default:     120
+
+AiPlayerbot.DungeonLead.DoorWaitSeconds = 120
+
+#    AiPlayerbot.DungeonLead.EventWaitSeconds
+#        Description: How long a "use" or "talk" route step may wait for its event (a key in the
+#                      party, the NPC offering its gossip option) before it counts as failed. Only
+#                      time spent waiting at the step counts, not fights. An NPC that is known dead
+#                      is not waited for: a talk step whose NPC is dead and hostile to the party is
+#                      skipped, one whose NPC is dead for good fails at once (the objective retry
+#                      rounds apply), and only a respawn due within the wait that is left is
+#                      waited for. Range 60-1800.
+#        Default:     600
+
+AiPlayerbot.DungeonLead.EventWaitSeconds = 600
 
 #    AiPlayerbot.DungeonLead.SkipOptional
 #        Description: Skip optional trash pulls (kind=optional) instead of attempting them.
@@ -72,73 +216,64 @@ AiPlayerbot.DungeonLead.MaxWipesPerRun = 3
 
 AiPlayerbot.DungeonLead.SkipOptional = 0
 
-#    AiPlayerbot.DungeonLead.MarkCc
-#        Description: Mark a CC candidate with a moon icon near each boss pull.
+#    AiPlayerbot.DungeonLead.ObjectiveRetryRounds
+#        Description: Rounds of attempts a boss gets (each round = PullMaxAttempts pulls, or one
+#                      give-up of the route walk) before the run is stopped as partial. A boss is
+#                      never skipped; optional trash and events are skipped after one failed
+#                      round. Range 1-5.
+#        Default:     2
+
+AiPlayerbot.DungeonLead.ObjectiveRetryRounds = 2
+
+#    AiPlayerbot.DungeonLead.BossStateFromInstance
+#        Description: 1 = a route boss that the instance's completed-encounter mask credits as done, with
+#                      nothing of it alive, counts as killed, so the party does not walk to and wait for
+#                      a boss that died before the session started; a boss the mask credits but that is
+#                      alive again is fought. A living boss is never skipped.
+#                      0 = only kills the session saw itself, and creature presence, decide.
+#                      Read at server start.
 #        Default:     1
 
-AiPlayerbot.DungeonLead.MarkCc = 1
+AiPlayerbot.DungeonLead.BossStateFromInstance = 1
 
-#    AiPlayerbot.DungeonLead.DebugDefault
-#        Description: Default state of the per-session "startdungeon debug" verbose log.
-#        Default:     0
+#    AiPlayerbot.DungeonLead.TankFormOnWalk
+#        Description: A leading druid tank walks in bear form. Outside combat the class AI leaves the form for a
+#                      buff, a cure or a heal on the party and goes back into it only in combat, so that the tank
+#                      took the first hits of a fight in caster form. With this setting it shifts back when it walks
+#                      on, at most once in 8 seconds, not while it casts, eats, drinks, swims or rides.
+#                      1 = on, 0 = off.
+#        Range:       0-1
+#        Default:     1
 
-AiPlayerbot.DungeonLead.DebugDefault = 0
+AiPlayerbot.DungeonLead.TankFormOnWalk = 1
+
+#    AiPlayerbot.DungeonLead.DrownGuard
+#        Description: Bots do not drown, and the party does not swim out after a player who is in the water. A bot
+#                      of a party (not a real player, never moved) that has been under the water for 15 seconds, or
+#                      whose breath is down to 30 seconds, is put on the nearest dry ground of the same map (the ground
+#                      the navigation mesh has that is not water and not steep, reached by a complete way, else the
+#                      nearest such ground within 40 yards); it works while the session is active and for 5 minutes after
+#                      it ends or is stopped while the group is still in the instance. A real player of the party who is in
+#                      the water more than the soft party range away makes the leader hold where it stands, on dry
+#                      ground (a leader in the water first swims out of it), until the player is out of the water or near
+#                      again; the usual waits for a player that is too far apply to that hold. When a session ends
+#                      with a real player of the party in the water, the bots hold where they stand, without the default
+#                      follow, for up to 2 minutes (less when no real player has been in the water for 5 seconds), so that
+#                      they do not follow him into the water. A route step the party swims under the water for on purpose
+#                      (its note says "underwater") only counts the breath, a bot that breathes water is not moved. At most 3
+#                      bots are moved in a second. Events: drown_guard, water_hold. 0 = none of this.
+#                      Read at server start.
+#        Range:       0-1
+#        Default:     1
+
+AiPlayerbot.DungeonLead.DrownGuard = 1
 
 ########################################
-# AUTOBOT CANARY (unattended testing - off by default)
+# PULLS
 ########################################
 #
-#    AiPlayerbot.DungeonLead.CanaryEnabled
-#        Description: Auto-start dungeon-lead on bot-only groups that queue for an allowed dungeon.
-#        Default:     0
-
-AiPlayerbot.DungeonLead.CanaryEnabled = 0
-
-#    AiPlayerbot.DungeonLead.CanaryAllowedLfgIds
-#        Description: Comma-separated LFG dungeon ids the canary is allowed to act on. Empty = none.
-#        Default:     ""
-
-AiPlayerbot.DungeonLead.CanaryAllowedLfgIds =
-
-#    AiPlayerbot.DungeonLead.CanaryMaxConcurrent
-#        Description: Max simultaneous canary/test-bot-pool sessions sharing one concurrency budget.
-#        Default:     1
-
-AiPlayerbot.DungeonLead.CanaryMaxConcurrent = 1
-
-#    AiPlayerbot.DungeonLead.CanaryTimeoutMinutes
-#        Description: Force-stop a canary session that never reaches a terminal outcome.
-#        Default:     45
-
-AiPlayerbot.DungeonLead.CanaryTimeoutMinutes = 45
-
-#    AiPlayerbot.DungeonLead.MaxPartiesPerRun
-#        Description: Cap on parties formed by one DungeonTestBotPool "run" call, to avoid a
-#                      same-tick login/group/teleport burst.
-#        Default:     5
-
-AiPlayerbot.DungeonLead.MaxPartiesPerRun = 5
-
-#    AiPlayerbot.DungeonLead.LeadershipAcquireTimeoutSeconds
-#        Description: How long a session waits to observe the tank as group leader after
-#                      requesting the transfer, before requesting it again. Range 1-60.
-#        Default:     5
-
-AiPlayerbot.DungeonLead.LeadershipAcquireTimeoutSeconds = 5
-
-#    AiPlayerbot.DungeonLead.LeadershipReturnTimeoutSeconds
-#        Description: Same for handing leadership back to the original leader on stop. Range 1-60.
-#        Default:     5
-
-AiPlayerbot.DungeonLead.LeadershipReturnTimeoutSeconds = 5
-
-#    AiPlayerbot.DungeonLead.LeadershipMaxAttempts
-#        Description: Leadership requests per transfer before giving up (start is aborted,
-#                      handback is logged as failed). Range 1-10.
-#        Default:     3
-
-AiPlayerbot.DungeonLead.LeadershipMaxAttempts = 3
-
+# How the tank pulls a group of enemies and where the others stand while it does.
+#
 #    AiPlayerbot.DungeonLead.PullRange
 #        Description: The leader starts a pull once it is this many yards from the pull target
 #                      (and the party is ready). A creature the leader pulls on its own (not
@@ -180,6 +315,271 @@ AiPlayerbot.DungeonLead.PullEstablishTimeoutSeconds = 8
 
 AiPlayerbot.DungeonLead.PullMaxAttempts = 2
 
+#    AiPlayerbot.DungeonLead.TankOpensBoss
+#        Description: 1 = at a boss row of the route the party's damage dealers do not
+#                      start attacking the boss before the leading tank has engaged it: the boss
+#                      attacks the tank, or the tank has been in combat with it for 2 seconds. The
+#                      party's own AI otherwise attacks the skull-marked boss as soon as it is marked
+#                      and in sight, which lets a member without threat open the fight (and take
+#                      the boss's first heavy hit) while the tank is still on its way. The wait ends
+#                      at the latest 6 seconds after the pull order, at once when the boss already
+#                      attacks another member, and with the pull. Healing, buffs and fighting what
+#                      attacks a member are not held. 0 = the party attacks as soon as the boss is
+#                      marked. Read at server start.
+#        Default:     1
+
+AiPlayerbot.DungeonLead.TankOpensBoss = 1
+
+#    AiPlayerbot.DungeonLead.TankOpensPack
+#        Description: The same wait for a trash pack row of the route (a row that is no boss row): the
+#                      party's damage dealers do not start attacking the row's creatures
+#                      before the leading tank has engaged them, with the same releases and the same
+#                      6 second bound after the pull order as TankOpensBoss. A pack of heroic elites
+#                      hits hard enough to kill a member that opened the fight within seconds. Only
+#                      rows with creatures of their own are held: a creature the leader meets on the
+#                      way, with no row, is not. 0 = never, 1 = in heroic dungeons only, 2 = in
+#                      every dungeon. Read at server start.
+#        Range:       0-2
+#        Default:     2
+
+AiPlayerbot.DungeonLead.TankOpensPack = 2
+
+#    AiPlayerbot.DungeonLead.TankWaitsForPull
+#        Description: At a row of the route that the pull controller works (it marks a creature with
+#                      the skull and pulls it from where the party stands, so that the pack comes to the
+#                      tank), the leading tank does not attack the row's creatures by itself before the
+#                      controller has ordered the pull or a fight has begun. mod-playerbots' own tank
+#                      attack starts the moment the skull is on a creature, in melee, whatever the party
+#                      is doing, so the ranged pull was almost never made. A creature that already
+#                      attacks the party is always engaged, and a fight that is running is not touched.
+#                      The wait is bounded: a row without a stand spot is released after 8 seconds with
+#                      the party ready and the creature in range and no order, after about 30 seconds of
+#                      waiting for the party at the pack, when the order is refused and when the pull
+#                      fails (an order that started no fight): the old behaviour then returns for that
+#                      pull. The wait is also lifted while a member of the party fights something (a
+#                      patrol on the healer; not at a row with a stand spot), and the controller orders
+#                      no pull then. After a ranged order the tank does not stand idle: the pull of
+#                      mod-playerbots is ended when a creature attacks another member, or when the tank
+#                      has been in combat about 4 seconds and the target is still not in melee reach
+#                      (never at a row with a stand spot). The party's
+#                      damage dealers wait at every row the tank waits at. A row with a stand spot
+#                      has no melee fallback and keeps its own bound, so it is held while the
+#                      controller works it. A boss row without a stand spot is pulled by an attack
+#                      order and not held, but while the party rests (waits, drinks) the tank opens
+#                      no fight at all, in every dungeon with 1 and 2; nothing else is held with AiPlayerbot.DungeonLead.RangedPull = 0
+#                      (except a row with a stand spot). 0 = never, 1 = in heroic dungeons, and at any
+#                      row with a stand spot (the pull of any other row in a normal dungeon is as it was),
+#                      2 = in every dungeon. Read at server start.
+#        Range:       0-2
+#        Default:     1
+
+AiPlayerbot.DungeonLead.TankWaitsForPull = 1
+
+#    AiPlayerbot.DungeonLead.OwnRangedPull
+#        Description: Trash that no row of the route names - a pack the party comes upon between two
+#                      rows - is opened by the leading tank's own attack (mod-playerbots' grind
+#                      strategy, "attack anything"): a melee charge into the pack, away from the party.
+#                      With this the tank pulls it with the ranged pull the controller makes for a row
+#                      (a shot or spell from where it stands, the pack comes to it). When the pull
+#                      cannot be made (no ranged weapon or pull spell, no line of sight, the order is
+#                      refused), or the last ranged pull of the tank led to no fight less than a minute
+#                      ago (for any creature), the tank attacks at once: there is no wait and no
+#                      retry. The readiness, range, evade, talk NPC and stand spot checks of the tank's
+#                      own pull are untouched. The party's damage dealers stay back for up to
+#                      5 seconds, until a creature of the pack has a victim. The pull is ended early as for
+#                      a row (AiPlayerbot.DungeonLead.TankWaitsForPull). 0 = never, 1 = in heroic dungeons
+#                      (a normal dungeon is left exactly as it was), 2 = in every dungeon. Read at server
+#                      start.
+#        Range:       0-2
+#        Default:     1
+
+AiPlayerbot.DungeonLead.OwnRangedPull = 1
+
+#    AiPlayerbot.DungeonLead.ArrivalHold
+#        Description: The hold of the party's damage dealers at a pack (TankOpensPack, and the
+#                      leader's own ranged pull) used to end the moment a creature of the pack had the
+#                      leading tank as its victim, which is the moment of the pull shot: the party fought
+#                      while the pack was still 20 to 30 yards away, and a member who stands next to the tank
+#                      and hits or heals first drew the pack. With this the hold goes on while the creature has
+#                      the tank as its victim, until it has stood next to the tank (8 yards) or has stood still
+#                      (a caster or archer that does not come) for 1.5 seconds, at most 6 seconds after it
+#                      had the tank as its victim. A creature that attacks another member, or a pack that has
+#                      done so, ends the hold for the whole pack at once (the fight is the class AI's from
+#                      then on). The hold of a boss row is not changed. 0 = never, 1 = heroic dungeons (a
+#                      normal dungeon is left exactly as it was), 2 = every dungeon. Read at server start.
+#        Range:       0-2
+#        Default:     2
+
+AiPlayerbot.DungeonLead.ArrivalHold = 2
+
+#    AiPlayerbot.DungeonLead.PrePull
+#        Description: The decision before a pull order: what the pull would bring. When a pull is about to be
+#                      ordered (a row's pull, or the leader's own attack on trash that no row names), the leader
+#                      counts the creatures of the pack (the chain of units within 10 yards of each other that
+#                      a call for help would take) and the creatures that would join: those that would start
+#                      an attack (hostile, aggressive, not held, within 3 yards of height unless they fly) and
+#                      whose detection range (the server's own number, the aggro rate included) reaches the
+#                      spot the pull is made from, those of the same faction within 10 yards of the pack or of
+#                      a creature that joins that answer a call for help, and patrols whose waypoint path
+#                      comes within reach in the next 8 seconds. It acts only when something would join and the pack plus the joiners are more
+#                      than PrePullMaxUnits: a patrol is waited for (the leader holds, ready), creatures in reach
+#                      of the spot are avoided by walking to another spot from which the pack can be pulled
+#                      (a row's ranged pull; not for a row with a stand spot, and not for the leader's own
+#                      attack, which only waits). A pack that is too large on its own is pulled the usual way.
+#                      It never fails or skips a row: every wait and walk is bounded and the end of a bound is
+#                      the pull order as it would be given without the decision. A real player of the party who
+#                      is in combat or stands nearer the target than the leader, or a member who gets into a
+#                      fight, ends the decision at once. 0 = never, 1 = in heroic
+#                      dungeons, 2 = in every dungeon. Read at server start.
+#        Range:       0-2
+#        Default:     2
+
+AiPlayerbot.DungeonLead.PrePull = 2
+
+#    AiPlayerbot.DungeonLead.PrePullMaxUnits
+#        Description: The size of a fight that the party takes on: the decision acts when the pack plus what would
+#                      join is more than this and at least one unit would join.
+#        Range:       1-20
+#        Default:     4
+
+AiPlayerbot.DungeonLead.PrePullMaxUnits = 4
+
+#    AiPlayerbot.DungeonLead.PrePullAggroSlackYards
+#        Description: Yards added to a creature's detection range when it is asked whether it reaches the spot.
+#        Range:       0-15
+#        Default:     3
+
+AiPlayerbot.DungeonLead.PrePullAggroSlackYards = 3
+
+#    AiPlayerbot.DungeonLead.PrePullBackMaxYards
+#        Description: The longest walk to another spot to pull from.
+#        Range:       5-40
+#        Default:     20
+
+AiPlayerbot.DungeonLead.PrePullBackMaxYards = 20
+
+#    AiPlayerbot.DungeonLead.PrePullWaitMaxSeconds
+#        Description: The longest wait for a patrol; then the pull is ordered.
+#        Range:       1-20
+#        Default:     20
+
+AiPlayerbot.DungeonLead.PrePullWaitMaxSeconds = 20
+
+#    AiPlayerbot.DungeonLead.PrePullBudgetSeconds
+#        Description: The longest the whole decision of a row (waits and the walk) takes, from the first wait or walk.
+#        Range:       5-300
+#        Default:     30
+
+AiPlayerbot.DungeonLead.PrePullBudgetSeconds = 30
+
+#    AiPlayerbot.DungeonLead.WayStop
+#        Description: The leader walks a whole path at a time, and an idle enemy beside that path used to
+#                      notice it in the middle of the walk: the fight began without a decision about the pull.
+#                      With this the path is looked at first. It ends where the first enemy whose aggro range it
+#                      enters is in PullRange and in sight, and the leader waits there until the party is ready
+#                      and opens the fight as its own pull (PrePull and OwnRangedPull apply). The units of the
+#                      row the step is on, bosses and steps with a stand spot are not concerned. After 30 seconds
+#                      at one enemy the leader walks on. 0 = never, 1 = heroic dungeons, 2 = every dungeon.
+#                      Read at server start.
+#        Range:       0-2
+#        Default:     2
+
+AiPlayerbot.DungeonLead.WayStop = 2
+
+#    AiPlayerbot.DungeonLead.PullStand
+#        Description: After a ranged pull the leading tank used to run or charge at its target at once, so the
+#                      fight was held where the enemies stood and the group beside them joined it. With this
+#                      the tank stays where it pulled from until its target is within 8 yards, beats another
+#                      member of the party, or stands off (a caster) with no idle group near it; at most 8
+#                      seconds after the pull, 20 when the target stands beside an idle group.
+#                      0 = never, 1 = heroic dungeons, 2 = every dungeon. Read at server start.
+#        Range:       0-2
+#        Default:     2
+
+AiPlayerbot.DungeonLead.PullStand = 2
+
+#    AiPlayerbot.DungeonLead.MeleeStand
+#        Description: A melee damage dealer runs or charges at the kill target wherever it stands, also at a
+#                      caster that stays beside the next group, and brings that group into the fight. With
+#                      this it stays with the party while its target is more than 12 yards from the leading
+#                      tank and an idle enemy would notice a member at the target's place; at most 15 seconds
+#                      in a fight. The kill order then also puts an enemy that stands still at such a place
+#                      after those that have come to the tank.
+#                      0 = never, 1 = heroic dungeons, 2 = every dungeon. Read at server start.
+#        Range:       0-2
+#        Default:     0
+
+AiPlayerbot.DungeonLead.MeleeStand = 0
+
+#    AiPlayerbot.DungeonLead.TankStand
+#        Description: In a fight the leading tank walks to its target wherever it stands, also to a caster or an
+#                      archer beside the next group, and brings that group into the fight. With this it does
+#                      not walk to an enemy that stands still where an idle enemy would notice the tank, as
+#                      long as a ranged damage dealer can hit that enemy; at most 20 seconds for one enemy.
+#                      It still goes to one that attacks another member, and to a boss.
+#                      0 = never, 1 = heroic dungeons, 2 = every dungeon. Read at server start.
+#        Range:       0-2
+#        Default:     0
+
+AiPlayerbot.DungeonLead.TankStand = 0
+
+#    AiPlayerbot.DungeonLead.ThreatHold
+#        Description: An enemy turns from the tank to a member whose threat is above 110 % of the tank's (130 %
+#                      for a member out of melee range), and the class AI does not look at that. With this a
+#                      damage dealer leaves out an attack on an enemy that is on the leading tank when one more
+#                      hit would come to that limit; area spells are judged by the enemies within 10 yards of
+#                      their place. An enemy below 15 % health is finished. After 6 seconds without a pause the
+#                      member is free for 2 seconds. Weapon swings, pets, interrupts and crowd control are not
+#                      concerned. 0 = never, 1 = heroic dungeons, 2 = every dungeon. Read at server start.
+#        Range:       0-2
+#        Default:     0
+
+AiPlayerbot.DungeonLead.ThreatHold = 0
+
+#    AiPlayerbot.DungeonLead.FollowerSpacing
+#        Description: While a ranged pull is on (the arrival hold of a pack is live) every member of the party but
+#                      the leading tank stands FollowerSpacingYards farther from the pack than the tank: on the
+#                      line from the pack through the tank, behind it, spread sideways by 2 yards per member (five
+#                      places) so the party does not stack. Melee members, ranged members and the healer alike;
+#                      the melee members go in when the pack has arrived. Without it the members stand about 3
+#                      yards from the tank, as near to the pack as it is, and the pack's first victim is often
+#                      not the tank. The place is the follow formation's, so the follow action walks to it; it is
+#                      not used when the pack is already within 6 yards of the tank or farther than 70, when the
+#                      place is on another floor, behind a wall, or only reached by a long way, or within 22 yards
+#                      of an enemy that is not of the pack. 0 = off, 1 = heroic dungeons, 2 = every dungeon. Read at
+#                      server start.
+#        Range:       0-2
+#        Default:     1
+
+AiPlayerbot.DungeonLead.FollowerSpacing = 1
+
+#    AiPlayerbot.DungeonLead.FollowerSpacingYards
+#        Description: How many yards farther from the pack than the tank the members stand (FollowerSpacing).
+#                      Read at server start.
+#        Range:       2-20
+#        Default:     8
+
+AiPlayerbot.DungeonLead.FollowerSpacingYards = 8
+
+#    AiPlayerbot.DungeonLead.MarksWithPull
+#        Description: When the module's kill marks go up outside a fight. The damage dealers attack a marked
+#                      unit as soon as they see it, so a mark on the next pack starts that fight. 0 = as soon
+#                      as the unit is near, 1 = not while the party rests after a fight, waits for a member or
+#                      has no pull under way, 2 = only when the pull begins (the party is ready and the tank is
+#                      in range). In every dungeon. The marks of a running fight are not concerned.
+#                      Read at server start.
+#        Range:       0-2
+#        Default:     1
+
+AiPlayerbot.DungeonLead.MarksWithPull = 1
+
+########################################
+# FIGHTS AND CROWD CONTROL
+########################################
+#
+# What the party does in a fight: leashes, kill order, interrupts, crowd control (putting an enemy out
+# of the fight for a while, for example by sleep or sheep) and the threat table.
+#
 #    AiPlayerbot.DungeonLead.CombatLeashRadius
 #        Description: During a fight the leading tank does not chase a target that is more than
 #                      this many yards from where the fight began (a fleeing mob must not pull
@@ -201,39 +601,487 @@ AiPlayerbot.DungeonLead.CombatLeashRadius = 30
 
 AiPlayerbot.DungeonLead.PickupRadius = 200
 
-#    AiPlayerbot.DungeonLead.PartySoftRange
-#        Description: A party member farther than this many yards from the leader holds the next
-#                      pull. The leader may still walk, except within PullRange + 10 yards of an
-#                      enemy that has not engaged: there a member beyond this range that is
-#                      also 20 yards or more above or below it (or by a way twice the straight
-#                      line) holds it, and the regroup recovery brings that member. Range 10-150.
-#        Default:     40
+#    AiPlayerbot.DungeonLead.BossLeashRadius
+#        Description: A boss fight is anchored at the boss's own spot; the leading tank doesn't
+#                      chase anything farther than this many yards from it. Range 10-80.
+#        Default:     25
 
-AiPlayerbot.DungeonLead.PartySoftRange = 40
+AiPlayerbot.DungeonLead.BossLeashRadius = 25
 
-#    AiPlayerbot.DungeonLead.PartyHardRange
-#        Description: A party member farther than this stops the leader from walking on as well.
-#                      Must be above PartySoftRange. Range 20-300. (The real player is held to
-#                      the tighter Leash instead.) A bot walking back after its death and
-#                      fighting alone beyond this distance does not hold the party in combat (for
-#                      up to 5 minutes from its first such fight): the party waits for it instead.
-#        Default:     60
+#    AiPlayerbot.DungeonLead.AvoidAoe
+#        Description: 1 = the session keeps mod-playerbots' `avoid aoe` combat strategy on for every
+#                      bot of the party, the leader included: a bot standing in a harmful ground effect
+#                      (a persistent area aura, a damaging trap or trigger) steps out of it. mod-playerbots
+#                      adds it only to bots whose master is a real player, so a party without one (a
+#                      validation party) otherwise has none. Not added when `Playerbots.AutoAvoidAoe`
+#                      is 0 (the server owner's choice); put back as it was when the session ends.
+#                      0 = the session leaves the strategy as the bot has it. Read at server start.
+#        Default:     1
 
-AiPlayerbot.DungeonLead.PartyHardRange = 60
+AiPlayerbot.DungeonLead.AvoidAoe = 1
 
-#    AiPlayerbot.DungeonLead.PostCombatMinSeconds
-#        Description: Shortest pause after a fight before the leader re-checks the party and moves
-#                      on - there is always a deliberate decision between two packs. Range 0-30.
+#    AiPlayerbot.DungeonLead.ConeDodge
+#        Description: Some boss casts hit a cone in front of the boss and take their targets when the
+#                      cast ends (Utgarde Keep: Ingvar's Smash, and Dark Smash in his second form;
+#                      Azjol-Nerub: Anub'arak's Pound; normal and heroic). 1 = a party member in the cone, or in the ring of about
+#                      3 yd around the boss, walks to the nearest open spot outside it as soon as the
+#                      cast is seen (ending a channel first), and nothing moves it back, jumps or
+#                      charges it to the boss until the cast ends (nor starts a spell with a cast
+#                      time while it is in the zone or walking);
+#                      a member no open spot is found for, or that is still in the zone after three
+#                      walk orders, is left to the class AI again. This sets aside mod-playerbots'
+#                      own Utgarde Keep tank dodge, which ends 2 yd behind the boss, inside the ring, and its
+#                      Azjol-Nerub one, which sends everybody through the boss.
+#                      A cast that a member is in the middle of when the boss starts is stopped.
+#                      The same setting covers a creature that hurts everyone in a circle around it
+#                      for a while (Ingvar's thrown axe in his second form, a dummy creature that runs
+#                      to a random party member): a member within the creature's damage radius and
+#                      2 yd of it, or of the place it is running to, walks out of the circle at once
+#                      (a tank only to a spot the boss still reaches), and keeps its place while the
+#                      creature lasts. Mennu's Corrupted Nova Totem in the Slave Pens, which goes off when
+#                      it is killed, is such a creature too (15 yd): the party leaves it, and it is no
+#                      kill target while a member other than the tank is in its reach.
+#                      0 = nobody moves for a cast, the bots are left as mod-playerbots has them. A
+#                      dungeon without such a cast is not affected. Read at server start.
+#        Range:       0-1
+#        Default:     1
+
+AiPlayerbot.DungeonLead.ConeDodge = 1
+
+#    AiPlayerbot.DungeonLead.EncounterNudge
+#        Description: Scarlet Monastery Cathedral: the fight with Scarlet Commander Mograine and High
+#                      Inquisitor Whitemane is a chain of script steps, and two states are seen in
+#                      which a step never comes: (1) Mograine stays unattackable (his feigned death)
+#                      for over 100 seconds while Whitemane stands at almost no health, without a
+#                      victim and casting nothing for 30 seconds: her resurrection never started;
+#                      (2) after a wipe Mograine is attackable at 1 health for 45 seconds, with no
+#                      Whitemane fighting: the 1 health floor the script sets whenever he enters
+#                      combat is lifted only by a step that never runs again. 1 = in a Dungeon Lead
+#                      session the script's own step is sent again: to Whitemane her message that
+#                      starts the resurrection (1), to Mograine his "reached point 1" event, which
+#                      lifts the floor, so the party kills him (2) - at most twice a fight and six
+#                      times a run, never before the state has lasted that long, and written as
+#                      `encounter_nudge` / `encounter_nudge_result`. 0 = the fight is left as the
+#                      core runs it (such a run ends with the stuck-fight or wipe limit). Read at
+#                      server start.
+#        Range:       0-1
+#        Default:     1
+
+AiPlayerbot.DungeonLead.EncounterNudge = 1
+
+#    AiPlayerbot.DungeonLead.HealerPeel
+#        Description: Nothing in a tank's class AI reacts to an enemy that stands on the healer. With this, the
+#                      leading tank, in a fight, makes an enemy whose victim is a healer of the party (a real
+#                      player or a bot) its own target - the kill marks are not changed - taunts it with its class
+#                      taunt when it can (Taunt or Mocking Blow, Righteous Defense on the healer or Hand of
+#                      Reckoning, Growl, Dark Command) and otherwise walks up to it and hits it. An enemy on another
+#                      member who is no tank comes next, only while the unit the tank fights is on the tank. The
+#                      combat leash is kept, and the tank is turned from one unit to another once in 2 seconds at
+#                      most. It also sends the bots that have no enemy of the fight in sight for six seconds to the
+#                      enemy that beats a member out of their sight.
+#                      0 = off, 1 = heroic dungeons, 2 = every dungeon. Read at server start.
+#        Range:       0-2
+#        Default:     2
+
+AiPlayerbot.DungeonLead.HealerPeel = 2
+
+#    AiPlayerbot.DungeonLead.PetHold
+#        Description: A hunter's or warlock's pet does not open a fight and does not attack a held unit. While
+#                      nobody of the party and not the pet is in combat the pet is passive and follows; its stance
+#                      is put back the moment a fight is on and when the session ends; a pet that goes for a held
+#                      unit (one a hold is on, or being cast at) is called off. Done from the owner's own tick.
+#                      0 = off, 1 = heroic dungeons, 2 = every dungeon. Read at server start.
+#        Range:       0-2
+#        Default:     2
+
+AiPlayerbot.DungeonLead.PetHold = 2
+
+#    AiPlayerbot.DungeonLead.FleeGuard
+#        Description: A creature that runs for help (flee for assistance, or fleeing) with 15 percent of its
+#                      health or less is finished where it runs and not followed out of the place the fight is
+#                      held in, in any dungeon. It is the first kill target as far as the fight reaches (40 yards,
+#                      not the leash radius), so the damage dealers with a ranged attack finish it. The tank does
+#                      not walk after it while another enemy is on the party, and walks when it is the last. A
+#                      member that is no tank and no healer casts a root or snare it knows at it (one cast from
+#                      the party in 3 seconds; not at a unit that is immune), and a root on it is no crowd control
+#                      hold: the party goes on killing it. The unit's state and health decide; no creature is
+#                      named. The cast needs the crowd control strategy on the party's bots: this setting puts it
+#                      on them in any dungeon, so with FleeGuard alone the single moon's mark (MarkCc) works in
+#                      dungeons CcOpen does not cover. 0 = off, 1 = on. Read at server start.
+#        Range:       0-1
+#        Default:     1
+
+AiPlayerbot.DungeonLead.FleeGuard = 1
+
+#    AiPlayerbot.DungeonLead.FleeGuardArea
+#        Description: With FleeGuard: the root and snare spells that are cast around the caster (a mage's Frost
+#                      Nova, a warrior's Piercing Howl) are on the hold list. One is cast only with the unit
+#                      inside its radius (by 1.5 yards) and in sight, and, for a spell with damage, with no unit
+#                      that crowd control holds inside the radius (a Polymorph breaks by damage), and with no
+#                      hostile creature near that has not noticed the party (the spell would wake it). 0 = single-
+#                      target spells only. Read at server start.
+#        Range:       0-1
+#        Default:     1
+
+AiPlayerbot.DungeonLead.FleeGuardArea = 1
+
+#    AiPlayerbot.DungeonLead.NoFear
+#        Description: The bots of a session do not make an enemy run in fear: no Fear (also as the hold of the
+#                      crowd control mark), Howl of Terror, Psychic Scream, Intimidating Shout or Scare Beast from the
+#                      class AI. A feared unit runs for the next pack and pulls it, and when it is out of the combat
+#                      leash the party leaves it behind. Death Coil is not affected. 1 = on, 0 = off.
+#        Range:       0-1
+#        Default:     1
+
+AiPlayerbot.DungeonLead.NoFear = 1
+
+#    AiPlayerbot.DungeonLead.KillOrder
+#        Description: The party kills what is marked in the order skull, cross, square, unmarked: when the skull's
+#                      unit is gone the cross becomes the skull and the square the cross, and a new square is picked
+#                      among the unmarked. The square is the third kill target only in a fight and only while no
+#                      crowd control order uses it (the second unit of a kind gets the square); before a pull it is
+#                      kept free. A unit a crowd control order is for is never a kill target. With CcOpen on, the
+#                      older single moon (MarkCc) puts no second unit up before a pull and while a crowd control
+#                      plan is live. 0 = off, 1 = heroic dungeons, 2 = every dungeon. Read at server start.
+#        Range:       0-2
+#        Default:     2
+
+AiPlayerbot.DungeonLead.KillOrder = 2
+
+#    AiPlayerbot.DungeonLead.Interrupts
+#        Description: The module assigns the party's interrupts. Every cast of an enemy that is fighting the party
+#                      (never one that is not, never a held unit's) is judged: how dangerous it is (a heal of the
+#                      enemy or a hold of a member: dangerous; a big or an area hit, or an effect nothing is known
+#                      about: damage; a small hit: minor, interrupted only while a second interrupt is ready too),
+#                      one member that can act now is named to interrupt it (the spell is ready and paid for, the
+#                      unit is in the core's range from where the member stands, the member is not busy and not
+#                      the only healer while a member needs a heal; a caster away from the tank's target goes to
+#                      a ranged member first, then the member that has not interrupted for the longest; a tank is
+#                      named last, only when no other member can act), a second
+#                      as backup that casts when the unit goes on casting. The naming is made again with every
+#                      look until somebody has cast. A stun (Hammer of Justice, Kidney Shot, Bash, Concussion
+#                      Blow) only for a dangerous cast when no interrupt is ready. The class AI's own interrupt
+#                      actions (also those on the enemy healer, and the warlock's Spell Lock) are not made while a
+#                      named member can act (the module has an order out for the cast), or on a cast they cannot
+#                      stop, or a stun on a cast that is not dangerous; otherwise they are the fallback, so a cast
+#                      the module leaves alone (a minor one with no second interrupt ready) is answered by the class
+#                      AI's interrupt spell. A cast with less than 350 ms left is left alone; a dangerous cast is
+#                      answered down to 120 ms left by a member whose spell is instant and who needs no move or turn.
+#                      A member that is casting a spell of its own may cancel it for a dangerous cast when no other
+#                      member can act (not a heal on a member below 70 % health, not a channel, a crowd control, a
+#                      resurrection or a summon). For a dangerous cast the backup casts when the first member has not
+#                      cast 150 ms after it was named, and the first member is passed over after 250 ms. A warrior
+#                      that is not a tank may change to the Berserker stance for Pummel on a dangerous cast when the
+#                      rage it keeps pays for it. A bear form druid may use Feral Charge - Bear (8 to 25 yd) on a
+#                      dangerous cast. 0 = off, 1 = heroic dungeons, 2 = every dungeon.
+#                      Read at server start.
+#        Range:       0-2
+#        Default:     2
+
+AiPlayerbot.DungeonLead.Interrupts = 2
+
+#    AiPlayerbot.DungeonLead.KickList
+#        Description: The interrupts are spent on the casts that matter: the must-kick list of the threat table, one
+#                      spell per unit as a rule (a heal of others, a hold of the party or a mana burn, a big area or
+#                      single hit, a summon). With it on, an interrupt order is made only for a cast whose spell is on
+#                      the casting unit's list (its row's `kick`, or the interrupt list of its boss plan); such a cast
+#                      is answered as a dangerous one whatever its effects say (the shorter minimum time, a member's own
+#                      cast cancelled for it, a stun when no interrupt is ready; a listed cast that only a stun can stop
+#                      is still ordered). A unit that has a list (`kick=none` is one that holds nothing) gets no order
+#                      for any other cast of its own, and the class AI's own interrupts are not held off for it. A unit
+#                      with no list, or no row, keeps the old rule for the casts that cannot do harm by being stopped:
+#                      an order only for a dangerous cast (a heal, a hold of the party, a silence, a mana burn) that an
+#                      interrupt or a silence can stop (a cast only a stun can stop is not ordered), with a cast time
+#                      of at least one second, by a unit that is not weak. The list is read from the threat table
+#                      (ThreatTable); without the table the fallback rule alone applies. 0 = off (every cast is
+#                      judged by the module's own rules), 1 = heroic dungeons, 2 = every dungeon. Needs Interrupts. Read at server start.
+#        Range:       0-2
+#        Default:     2
+
+AiPlayerbot.DungeonLead.KickList = 2
+
+#    AiPlayerbot.DungeonLead.ThreatTable
+#        Description: The threat table (sql/playerbots_dungeon_threat.sql) decides what the module otherwise judges by
+#                      its own rules. Crowd control: only units the table calls worth a hold (never a weak unit or a
+#                      boss), only kinds that work on them, in the order healer, controller or hard hitting caster,
+#                      unit that goes for the healer, ranged caster, strong melee (the unit with the ranged flag
+#                      first within a class), a pack plan of the table before that; only the pulled unit and the
+#                      skull are kept out of the hold, and a pack with no unit worth a hold by the table gets the
+#                      module's own rule. Kill order: the skull goes to a weak unit first, then the pack plan's and
+#                      the table's order (units of one class by distance), held units last; before a pull only the
+#                      row's own pack is ranked by the table. Interrupts: the danger of
+#                      a cast is read from the unit's row (heals, control of the party, a silence or a mana burn are
+#                      dangerous, a big hit, an area, a knockback or a summon are damage), the runtime judgement
+#                      stays for a spell the table does not list or lists without such a letter, and the table never
+#                      lowers it; while an enemy healer fights, a minor cast gets no backup. A unit without a row, a server without the table and 0 behave as if the table were off. The heroic
+#                      row is used in a heroic dungeon. 0 = off, 1 = heroic dungeons, 2 = every dungeon. Read at
+#                      server start.
+#        Range:       0-2
+#        Default:     2
+
+AiPlayerbot.DungeonLead.ThreatTable = 2
+
+#    AiPlayerbot.DungeonLead.MarkCc
+#        Description: Mark a CC candidate with a moon icon near each boss pull.
+#        Default:     1
+
+AiPlayerbot.DungeonLead.MarkCc = 1
+
+#    AiPlayerbot.DungeonLead.CcOpen
+#        Description: Crowd control that goes with the pull. When a pack of three or more is pulled (a row's pull
+#                      or the leader's own ranged pull) and nobody of the party is fighting, the module plans
+#                      which unit of the pack each member that can hold one holds (Polymorph, Shackle Undead,
+#                      Hibernate, Banish, Repentance, and Hex for a shaman of level 80), never the unit the tank pulls, a boss, a unit that is not
+#                      an elite or one with far less health than the pack's strongest, and at least two units are
+#                      left to be killed. The held unit gets the marker of its kind (CcMarkers), the member's own
+#                      "rti cc" is set to it (and put back when the order is over, the key is off or the bot
+#                      leaves, also when it changed map), and the member casts from its own tick once the tank's
+#                      pull has taken effect (a unit of the pack is in combat with the leader; a patrol on the tank is not
+#                      the pull, and once seen the pull stays taken while the order's unit fights): a hold
+#                      that goes out before it makes a linked pack run to the caster and the pull is not made;
+#                      the wait is not counted in the order's time, a pull that does not come ends the
+#                      order after 15 seconds. The target plan puts no moon of its own up before the pull
+#                      or while a plan lives, and keeps units a plan is for out of skull and cross. One unit per
+#                      member and a second member that can hold the unit as its backup, called when the first
+#                      fails. A real player of a class that holds gets that class's marker, with a bot of the
+#                      same class as backup after CcPlayerBackupSeconds when nobody holds the unit (a player
+#                      gets no marker for a spell the character does not know or a unit that is immune). A marker
+#                      stays only while an order for its unit lives: a party without such a class gets no
+#                      marker. A priest that is the only healer heals first. The pack is the row's units and
+#                      the unengaged enemies around the pulled unit (as the leader's own pull counts them). A
+#                      member's offer is judged by what it has (the spell is known, off cooldown, the mana is
+#                      there, the unit's creature type is one the spell hits and the unit is not immune to it),
+#                      not by where it stands when the plan is made: the hold is cast once the pull has taken
+#                      effect, and a caster that is out of range for 3 seconds gives the order up to its backup.
+#                      The plan record names each member that made no offer, with the reason (`refused`). Sap and
+#                      Freezing Trap are planned by CcSapOpen and CcTrap only.
+#                      0 = off, 1 = heroic dungeons, 2 = every dungeon. Read at server start.
+#        Range:       0-2
+#        Default:     2
+
+AiPlayerbot.DungeonLead.CcOpen = 2
+
+#    AiPlayerbot.DungeonLead.CcNeed
+#        Description: The crowd control plan of a pull holds only as many units as the group needs, and none when it
+#                      needs none (a hold costs orders and mana and moves a caster, and only the groups that hurt
+#                      without one are worth it). The data of the threat table comes first: a pack plan (its units
+#                      are all there and at least its minimum of units live) says how many holds the group needs, 0
+#                      to 2 (`holds`, else the length of the plan's hold list). A group that no plan speaks for is
+#                      judged by size: five or more strong units (elites that are not weak and not a boss) get two
+#                      holds, three or four units none (a hold there needs a named pack), one or two never. A group
+#                      with a boss keeps the boss plan. A group that needs no hold gets no plan, no marker for a
+#                      real player, no Sap or trap opening, and the older single moon (MarkCc) puts no new unit up
+#                      (a moon that is up stays); the plan record says `no_need`. The cap counts units a real player's
+#                      marker holds. Needs CcOpen to have an effect on the plan, MarkCc for the moon; the packs of the
+#                      table need ThreatTable. 0 = off (the plan holds all but two units of the pack), 1 = heroic
+#                      dungeons, 2 = every dungeon. Read at server start.
+#        Range:       0-2
+#        Default:     2
+
+AiPlayerbot.DungeonLead.CcNeed = 2
+
+#    AiPlayerbot.DungeonLead.CcInFight
+#        Description: Crowd control for a fight that no pull plan covers: the tank's own attack, a walk up to a
+#                      stand spot, a patrol. When the guard pass sees a fight of three or more units (the
+#                      creatures that attack the party and the ones that fight around them) and there is no plan
+#                      of a pull for it and no live order or marker, one plan is made at once for the units that
+#                      are not the tank's victim, the skull or the cross, have not been hit (full health) and have
+#                      no hold on them or being cast at them (what the class AI placed is left alone). The kinds,
+#                      holds, markers, backups and a real player's marker are those of CcOpen; Sap and the trap
+#                      are openings of a pull and are not offered. A boss fight is not planned. The target
+#                      plan's own single moon waits for the plan meanwhile (it follows when the plan made no
+#                      order, or after the 8 seconds). The fight is looked
+#                      at for 8 seconds from its first sighting and planned for once; the plan record has the kind
+#                      "fight". Needs CcOpen. 0 = off, 1 = heroic dungeons, 2 = every dungeon. Read at server
+#                      start.
+#        Range:       0-2
+#        Default:     0
+
+AiPlayerbot.DungeonLead.CcInFight = 0
+
+#    AiPlayerbot.DungeonLead.CcExtras
+#        Description: Crowd control for the units that join a fight that is on, in any dungeon (whatever CcOpen
+#                      and CcHold cover). A unit that the extra pack tracker judged to be a joiner (not of the
+#                      pulled pack: the chain of home positions that starts at the unit that opened the fight, so
+#                      a pack whose units begin to attack a second or two apart is one pack), has not been hit
+#                      and is no boss, no pet or totem and no summoned unit is an extra. With three or more units in the fight and no boss, one plan is made for the
+#                      extras with the kinds, holds, markers and backups of CcOpen, for the members that hold
+#                      nothing yet; the units that summon are held first. A unit a member's spell cannot touch
+#                      (creature type, immunities: the core's creature data) is never offered, and the target
+#                      plan's single moon is kept off a summoned unit and off a unit the class AI's crowd control
+#                      cannot hit. The plan adds to the holds that live and closes none; held units are kept away
+#                      from as CcHold does while its orders live. The setting also puts the crowd control
+#                      strategies on the party's bots in any dungeon, so the single moon's mark works in dungeons
+#                      CcOpen does not cover. 0 = off, 1 = on. Read at server start.
+#        Range:       0-1
+#        Default:     1
+
+AiPlayerbot.DungeonLead.CcExtras = 1
+
+#    AiPlayerbot.DungeonLead.CcExtrasApproach
+#        Description: With CcExtras: the caster of an order for the units that joined a fight walks into reach
+#                      and sight of its unit (it stands inside the spell's range by 5 yards), a caster that only
+#                      moves is stopped for a cast with a cast time, and the order gives up after the caster has
+#                      been blocked for 9 seconds (it lasts up to 15) instead of 3. The walk is not sent past
+#                      an enemy that has not noticed the party, away from the fight, or into water. 0 = as
+#                      before. Read at server start.
+#        Range:       0-1
+#        Default:     1
+
+AiPlayerbot.DungeonLead.CcExtrasApproach = 1
+
+#    AiPlayerbot.DungeonLead.CcExtrasRoots
+#        Description: With CcExtras: a druid's Entangling Roots holds a unit that joined a fight, when the unit is
+#                      no caster (mana is not its power type) and the threat table lets it be held. It breaks by
+#                      damage like the other holds. 0 = no root orders. Read at server start.
+#        Range:       0-1
+#        Default:     1
+
+AiPlayerbot.DungeonLead.CcExtrasRoots = 1
+
+#    AiPlayerbot.DungeonLead.CcHold
+#        Description: The party keeps away from held units: a unit that a member of the party holds (a planned
+#                      hold or the class AI's own, found among the units in sight, so a stock sheep counts) or
+#                      that a hold is being cast at (for 2 seconds, and not one that beats a member that is no tank) is not a
+#                      target of the tank, the damage dealers or the debuffs while other enemies are left; a unit
+#                      that is only ordered to be held is free. An area spell or ability (Blizzard, Whirlwind,
+#                      Thunder Clap, Consecration, Swipe, Hammer of the Righteous, Bladestorm, ...) with a held unit
+#                      within 10 yards of the caster is not made, nor Avenger's Shield or Heart Strike with one
+#                      within 10 yards of its target. The tank is not left without its area threat: when an
+#                      enemy that is not held beats another member and the tank has been vetoed for 4 seconds,
+#                      the veto is lifted for 3 seconds. Held units are killed when they are the last (1.5
+#                      seconds after the last other enemy, 2.5 seconds from the start of a fight). Works
+#                      only in a session, without CcOpen too.
+#                      0 = off, 1 = heroic dungeons, 2 = every dungeon. Read at server start.
+#        Range:       0-2
+#        Default:     2
+
+AiPlayerbot.DungeonLead.CcHold = 2
+
+#    AiPlayerbot.DungeonLead.CcMarkers
+#        Description: The marker of each kind of hold, as kind=marker pairs separated by commas. Kinds:
+#                      polymorph, shackle, hibernate, banish, repentance, sap, trap, hex. Markers: star, circle,
+#                      diamond, triangle, moon, square (skull and cross are the kill order and cannot be
+#                      used). The second unit of a kind gets the square. A kind that is not named keeps its
+#                      default: polymorph and shackle moon, hibernate circle, banish and repentance
+#                      diamond, sap and hex star, trap triangle. Hex has the star because every bot's own
+#                      "rti cc" is the moon by default, so a Hex on the moon would be taken up by the class AI
+#                      of a mage or a priest. Read at server start.
+#        Default:     ""
+
+AiPlayerbot.DungeonLead.CcMarkers = ""
+
+#    AiPlayerbot.DungeonLead.CcPlayerBackupSeconds
+#        Description: A real player's marker (the marker of the player's class on a unit of the pack) has a bot of
+#                      the same class as backup. It casts the hold when this many seconds of the fight have gone
+#                      and nobody holds the unit. Read at server start.
+#        Range:       0-30
+#        Default:     5
+
+AiPlayerbot.DungeonLead.CcPlayerBackupSeconds = 5
+
+#    AiPlayerbot.DungeonLead.CcSap
+#        Description: Judges, with every crowd control plan, whether the Sap of a rogue of the party could have opened
+#                      the pack, and records it (the "sap" field of the plan record: the rogue, "possible" with the
+#                      unit or why not). Ranks 1 to 3 of Sap work on humanoids only; a beast, a demon or a dragonkin
+#                      needs rank 4, which a rogue has from level 71; the creature types and the highest target level
+#                      of the rogue's own rank must name the unit as it is now, and a unit more than 3 levels above the
+#                      rogue is not tried. NOTHING IS CAST by this setting: the opening itself is CcSapOpen. 0 = off, 1 = heroic dungeons, 2 = every dungeon. Read at
+#                      server start.
+#        Range:       0-2
+#        Default:     2
+
+AiPlayerbot.DungeonLead.CcSap = 2
+
+#    AiPlayerbot.DungeonLead.CcSapOpen
+#        Description: A rogue of the party opens a trash pack row with Sap, the way a player does it: at a row where
+#                      the party stands ready and nobody fights, the rogue goes in stealth to the back of the unit that
+#                      is worth holding most (a unit that is not the one the tank pulls, that the rogue's Sap holds)
+#                      and saps it from melee range; the unit has the star. The pull waits for it in its marking
+#                      state for at most 12 seconds: it goes on at once when the Sap has landed, when the rogue is
+#                      discovered (the rogue or a unit of the pack in combat, a unit on the rogue, the stealth gone),
+#                      when the order runs out (9 seconds), or when the unit walks off. It is tried only when the way
+#                      from the rogue to the unit's back keeps 9 yards from every other unit of the pack and 22 yards
+#                      from every other enemy that is not fighting, when no patrol walks near the pack and the unit
+#                      stands still. With the threat table on (ThreatTable) the unit is one the table names the
+#                      Sap for, in the table's order. The rogue is left out of the party's spread for the pull's readiness while it is
+#                      on its way. Every try is one "sap_open" record (also why it was not made) and one "cc_open"
+#                      record with the distance, the times, the discovery and what the pull did then.
+#                      0 = off, 1 = heroic dungeons, 2 = every dungeon. Read at server start.
+#        Range:       0-2
+#        Default:     0
+
+AiPlayerbot.DungeonLead.CcSapOpen = 0
+
+#    AiPlayerbot.DungeonLead.CcTrap
+#        Description: A hunter of the party holds a unit of a planned pull with its Freezing Trap, the way a player
+#                      does it: the trap is ordered where the pull controller marks a pack row (as the opening Sap
+#                      is, and the two go at the same time), and the pull waits in its marking state until the trap
+#                      lies and the hunter stands behind it, at most 12 seconds for both together (the hunter is
+#                      left out of the party's spread meanwhile); a pull that comes after the trap is gone (it lies
+#                      30 seconds) ends the order, and a trap that is ordered only with the pull is laid late, as the
+#                      exception. The hunter walks to a place from the unit that is the unit's aggro range and 4 yards
+#                      away at least (20 yards at the least), off the way of the rest of the pack to the tank, and
+#                      no unit of the pack or other enemy that is not fighting comes within its own aggro range and
+#                      4 yards of the place or the walk to it. It turns to the unit, lays the trap in front of itself
+#                      before the pull, steps back 6 yards, and when the tank's pull has taken effect (and the places
+#                      are still good: in reach, in sight, the unit's way to the hunter passes the trap) makes the
+#                      unit run into the trap with Distracting Shot (a taunt). The marker (triangle) is on the unit;
+#                      the party and the pet keep off it, also while it runs to the trap on the taunt (6 seconds at
+#                      the most; at once when it reaches the hunter unfrozen); the hunter's pet is passive while the
+#                      order lasts. A
+#                      trap catches the nearest enemy in its radius: when it is another unit than the ordered one,
+#                      that one is the held one and the marker follows it (the ordered unit then runs at the hunter
+#                      until the tank takes it). A unit that fights from range (a mana user, or the table's ranged flag)
+#                      is not offered, as it does not run to the hunter; the trap is given a unit only when no other
+#                      kind is offered for it (it holds a second unit, or is the backup). The hunter needs Freezing Trap (level 20) and Distracting Shot
+#                      (level 12). A hunter that has Freezing Arrow (level 80) and stands where the unit's way to it
+#                      has a clear place 8 yards before it shoots the arrow there (the trap lands where the arrow
+#                      does) and does not walk. The stock "freezing trap on cc" action is kept off the hunter for the
+#                      order. With the threat table on (ThreatTable) the trap goes only to a unit the table
+#                      names the trap for, in the table's order.
+#                      0 = off, 1 = heroic dungeons, 2 = every dungeon. Read at server start.
+#        Range:       0-2
+#        Default:     0
+
+AiPlayerbot.DungeonLead.CcTrap = 0
+
+#    AiPlayerbot.DungeonLead.CcTimeoutSeconds
+#        Description: Combat-aware grace window before a moon-marked CC candidate nobody is
+#                      crowd-controlling is released back into normal targeting.
+#        Range:       1-120
+#        Default:     10
+
+AiPlayerbot.DungeonLead.CcTimeoutSeconds = 10
+
+#    AiPlayerbot.DungeonLead.CcAbsoluteTimeoutSeconds
+#        Description: Absolute ceiling on the above, regardless of whether the candidate ever
+#                      entered combat.
+#        Range:       1-600, not below CcTimeoutSeconds
+#        Default:     45
+
+AiPlayerbot.DungeonLead.CcAbsoluteTimeoutSeconds = 45
+
+########################################
+# RECOVERY
+########################################
+#
+# What happens after a wipe or when a run is stuck, and how the lead moves between the bot tank and
+# you.
+#
+#    AiPlayerbot.DungeonLead.WipeRecoverySeconds
+#        Description: Seconds to wait after a wipe before attempting to recover/continue.
+#        Range:       30-3600
+#        Default:     300
+
+AiPlayerbot.DungeonLead.WipeRecoverySeconds = 300
+
+#    AiPlayerbot.DungeonLead.MaxWipesPerRun
+#        Description: How many wipes one run tolerates before giving up. 0 = unlimited.
+#        Range:       0-20
 #        Default:     3
 
-AiPlayerbot.DungeonLead.PostCombatMinSeconds = 3
-
-#    AiPlayerbot.DungeonLead.PostCombatMinHealthPct
-#        Description: Out of combat, the leader waits while anyone in the party (itself included)
-#                      is below this health %. 0 turns the check off. Range 0-100.
-#        Default:     50
-
-AiPlayerbot.DungeonLead.PostCombatMinHealthPct = 50
+AiPlayerbot.DungeonLead.MaxWipesPerRun = 3
 
 #    AiPlayerbot.DungeonLead.RecoveryTimeoutSeconds
 #        Description: How long the leader tries to fix a party problem itself (walk back to a
@@ -251,42 +1099,6 @@ AiPlayerbot.DungeonLead.RecoveryTimeoutSeconds = 60
 #        Default:     60
 
 AiPlayerbot.DungeonLead.RecoveryEscalationSeconds = 60
-
-#    AiPlayerbot.DungeonLead.BossLeashRadius
-#        Description: A boss fight is anchored at the boss's own spot; the leading tank doesn't
-#                      chase anything farther than this many yards from it. Range 10-80.
-#        Default:     25
-
-AiPlayerbot.DungeonLead.BossLeashRadius = 25
-
-#    AiPlayerbot.DungeonLead.ObjectiveRetryRounds
-#        Description: Rounds of attempts a boss gets (each round = PullMaxAttempts pulls, or one
-#                      give-up of the route walk) before the run is stopped as partial. A boss is
-#                      never skipped; optional trash and events are skipped after one failed
-#                      round. Range 1-5.
-#        Default:     2
-
-AiPlayerbot.DungeonLead.ObjectiveRetryRounds = 2
-
-#    AiPlayerbot.DungeonLead.DoorWaitSeconds
-#        Description: When a closed door or gate blocks the way, how long the leader waits for it
-#                      to open (an event, a key, a boss death) before the step counts as failed.
-#                      Range 10-900.
-#        Default:     120
-
-AiPlayerbot.DungeonLead.DoorWaitSeconds = 120
-
-#    AiPlayerbot.DungeonLead.EventWaitSeconds
-#        Description: How long a "use" or "talk" route step may wait for its event (a key in the
-#                      party, the NPC offering its gossip option) before it counts as failed. Only
-#                      time spent waiting at the step counts, not fights. An NPC that is known dead
-#                      is not waited for: a talk step whose NPC is dead and hostile to the party is
-#                      skipped, one whose NPC is dead for good fails at once (the objective retry
-#                      rounds apply), and only a respawn due within the wait that is left is
-#                      waited for. Range 60-1800.
-#        Default:     600
-
-AiPlayerbot.DungeonLead.EventWaitSeconds = 600
 
 #    AiPlayerbot.DungeonLead.RunBackOnFoot
 #        Description: How dead and straggling party bots come back. 1 = on foot: a party member who
@@ -308,109 +1120,92 @@ AiPlayerbot.DungeonLead.RunBackOnFoot = 1
 #                      resurrection, instead of waiting until the healer gets to it on its own: only
 #                      when the dead bot is the resurrecter's own target, in its reach, with the mana
 #                      for the spell, and it neither walks, fights nor casts; repeated every 6
-#                      seconds until the bot is back or released. 0 = the healer decides alone.
+#                      seconds until the bot is back or released. A real player of the group who can
+#                      resurrect (alive, on the map, with a resurrection spell off cooldown, a druid's
+#                      Rebirth included) holds the release of a dead bot during the fight and for 90
+#                      seconds after it (10 minutes at most); he is not ordered, and the dead bot says in
+#                      party chat that it waits; the player's word `release` lets it go at once. A run of
+#                      bots alone is not affected. 0 = the healer decides alone.
 #                      Needs RunBackOnFoot 1. Read at server start.
 #        Default:     1
 
 AiPlayerbot.DungeonLead.RezOrder = 1
 
-#    AiPlayerbot.DungeonLead.PartyChat
-#        Description: 1 = the party listens to the player of the run in party chat. The words `oom`,
-#                      `mana` and `drinking` make the party hold the next walk and pull until the player
-#                      has their mana back (80%) and is not drinking, for 90 seconds at most (a fight
-#                      that is running does not count); `ready` ends the wait at once. Only
-#                      the player the run belongs to is heard, as the whole message, never a bot or
-#                      another player. A bot healer that the party waits for says once in party chat
-#                      that it is drinking. 0 = no word is listened to and the healer is silent.
-#                      Read at server start.
-#        Default:     1
+#    AiPlayerbot.DungeonLead.LeadershipAcquireTimeoutSeconds
+#        Description: How long a session waits to observe the tank as group leader after
+#                      requesting the transfer, before requesting it again. Range 1-60.
+#        Default:     5
 
-AiPlayerbot.DungeonLead.PartyChat = 1
+AiPlayerbot.DungeonLead.LeadershipAcquireTimeoutSeconds = 5
 
-#    AiPlayerbot.DungeonLead.AvoidAoe
-#        Description: 1 = the session keeps mod-playerbots' `avoid aoe` combat strategy on for every
-#                      bot of the party, the leader included: a bot standing in a harmful ground effect
-#                      (a persistent area aura, a damaging trap or trigger) steps out of it. mod-playerbots
-#                      adds it only to bots whose master is a real player, so a party without one (a
-#                      validation party) otherwise has none. Not added when `Playerbots.AutoAvoidAoe`
-#                      is 0 (the server owner's choice); put back as it was when the session ends.
-#                      0 = the session leaves the strategy as the bot has it. Read at server start.
-#        Default:     1
+#    AiPlayerbot.DungeonLead.LeadershipReturnTimeoutSeconds
+#        Description: Same for handing leadership back to the original leader on stop. Range 1-60.
+#        Default:     5
 
-AiPlayerbot.DungeonLead.AvoidAoe = 1
+AiPlayerbot.DungeonLead.LeadershipReturnTimeoutSeconds = 5
 
-#    AiPlayerbot.DungeonLead.TankOpensBoss
-#        Description: 1 = at a boss row of the route the party's damage dealers and healer do not
-#                      start attacking the boss before the leading tank has engaged it: the boss
-#                      attacks the tank, or the tank has been in combat with it for 2 seconds. The
-#                      party's own AI otherwise attacks the skull-marked boss as soon as it is marked
-#                      and in sight, which lets a member without threat open the fight (and take
-#                      the boss's first heavy hit) while the tank is still on its way. The wait ends
-#                      at the latest 6 seconds after the pull order, at once when the boss already
-#                      attacks another member, and with the pull. Healing, buffs and fighting what
-#                      attacks a member are not held. 0 = the party attacks as soon as the boss is
-#                      marked. Read at server start.
-#        Default:     1
+#    AiPlayerbot.DungeonLead.LeadershipMaxAttempts
+#        Description: Leadership requests per transfer before giving up (start is aborted,
+#                      handback is logged as failed). Range 1-10.
+#        Default:     3
 
-AiPlayerbot.DungeonLead.TankOpensBoss = 1
+AiPlayerbot.DungeonLead.LeadershipMaxAttempts = 3
 
-#    AiPlayerbot.DungeonLead.TankOpensPack
-#        Description: The same wait for a trash pack row of the route (a row that is no boss row): the
-#                      party's damage dealers and healer do not start attacking the row's creatures
-#                      before the leading tank has engaged them, with the same releases and the same
-#                      6 second bound after the pull order as TankOpensBoss. A pack of heroic elites
-#                      hits hard enough to kill a member that opened the fight within seconds. Only
-#                      rows with creatures of their own are held: a creature the leader meets on the
-#                      way, with no row, is not. 0 = never, 1 = in heroic dungeons only (a normal
-#                      dungeon is left exactly as it was), 2 = in every dungeon. Read at server start.
-#        Range:       0-2
-#        Default:     1
-
-AiPlayerbot.DungeonLead.TankOpensPack = 1
-
-#    AiPlayerbot.DungeonLead.HeroicRestHealthPct
-#        Description: In a heroic dungeon the pause after a fight lasts while a member of the party
-#                      (the leader included, a dead one or one on its way back not counted) is below
-#                      this health %, for HeroicRestSeconds at most, counted from the end of the
-#                      fight. A heroic pack kills a member who starts the fight hurt far more often;
-#                      the healer heals a member below Playerbots.AlmostFullHealth (85 by default),
-#                      so a value above that waits for natural regeneration only. A party that is not
-#                      back up to it within the bound walks on: this is a pause, not a recovery, and
-#                      cannot end a run. Normal dungeons are not affected (they wait for
-#                      PostCombatMinHealthPct as before). 0 = no rest. Read at server start.
-#        Range:       0-100
-#        Default:     85
-
-AiPlayerbot.DungeonLead.HeroicRestHealthPct = 85
-
-#    AiPlayerbot.DungeonLead.HeroicRestSeconds
-#        Description: The longest the pause after a fight in a heroic dungeon is held for
-#                      HeroicRestHealthPct; the next pack is not pulled during it. A value that is
-#                      not above PostCombatMinSeconds has no effect. 0 = no rest. Read at server
-#                      start.
-#        Range:       0-120
-#        Default:     20
-
-AiPlayerbot.DungeonLead.HeroicRestSeconds = 20
-
-#    AiPlayerbot.DungeonLead.ConeDodge
-#        Description: Some boss casts hit a cone in front of the boss and take their targets when the
-#                      cast ends (Utgarde Keep: Ingvar's Smash, and Dark Smash in his second form;
-#                      normal and heroic). 1 = a party member in the cone, or in the ring of about
-#                      3 yd around the boss, walks to the nearest open spot outside it as soon as the
-#                      cast is seen (ending a channel first), and nothing moves it back, jumps or
-#                      charges it to the boss until the cast ends (nor starts a spell with a cast
-#                      time while it is in the zone or walking);
-#                      a member no open spot is found for, or that is still in the zone after three
-#                      walk orders, is left to the class AI again. This sets aside mod-playerbots'
-#                      own Utgarde Keep tank dodge, which ends 2 yd behind the boss, inside the ring.
-#                      A cast that a member is in the middle of when the boss starts is stopped.
-#                      0 = nobody moves for a cast, the bots are left as mod-playerbots has them. A
-#                      dungeon without such a cast is decided exactly as before. Read at server start.
+########################################
+# DUNGEON FINDER
+########################################
+#
+# Starting a run from the dungeon finder, and the optional fill of a solo queue (off by default).
+#
+#    AiPlayerbot.DungeonLead.QueueAutoStart
+#        Description: 1 = a group the dungeon finder formed is led by its bot tank as soon as it is in
+#                      a dungeon this module has a route for and a real player is in it (the party
+#                      waits for its player like a run started with "startdungeon"). A player tank
+#                      leads themselves; a dungeon without a route gets one short party message. When
+#                      the route ends the leader hands the lead back; the bots leave the group a little
+#                      after the dungeon finder reports the dungeon finished - a route that ends short of
+#                      the dungeon's end (a partly modeled dungeon) leaves the party in place, and the
+#                      bots leave once the finder reports the dungeon done. Filling
+#                      the queue with bots is mod-playerbots' job (Playerbots.RandomBotJoinLfg).
 #        Range:       0-1
-#        Default:     1
+#        Default:     0
 
-AiPlayerbot.DungeonLead.ConeDodge = 1
+AiPlayerbot.DungeonLead.QueueAutoStart = 0
+
+#    AiPlayerbot.DungeonLead.QueueFill
+#        Description: A player on QueueFillAccounts who waits ALONE in the dungeon finder for ONE dungeon
+#                      that has a route (not a random dungeon) gets the other seats of the party from the
+#                      bots of mod-playerbots' AddClass accounts (the characters of the accounts that have
+#                      account_type 2 in the table playerbots_account_type). The bots log in at the player's
+#                      level (or the nearest level the dungeon takes) and join the finder for the same dungeon
+#                      with the missing roles (a tank and three damage dealers for a healer, and so on). The
+#                      finder forms an ordinary group, which the queue start leads, so this needs
+#                      QueueAutoStart = 1. While it waits, the fill keeps random bots out of the finder for
+#                      that dungeon. The player's own queue is never touched. If the player leaves the queue
+#                      the bots leave it too; a failed proposal is tried again twice; when the run is over the
+#                      bots go back to the AddClass pool. One `queue_fill` record per fill is written to
+#                      DungeonLeadCampaigns.jsonl. Read at server start.
+#        Default:     0 (off)
+
+AiPlayerbot.DungeonLead.QueueFill = 0
+
+#    AiPlayerbot.DungeonLead.QueueFillAccounts
+#        Description: Comma-separated account ids the fill is made for. Empty = nobody.
+#        Default:     ""
+
+AiPlayerbot.DungeonLead.QueueFillAccounts =
+
+########################################
+# TELEMETRY AND DEBUG
+########################################
+#
+# Notes for bug reports and the data files the module writes.
+#
+#    AiPlayerbot.DungeonLead.DebugDefault
+#        Description: Default state of the per-session "startdungeon debug" verbose log.
+#        Default:     0
+
+AiPlayerbot.DungeonLead.DebugDefault = 0
 
 #    AiPlayerbot.DungeonLead.EnemyCastTelemetry
 #        Description: Telemetry only: what the hostile creatures that fight a dungeon session's party cast, per
@@ -427,16 +1222,63 @@ AiPlayerbot.DungeonLead.ConeDodge = 1
 
 AiPlayerbot.DungeonLead.EnemyCastTelemetry = 1
 
-#    AiPlayerbot.DungeonLead.BossStateFromInstance
-#        Description: 1 = a route boss that the instance's completed-encounter mask credits as done, with
-#                      nothing of it alive, counts as killed, so the party does not walk to and wait for
-#                      a boss that died before the session started; a boss the mask credits but that is
-#                      alive again is fought. A living boss is never skipped.
-#                      0 = only kills the session saw itself, and creature presence, decide.
-#                      Read at server start.
+########################################
+# TESTING (test servers only, off by default)
+########################################
+#
+# Settings for people who test the module: validation campaigns, the unattended canary, the dungeon
+# scan and the capability table. A normal server leaves all of them alone. See docs/testing.md.
+#
+#    AiPlayerbot.DungeonLead.CanaryEnabled
+#        Description: Auto-start dungeon-lead on bot-only groups that queue for an allowed dungeon.
+#        Default:     0
+
+AiPlayerbot.DungeonLead.CanaryEnabled = 0
+
+#    AiPlayerbot.DungeonLead.CanaryAllowedLfgIds
+#        Description: Comma-separated LFG dungeon ids the canary is allowed to act on. Empty = none.
+#        Default:     ""
+
+AiPlayerbot.DungeonLead.CanaryAllowedLfgIds =
+
+#    AiPlayerbot.DungeonLead.CanaryMaxConcurrent
+#        Description: Max simultaneous canary/test-bot-pool sessions sharing one concurrency budget.
 #        Default:     1
 
-AiPlayerbot.DungeonLead.BossStateFromInstance = 1
+AiPlayerbot.DungeonLead.CanaryMaxConcurrent = 1
+
+#    AiPlayerbot.DungeonLead.CanaryTimeoutMinutes
+#        Description: Force-stop a canary session that never reaches a terminal outcome.
+#        Default:     45
+
+AiPlayerbot.DungeonLead.CanaryTimeoutMinutes = 45
+
+#    AiPlayerbot.DungeonLead.MaxPartiesPerRun
+#        Description: Cap on parties formed by one DungeonTestBotPool "run" call, to avoid a
+#                      same-tick login/group/teleport burst.
+#        Default:     5
+
+AiPlayerbot.DungeonLead.MaxPartiesPerRun = 5
+
+#    AiPlayerbot.DungeonLead.ValidationAutostart
+#        Description: Comma-separated LFG ids for one `.dungeonlead validate` campaign started
+#                      automatically 2 minutes after the world starts (once per process), in this
+#                      order; an id listed twice is run twice. For an unattended test server
+#                      without console or SOAP access. If a scan, a campaign or a test or canary
+#                      session is running at that time it tries again every 30 seconds, for 15
+#                      minutes at most (a solo queue fill of a real player does not count). Empty = off.
+#        Default:     "" (off)
+
+AiPlayerbot.DungeonLead.ValidationAutostart = ""
+
+#    AiPlayerbot.DungeonLead.ValidationRepeat
+#        Description: How many times a validation campaign runs its dungeon list. When the queue
+#                      runs empty the list is queued again, so a slot that finishes a run starts
+#                      the next one instead of waiting for the campaign's longest runs. 0 = repeat
+#                      until `.dungeonlead validate stop` or a restart. Range 0-1000.
+#        Default:     1
+
+AiPlayerbot.DungeonLead.ValidationRepeat = 1
 
 #    AiPlayerbot.DungeonLead.ValidationParallel
 #        Description: How many dungeons `.dungeonlead validate` runs at the same time, each with its
@@ -444,31 +1286,6 @@ AiPlayerbot.DungeonLead.BossStateFromInstance = 1
 #        Default:     3
 
 AiPlayerbot.DungeonLead.ValidationParallel = 3
-
-#    AiPlayerbot.DungeonLead.StepWalkLimitSeconds
-#        Description: Walking time one route step (travel, trash, boss) may take before it counts
-#                     as failed (optional: skipped; boss/required: retried, then the run ends
-#                     partial). Only consecutive walking counts - fights, waits and pauses do not.
-#                     Catches a walk that keeps making progress without ever finishing the step.
-#        Range:       60-3600
-#        Default:     600
-
-AiPlayerbot.DungeonLead.StepWalkLimitSeconds = 600
-
-#    AiPlayerbot.DungeonLead.QueueAutoStart
-#        Description: 1 = a group the dungeon finder formed is led by its bot tank as soon as it is in
-#                      a dungeon this module has a route for and a real player is in it (the party
-#                      waits for its player like a run started with "startdungeon"). A player tank
-#                      leads themselves; a dungeon without a route gets one short party message. When
-#                      the route ends the leader hands the lead back; the bots leave the group a little
-#                      after the dungeon finder reports the dungeon finished - a route that ends short of
-#                      the dungeon's end (a partly modeled dungeon) leaves the party in place, and the
-#                      bots leave once the finder reports the dungeon done. Filling
-#                      the queue with bots is mod-playerbots' job (Playerbots.RandomBotJoinLfg).
-#        Range:       0-1
-#        Default:     0
-
-AiPlayerbot.DungeonLead.QueueAutoStart = 0
 
 #    AiPlayerbot.DungeonLead.ValidationQueue
 #        Description: Test tool, with ValidationSimPlayer: a validation party joins the dungeon finder
@@ -489,7 +1306,7 @@ AiPlayerbot.DungeonLead.ValidationQueue = 0
 #                      Elemental, druid Balance, or the cat for a Feral druid that tanks by its
 #                      form or by Thick Hide) and a bot that still tanks or heals, or ends up with
 #                      no talent points (its premade spec link is not set), is not used; a damage
-#                      spec the randomizer picked is kept. 0 = the randomizer's choice, as before.
+#                      spec the randomizer picked is kept. 0 = the randomizer's choice.
 #        Range:       0-1
 #        Default:     1
 
@@ -521,6 +1338,98 @@ AiPlayerbot.DungeonLead.ValidationDpsSpec = 1
 #        Default:     ""
 
 AiPlayerbot.DungeonLead.ValidationPartySet = ""
+
+#    AiPlayerbot.DungeonLead.ValidationLevelTiers
+#        Description: Test tool: the levels a validation campaign sends its parties in at, instead of
+#                      the dungeon's finder target level. A list of levels or of min, mid and max (the
+#                      lowest, the middle and the highest level the dungeon finder admits for the
+#                      dungeon), e.g. "15,20,25" or "min,mid,max" (Deadmines: 15, 20, 25). A level
+#                      outside the dungeon's finder range is no tier of it and is logged. The tier of a
+#                      run follows from the run alone (its pass number and its dungeon's place in the
+#                      campaign's list), spread so that every party of ValidationPartySet meets every
+#                      tier equally often. The tier is in the `start` event (`tier`), in `run_result`
+#                      and in scenario_id (the level). Empty = off: every run goes in at the target level.
+#                      Read at server start. The test characters of the pool keep the level
+#                      (and, with ValidationGearBands, the gear) they were last made at: after a
+#                      campaign with tiers they stand at the last tier's level and in its gear until
+#                      a run prepares them again. The band file must have a band for each tier (the
+#                      tiers of data/gear_bands.tsv, 15, 20 and 25, or of data/gear_bands_t17.tsv, 17, 20 and 25, are those of
+#                      tools/gen_gear_bands.py --levels);
+#                      with ValidationFitCheck a tier without a band is not checked and is logged.
+#        Default:     ""
+
+AiPlayerbot.DungeonLead.ValidationLevelTiers = ""
+
+#    AiPlayerbot.DungeonLead.ValidationGearBands
+#        Description: Test tool: the test bots of a validation party wear what a party of their level
+#                      could really have (the gear band file, data/gear_bands.tsv, written by
+#                      tools/gen_gear_bands.py) instead of the randomizer's gear. The randomizer still
+#                      does the spells, talents and skills; its equipment comes off and the outfit of
+#                      the bot's class and role at the level goes on; no enchants, no gems. A level the
+#                      file has no band for leaves the randomizer's gear on (logged). The gear stays
+#                      on the pool's characters after the run, like their level. 0 = off.
+#        Range:       0-1
+#        Default:     0
+
+AiPlayerbot.DungeonLead.ValidationGearBands = 0
+
+#    AiPlayerbot.DungeonLead.ValidationGearBandFile
+#        Description: Path of the gear band file for ValidationGearBands and ValidationFitCheck, read
+#                      once when the configuration is read.
+#        Default:     ""
+
+AiPlayerbot.DungeonLead.ValidationGearBandFile = ""
+
+#    AiPlayerbot.DungeonLead.ValidationPartyMix
+#        Description: Test tool: the share of validation runs, in percent, whose party is a generated
+#                      composition instead of the party of ValidationPartySet (or the single party): a
+#                      tank, a healer and three damage dealers of classes and specs that can fill the
+#                      role at the run's level (never a Protection paladin below 16, never a death
+#                      knight below 55, never a Feral druid as a damage dealer), at most two of a class,
+#                      no damage spec twice. Which runs, and the composition, follow from the run alone and
+#                      ValidationPartyMixSeed. The composition's id (`MX` and a hash of its seats) is the
+#                      party_id of the run, so equal compositions pool together. 0 = off, 100 = every run.
+#        Range:       0-100
+#        Default:     0
+
+AiPlayerbot.DungeonLead.ValidationPartyMix = 0
+
+#    AiPlayerbot.DungeonLead.ValidationPartyMixSeed
+#        Description: Seed of the generated compositions of ValidationPartyMix.
+#        Range:       0-2147483647
+#        Default:     0
+
+AiPlayerbot.DungeonLead.ValidationPartyMixSeed = 0
+
+#    AiPlayerbot.DungeonLead.ValidationFitCheck
+#        Description: Test tool: when a validation run starts, every member of its group on the map
+#                      (bots and a real player's character alike) is checked against the run's tier:
+#                      its level is the tier, no item needs more than its level, no epic item, blue items
+#                      within the band, mostly green or blue, the average item level in the band, enough
+#                      slots filled and, with ValidationGearBands, every item named by the band file. Each
+#                      member's level, average item level, highest required level and quality counts are
+#                      written into the `start` event (`fit`). A member that does not fit ends the run at
+#                      once as `setup_mismatch` (an infrastructure failure the run evaluation leaves out
+#                      of its counts); the campaign tries the run again with fresh bots, and a group
+#                      the queue start sent in is recorded once and not tried again. A tier or level
+#                      the band file has no band for is not checked: an error is logged when the
+#                      campaign starts, and the runs at that level go in unchecked. Needs
+#                      ValidationGearBandFile. 0 = off.
+#        Range:       0-1
+#        Default:     0
+
+AiPlayerbot.DungeonLead.ValidationFitCheck = 0
+
+#    AiPlayerbot.DungeonLead.ValidationFitTier
+#        Description: The tier level a session outside a validation campaign is checked against
+#                      (a run that a player started): with
+#                      ValidationFitCheck every member is judged against this level and the gear band at
+#                      its start; a party that does not fit is logged (and its fit kept in the run's
+#                      context) but the run starts all the same. 0 = no check for such sessions.
+#        Range:       0-80
+#        Default:     0
+
+AiPlayerbot.DungeonLead.ValidationFitTier = 0
 
 #    AiPlayerbot.DungeonLead.ValidationSimPlayer
 #        Description: Test tool, never for a normal server. 1 = the first dps, 2 = the healer of each
@@ -555,20 +1464,137 @@ AiPlayerbot.DungeonLead.ValidationSimPlayerSeed = 0
 
 AiPlayerbot.DungeonLead.ValidationSimAbsenceScale = 100
 
-#    AiPlayerbot.DungeonLead.ValidationAutostart
-#        Description: Comma-separated LFG ids for one `.dungeonlead validate` campaign started
-#                      automatically 2 minutes after the world starts (once per process), in this
-#                      order; an id listed twice is run twice. For an unattended test server
-#                      without console or SOAP access. Empty = off.
+#    AiPlayerbot.DungeonLead.CapabilityTableFile
+#        Description: Path of the capability table, data/capabilities.tsv of the module (written by
+#                      tools/gen_capabilities.py), read once when the configuration is read. Needed by
+#                      ValidationSpellbookCheck and CapabilityPlan; if it cannot be read both are turned
+#                      off with a log line.
+#        Default:     ""
+
+AiPlayerbot.DungeonLead.CapabilityTableFile = ""
+
+#    AiPlayerbot.DungeonLead.CapabilityNeedsFile
+#        Description: Path of the route needs, data/route_needs.tsv of the module (written by
+#                      tools/gen_route_needs.py), read once when the configuration is read. Needed by
+#                      CapabilityPlan.
+#        Default:     ""
+
+AiPlayerbot.DungeonLead.CapabilityNeedsFile = ""
+
+#    AiPlayerbot.DungeonLead.ValidationSpellbookCheck
+#        Description: Test tool: when a validation run starts, the spellbook of every bot in the group is
+#                      compared with the capability table for its class, talent tree and level: a spell
+#                      that every test pool bot of the tree has and the bot lacks (`missing`), or one that
+#                      no pool bot of the tree has and no player of the tree can have at that level
+#                      (`extra`). A rank above the pool's that a player can have (a quest reward) or
+#                      that the server's level-up spell module gives is listed as `extra_known` and
+#                      is never a difference. What the bot has for each
+#                      category of the table, and the three lists, are written into the `start` event
+#                      (`fit`, per member `spellbook`). 1 = a difference ends the run as `setup_mismatch`
+#                      with the reason `spellbook`, like a party that does not fit its tier (the reasons
+#                      are shared with ValidationFitCheck, which this key does not need); 2 = log only:
+#                      the same dump and a log line, never a mismatch. Needs CapabilityTableFile. 0 = off.
+#        Range:       0-2
+#        Default:     0
+
+AiPlayerbot.DungeonLead.ValidationSpellbookCheck = 0
+
+#    AiPlayerbot.DungeonLead.CapabilityPlan
+#        Description: When a session starts for a dungeon finder entry, the needs of its route (crowd
+#                      control by creature type, interrupt, taunt, ranged pull, dispel, heal, resurrection)
+#                      are resolved against the party: each need to a spell from the capability table that
+#                      a member has in its spellbook, or to `no_tool`. One `capability_plan` event and one
+#                      `no_tool` event per unmet need are written, with the fallback the plan goes on with
+#                      (kill order, line of sight, tank positioning). Nothing else changes: the fallbacks
+#                      are what the module does without the tool. Needs CapabilityTableFile and
+#                      CapabilityNeedsFile. 0 = off.
+#        Range:       0-1
+#        Default:     0
+
+AiPlayerbot.DungeonLead.CapabilityPlan = 0
+
+#    AiPlayerbot.DungeonLead.ScanEnabled
+#        Description: Test tool: allows the dungeon scan (`.dungeonlead scan <lfgId>...`, docs/scan.md).
+#                      A scan sends one test bot, made immune to creatures and held still between
+#                      steps, into a fresh instance of the dungeon, lets it stand at every spot of the
+#                      dungeon's route and along the way between the spots, and writes what the
+#                      game itself says there (what blocks a player, which door is closed, which
+#                      creatures are alive and where, what they would see) to one file per scan in
+#                      the server's log directory. Nothing is fought, opened or changed. 0 = the
+#                      command refuses and ScanAutostart is ignored.
+#                      Every scan opens a new instance, which counts towards the account's
+#                      MaxInstancesPerHour of the world settings: the scan takes characters of the
+#                      accounts in turn (the one with the fewest scan entries in the last hour), but
+#                      entries made by other tests are not known to it. A scan that finds every
+#                      account at the limit for scans does not enter; raise the limit for the time of
+#                      the tests if scans are run in a row.
+#        Range:       0-1
+#        Default:     0
+
+AiPlayerbot.DungeonLead.ScanEnabled = 0
+
+#    AiPlayerbot.DungeonLead.ScanAutostart
+#        Description: Comma-separated LFG ids scanned one after another, 150 seconds after the world
+#                      starts (once per process), with ScanEnabled = 1; like ValidationAutostart it
+#                      tries again every 30 seconds for 15 minutes while a campaign or a test
+#                      session is running. Empty = off.
 #        Default:     "" (off)
 
-AiPlayerbot.DungeonLead.ValidationAutostart = ""
+AiPlayerbot.DungeonLead.ScanAutostart = ""
 
-#    AiPlayerbot.DungeonLead.ValidationRepeat
-#        Description: How many times a validation campaign runs its dungeon list. When the queue
-#                      runs empty the list is queued again, so a slot that finishes a run starts
-#                      the next one instead of waiting for the campaign's longest runs. 0 = repeat
-#                      until `.dungeonlead validate stop` or a restart. Range 0-1000.
-#        Default:     1
+#    AiPlayerbot.DungeonLead.ScanStepYards
+#        Description: The scan bot stands at a spot every this many yards along the way between two
+#                      route spots, so the creatures along it are awake (a creature moves only near
+#                      a player) and the blocking tests see the real surroundings.
+#        Range:       5-80
+#        Default:     25
 
-AiPlayerbot.DungeonLead.ValidationRepeat = 1
+AiPlayerbot.DungeonLead.ScanStepYards = 25
+
+#    AiPlayerbot.DungeonLead.ScanDwellSeconds
+#        Description: How long the scan bot stands at every route spot while the positions of the
+#                      moving creatures near it are sampled. 0 = no sampling.
+#        Range:       0-120
+#        Default:     10
+
+AiPlayerbot.DungeonLead.ScanDwellSeconds = 10
+
+#    AiPlayerbot.DungeonLead.ScanSampleSeconds
+#        Description: The time between two samples of the moving creatures during a dwell.
+#        Range:       1-10
+#        Default:     2
+
+AiPlayerbot.DungeonLead.ScanSampleSeconds = 2
+
+#    AiPlayerbot.DungeonLead.ScanSampleRadius
+#        Description: Creatures that move (patrols, wanderers) within this many yards of the scan
+#                      bot are sampled during a dwell.
+#        Range:       20-300
+#        Default:     100
+
+AiPlayerbot.DungeonLead.ScanSampleRadius = 100
+
+#    AiPlayerbot.DungeonLead.ScanTickBudgetMs
+#        Description: The scan's work is cut into pieces and one world update runs pieces only until
+#                      this many milliseconds are spent (one piece, a single path search, can run a
+#                      little over).
+#        Range:       1-20
+#        Default:     3
+
+AiPlayerbot.DungeonLead.ScanTickBudgetMs = 3
+
+#    AiPlayerbot.DungeonLead.ScanTimeoutMinutes
+#        Description: A scan that has not finished after this long is ended (and its bot released).
+#        Range:       5-240
+#        Default:     30
+
+AiPlayerbot.DungeonLead.ScanTimeoutMinutes = 30
+
+#    AiPlayerbot.DungeonLead.ScanProbeFile
+#        Description: Optional file of sight lines the scan tests with the live game (static
+#                      models and the models of game objects such as closed doors), read when a scan
+#                      starts: one line per probe, tab separated: id, then the x, y, z of the first
+#                      spot and the x, y, z of the second. Empty = no probes.
+#        Default:     "" (none)
+
+AiPlayerbot.DungeonLead.ScanProbeFile = ""
