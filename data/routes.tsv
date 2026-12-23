@@ -815,23 +815,23 @@
 20	-	48	boss	Amnennar the Coldbringer
 20	-	49	optional	Plaguemaw the Rotting	quest event
 # Uldaman (src: icy-veins.com/wow-classic/uldaman-dungeon-guide)
-22	-	1	boss	Baelog	with Eric "The Swift" + Olaf
+22	-	1	boss	Baelog	with Eric "The Swift" + Olaf; team=horde
 22	-	2	optional	Uldaman path Baelog to Revelosh 1	path anchor: the way from Baelog to Revelosh (the straight line leaves the mesh)
 22	-	3	optional	Stonevault Oracle	the way to Revelosh: a Stonevault Cave Lurker and a Stonevault Oracle
 22	-	4	optional	Stonevault Cave Lurker	the way to Revelosh: lone Stonevault Cave Lurker
 22	-	5	optional	Stonevault Cave Lurker	the way to Revelosh: lone Stonevault Cave Lurker
 22	-	6	optional	Stonevault Oracle	the way to Revelosh: lone Stonevault Oracle
-22	-	7	optional	Stonevault Rockchewer	the way to Revelosh: lone Stonevault Rockchewer
+22	-	7	optional	Stonevault Rockchewer	the way to Revelosh: Stonevault Rockchewer with others close by
 22	-	8	optional	Stonevault Rockchewer	the way to Revelosh: two Stonevault Rockchewers and a Stonevault Oracle
-22	-	9	optional	Stonevault Oracle	the way to Revelosh: lone Stonevault Oracle
+22	-	9	optional	Stonevault Oracle	the way to Revelosh: Stonevault Oracle with others close by
 22	-	10	boss	Revelosh
 22	-	11	optional	Stonevault Cave Lurker	the way to Ancient Stone Keeper: two Stonevault Cave Lurkers
-22	-	12	optional	Stonevault Ambusher	the way to Ancient Stone Keeper: lone Stonevault Ambusher
+22	-	12	optional	Stonevault Ambusher	the way to Ancient Stone Keeper: Stonevault Ambusher with others close by
 22	-	13	optional	Stonevault Ambusher	the way to Ancient Stone Keeper: three Stonevault Ambushers
-22	-	14	optional	Stonevault Cave Lurker	the way to Ancient Stone Keeper: lone Stonevault Cave Lurker
+22	-	14	optional	Stonevault Cave Lurker	the way to Ancient Stone Keeper: Stonevault Cave Lurker with others close by
 22	-	15	optional	Stonevault Cave Lurker	the way to Ancient Stone Keeper: lone Stonevault Cave Lurker
-22	-	16	optional	Stonevault Oracle	the way to Ancient Stone Keeper: lone Stonevault Oracle
-22	-	17	optional	Ironaya	door needs Staff of Prehistoria
+22	-	16	optional	Stonevault Oracle	the way to Ancient Stone Keeper: Stonevault Oracle with others close by
+22	-	17	skip	Ironaya	not walked: the seal needs the Staff of Prehistoria
 22	-	18	optional	Uldaman path Revelosh to Ancient Stone Keeper 1	path anchor: the way from Revelosh to Ancient Stone Keeper (a leg of 118 yd of path and the straight line leaves the mesh)
 22	-	19	optional	Uldaman path Revelosh to Ancient Stone Keeper 2	path anchor: the way from Revelosh to Ancient Stone Keeper (a leg of 118 yd of path and the straight line leaves the mesh)
 22	-	20	optional	Uldaman path Revelosh to Ancient Stone Keeper 3	path anchor: the way from Revelosh to Ancient Stone Keeper (a leg of 118 yd of path and the straight line leaves the mesh)
@@ -840,42 +840,42 @@
 22	-	23	optional	Cleft Scorpid	the way to Ancient Stone Keeper: four Cleft Scorpids
 22	-	24	optional	Jadespine Basilisk	the way to Ancient Stone Keeper: lone Jadespine Basilisk
 22	-	25	optional	Venomlash Scorpid	the way to Ancient Stone Keeper: lone Venomlash Scorpid
-22	-	26	optional	Jadespine Basilisk	the way to Ancient Stone Keeper: lone Jadespine Basilisk
-22	-	27	optional	Uldaman path Revelosh to Ancient Stone Keeper 6	path anchor: the way from Revelosh to Ancient Stone Keeper (the straight line leaves the mesh)
-22	-	28	optional	Earthen Rocksmasher	the way to Ancient Stone Keeper: three Earthen Rocksmashers and an Earthen Sculptor
-22	-	29	optional	Uldaman path Revelosh to Ancient Stone Keeper 7	path anchor: the way from Revelosh to Ancient Stone Keeper (the straight line leaves the mesh)
-22	-	30	optional	Uldaman path Revelosh to Ancient Stone Keeper 8	path anchor: the way from Revelosh to Ancient Stone Keeper (the straight line leaves the mesh)
-22	-	31	optional	Uldaman path Revelosh to Ancient Stone Keeper 9	path anchor: the way from Revelosh to Ancient Stone Keeper (the straight line leaves the mesh)
-22	-	32	optional	Uldaman path Revelosh to Ancient Stone Keeper 10	path anchor: the way from Revelosh to Ancient Stone Keeper (the straight line leaves the mesh)
-22	-	33	optional	Earthen Rocksmasher	the way to Ancient Stone Keeper: three Earthen Rocksmashers
-22	-	34	optional	Earthen Sculptor	the way to Ancient Stone Keeper: two Earthen Sculptors and an Earthen Rocksmasher
-22	-	35	optional	Uldaman path Revelosh to Ancient Stone Keeper 11	path anchor: the way from Revelosh to Ancient Stone Keeper (the straight line leaves the mesh)
-22	-	36	optional	Earthen Sculptor	the way to Ancient Stone Keeper: two Earthen Rocksmashers and two Earthen Sculptors
-22	-	37	optional	Earthen Rocksmasher	the way to Ancient Stone Keeper: lone Earthen Rocksmasher
-22	-	38	boss	Ancient Stone Keeper
-22	-	39	optional	Earthen Sculptor	the way to Galgann Firehammer: lone Earthen Sculptor
-22	-	40	optional	Uldaman path Ancient Stone Keeper to Galgann Firehammer 1	path anchor: the way from Ancient Stone Keeper to Galgann Firehammer (the straight line leaves the mesh)
-22	-	41	optional	Earthen Sculptor	the way to Galgann Firehammer: an Earthen Rocksmasher and an Earthen Sculptor
-22	-	42	optional	Uldaman path Ancient Stone Keeper to Galgann Firehammer 2	path anchor: the way from Ancient Stone Keeper to Galgann Firehammer (the straight line leaves the mesh)
-22	-	43	optional	Earthen Rocksmasher	the way to Galgann Firehammer: two Earthen Rocksmashers
-22	-	44	optional	Uldaman path Ancient Stone Keeper to Galgann Firehammer 3	path anchor: the way from Ancient Stone Keeper to Galgann Firehammer (a leg of 66 yd of path and the straight line leaves the mesh)
-22	-	45	optional	Uldaman path Ancient Stone Keeper to Galgann Firehammer 4	path anchor: the way from Ancient Stone Keeper to Galgann Firehammer (a leg of 66 yd of path and the straight line leaves the mesh)
-22	-	46	optional	Uldaman path Ancient Stone Keeper to Galgann Firehammer 5	path anchor: the way from Ancient Stone Keeper to Galgann Firehammer (a leg of 66 yd of path and the straight line leaves the mesh)
-22	-	47	optional	Deadly Cleft Scorpid	the way to Galgann Firehammer: four Deadly Cleft Scorpids
+22	-	26	optional	Uldaman path Revelosh to Ancient Stone Keeper 6	path anchor: the way from Revelosh to Ancient Stone Keeper (the straight line leaves the mesh)
+22	-	27	optional	Earthen Rocksmasher	the way to Ancient Stone Keeper: three Earthen Rocksmashers and an Earthen Sculptor
+22	-	28	optional	Uldaman path Revelosh to Ancient Stone Keeper 7	path anchor: the way from Revelosh to Ancient Stone Keeper (the straight line leaves the mesh)
+22	-	29	optional	Uldaman path Revelosh to Ancient Stone Keeper 8	path anchor: the way from Revelosh to Ancient Stone Keeper (the straight line leaves the mesh)
+22	-	30	optional	Uldaman path Revelosh to Ancient Stone Keeper 9	path anchor: the way from Revelosh to Ancient Stone Keeper (the straight line leaves the mesh)
+22	-	31	optional	Uldaman path Revelosh to Ancient Stone Keeper 10	path anchor: the way from Revelosh to Ancient Stone Keeper (the straight line leaves the mesh)
+22	-	32	optional	Earthen Rocksmasher	the way to Ancient Stone Keeper: three Earthen Rocksmashers; pulled back up the way, out of reach of the Sculptors' group behind them; stand=-88/300/-49.5; fight=spot
+22	-	33	optional	Earthen Sculptor	the way to Ancient Stone Keeper: two Earthen Sculptors and an Earthen Rocksmasher; pulled back up the way, away from the group at the corner; stand=-84/290/-47; fight=spot
+22	-	34	optional	Earthen Rocksmasher	the way to Ancient Stone Keeper: the group at the corner (Earthen Rocksmashers and two Earthen Sculptors); pulled north, out of reach of the units on the slope behind it; stand=-84/262/-47.5; fight=spot
+22	-	35	optional	Earthen Rocksmasher	the way to Ancient Stone Keeper: two Earthen Rocksmashers on the slope past the corner (two Stone Stewards patrol here); stand=-73/241/-49.7; fight=spot
+22	-	36	optional	Earthen Rocksmasher	the way to Ancient Stone Keeper: lone Earthen Rocksmasher; pulled from the west, out of reach of the Keeper and the units beside him; stand=-72/233/-49.8; fight=spot
+22	-	37	boss	Ancient Stone Keeper
+22	-	38	optional	Earthen Sculptor	the way to Galgann Firehammer: Earthen Sculptor with others close by
+22	-	39	optional	Uldaman path Ancient Stone Keeper to Galgann Firehammer 1	path anchor: the way from Ancient Stone Keeper to Galgann Firehammer (the straight line leaves the mesh)
+22	-	40	optional	Earthen Sculptor	the way to Galgann Firehammer: an Earthen Rocksmasher and an Earthen Sculptor
+22	-	41	optional	Uldaman path Ancient Stone Keeper to Galgann Firehammer 2	path anchor: the way from Ancient Stone Keeper to Galgann Firehammer (the straight line leaves the mesh)
+22	-	42	optional	Earthen Rocksmasher	the way to Galgann Firehammer: two Earthen Rocksmashers
+22	-	43	optional	Uldaman path Ancient Stone Keeper to Galgann Firehammer 3	path anchor: the way from Ancient Stone Keeper to Galgann Firehammer (a leg of 66 yd of path and the straight line leaves the mesh)
+22	-	44	optional	Uldaman path Ancient Stone Keeper to Galgann Firehammer 4	path anchor: the way from Ancient Stone Keeper to Galgann Firehammer (a leg of 66 yd of path and the straight line leaves the mesh)
+22	-	45	optional	Deadly Cleft Scorpid	the way to Galgann Firehammer: the nest of Deadly Cleft Scorpids in the hollow; pulled back to the west, out of reach of the Stonevault hall; stand=-26/323/-39.9; fight=spot
+22	-	46	optional	Stonevault Brawler	the west end of the Stonevault hall (a Brawler and a Geomancer): the way north passes within their reach; pulled to the west; stand=-16/319/-39.5; fight=spot
+22	-	47	optional	Uldaman path Ancient Stone Keeper to Galgann Firehammer 5	path anchor: the way from Ancient Stone Keeper to Galgann Firehammer (a leg of 66 yd of path and the straight line leaves the mesh)
 22	-	48	optional	Uldaman path Ancient Stone Keeper to Galgann Firehammer 6	path anchor: the way from Ancient Stone Keeper to Galgann Firehammer (a leg of 62 yd of path and the straight line leaves the mesh)
-22	-	49	optional	Shadowforge Sharpshooter	the way to Galgann Firehammer: two Shadowforge Sharpshooters
-22	-	50	optional	Uldaman path Ancient Stone Keeper to Galgann Firehammer 7	path anchor: the way from Ancient Stone Keeper to Galgann Firehammer (the straight line leaves the mesh)
-22	-	51	boss	Galgann Firehammer
-22	-	52	optional	Uldaman path Galgann Firehammer to Grimlok 1	path anchor: the way from Galgann Firehammer to Grimlok (a leg of 88 yd of path and the straight line leaves the mesh)
-22	-	53	optional	Uldaman path Galgann Firehammer to Grimlok 2	path anchor: the way from Galgann Firehammer to Grimlok (a leg of 88 yd of path and the straight line leaves the mesh)
-22	-	54	optional	Uldaman path Galgann Firehammer to Grimlok 3	path anchor: the way from Galgann Firehammer to Grimlok (a leg of 88 yd of path and the straight line leaves the mesh)
-22	-	55	optional	Uldaman path Galgann Firehammer to Grimlok 4	path anchor: the way from Galgann Firehammer to Grimlok (a leg of 88 yd of path and the straight line leaves the mesh)
-22	-	56	optional	Stonevault Brawler	the way to Grimlok: a Stonevault Brawler and a Stonevault Geomancer
-22	-	57	optional	Stonevault Brawler	the way to Grimlok: lone Stonevault Brawler
-22	-	58	optional	Stonevault Geomancer	the way to Grimlok: two Stonevault Brawlers and a Stonevault Geomancer
-22	-	59	optional	Uldaman path Galgann Firehammer to Grimlok 5	path anchor: the way from Galgann Firehammer to Grimlok (the straight line leaves the mesh)
-22	-	60	optional	Stonevault Brawler	the way to Grimlok: two Stonevault Brawlers and a Stonevault Geomancer
-22	-	61	optional	Stonevault Geomancer	the way to Grimlok: a Stonevault Brawler and a Stonevault Geomancer
+22	-	49	optional	Shadowforge Sharpshooter	the way to Galgann Firehammer: two Shadowforge Sharpshooters; pulled from the south end of the room, out of reach of the casters behind them; stand=-4/360/-42; fight=spot
+22	-	50	optional	Shadowforge Darkcaster	Galgann's room: a Shadowforge Darkcaster and an Archaeologist on the east side; pulled towards the entrance, out of reach of Galgann; stand=-4/377/-43.5; fight=spot
+22	-	51	optional	Shadowforge Archaeologist	Galgann's room: a Shadowforge Archaeologist and a Darkcaster at the back; pulled away from Galgann; stand=0/386/-43.6; fight=spot
+22	-	52	optional	Uldaman path Ancient Stone Keeper to Galgann Firehammer 7	path anchor: the way from Ancient Stone Keeper to Galgann Firehammer (the straight line leaves the mesh)
+22	-	53	boss	Galgann Firehammer
+22	-	54	optional	Uldaman path Galgann Firehammer to Grimlok 1	path anchor: the way from Galgann Firehammer to Grimlok (a leg of 88 yd of path and the straight line leaves the mesh)
+22	-	55	optional	Uldaman path Galgann Firehammer to Grimlok 2	path anchor: the way from Galgann Firehammer to Grimlok (a leg of 88 yd of path and the straight line leaves the mesh)
+22	-	56	optional	Uldaman path Galgann Firehammer to Grimlok 3	path anchor: the way from Galgann Firehammer to Grimlok (a leg of 88 yd of path and the straight line leaves the mesh)
+22	-	57	optional	Stonevault Brawler	the way to Grimlok: lone Stonevault Brawler; stand=14/359/-43.3; fight=spot
+22	-	58	optional	Stonevault Brawler	the way to Grimlok: a Stonevault Brawler and a Stonevault Geomancer; stand=26/364/-40; fight=spot
+22	-	59	optional	Stonevault Geomancer	the way to Grimlok: two Stonevault Brawlers and a Stonevault Geomancer; stand=50/379/-39; fight=spot
+22	-	60	optional	Stonevault Brawler	the way to Grimlok: two Stonevault Brawlers and a Stonevault Geomancer; stand=61/404/-38.3; fight=spot
+22	-	61	optional	Stonevault Geomancer	the way to Grimlok: a Stonevault Brawler and a Stonevault Geomancer; pulled back to the south, out of reach of Grimlok; stand=48/420/-40.9; fight=spot
 22	-	62	boss	Grimlok
 22	-	63	optional	Uldaman path Grimlok to Archaedas 1	path anchor: the way from Grimlok to Archaedas (a leg of 127 yd of path and the straight line leaves the mesh)
 22	-	64	optional	Uldaman path Grimlok to Archaedas 2	path anchor: the way from Grimlok to Archaedas (a leg of 127 yd of path and the straight line leaves the mesh)
@@ -883,30 +883,41 @@
 22	-	66	optional	Uldaman path Grimlok to Archaedas 4	path anchor: the way from Grimlok to Archaedas (a leg of 127 yd of path and the straight line leaves the mesh)
 22	-	67	optional	Uldaman path Grimlok to Archaedas 5	path anchor: the way from Grimlok to Archaedas (a leg of 127 yd of path and the straight line leaves the mesh)
 22	-	68	optional	Uldaman path Grimlok to Archaedas 6	path anchor: the way from Grimlok to Archaedas (a leg of 127 yd of path and the straight line leaves the mesh)
-22	-	69	optional	Stonevault Geomancer	the way to Archaedas: lone Stonevault Geomancer
+22	-	69	optional	Stonevault Geomancer	the way to Archaedas: Stonevault Geomancer with others close by
 22	-	70	optional	Stonevault Brawler	the way to Archaedas: lone Stonevault Brawler
 22	-	71	optional	Uldaman path Grimlok to Archaedas 7	path anchor: the way from Grimlok to Archaedas (the straight line leaves the mesh)
-22	-	72	optional	Stonevault Brawler	the way to Archaedas: lone Stonevault Brawler
+22	-	72	optional	Stonevault Brawler	the way to Archaedas: Stonevault Brawler with others close by
 22	-	73	optional	Uldaman path Grimlok to Archaedas 8	path anchor: the way from Grimlok to Archaedas (the straight line leaves the mesh)
 22	-	74	optional	Stonevault Mauler	the way to Archaedas: two Stonevault Maulers
-22	-	75	optional	Stonevault Mauler	the way to Archaedas: two Stonevault Maulers
-22	-	76	optional	Stonevault Mauler	the way to Archaedas: a Stonevault Flameweaver and a Stonevault Mauler
-22	-	77	optional	Uldaman path Grimlok to Archaedas 11	path anchor: the way from Grimlok to Archaedas (the straight line leaves the mesh)
-22	-	78	optional	Stone Keeper	the way to Archaedas: lone Stone Keeper
-22	-	79	optional	Stone Keeper	the way to Archaedas: lone Stone Keeper
-22	-	80	optional	Stone Keeper	the way to Archaedas: lone Stone Keeper
-22	-	81	optional	Stone Keeper	the way to Archaedas: lone Stone Keeper
-22	-	82	optional	Uldaman path Grimlok to Archaedas 12	path anchor: the way from Grimlok to Archaedas (the straight line leaves the mesh)
-22	-	83	optional	Earthen Stonebreaker	the way to Archaedas: an Earthen Stonebreaker and a Stone Steward
-22	-	84	optional	Uldaman path Grimlok to Archaedas 13	path anchor: the way from Grimlok to Archaedas (a leg of 99 yd of path and the straight line leaves the mesh)
-22	-	85	optional	Uldaman path Grimlok to Archaedas 14	path anchor: the way from Grimlok to Archaedas (a leg of 99 yd of path and the straight line leaves the mesh)
-22	-	86	optional	Uldaman path Grimlok to Archaedas 15	path anchor: the way from Grimlok to Archaedas (a leg of 99 yd of path and the straight line leaves the mesh)
-22	-	87	optional	Earthen Stonebreaker	the way to Archaedas: four Earthen Stonebreakers, an Earthen Stonecarver and a Stone Steward
-22	-	88	optional	Uldaman path Grimlok to Archaedas 16	path anchor: the way from Grimlok to Archaedas (a leg of 90 yd of path and the straight line leaves the mesh)
-22	-	89	optional	Uldaman path Grimlok to Archaedas 17	path anchor: the way from Grimlok to Archaedas (a leg of 90 yd of path and the straight line leaves the mesh)
-22	-	90	optional	Uldaman path Grimlok to Archaedas 18	path anchor: the way from Grimlok to Archaedas (a leg of 90 yd of path and the straight line leaves the mesh)
-22	-	91	optional	Earthen Stonecarver	the way to Archaedas: two Earthen Stonebreakers, an Earthen Stonecarver and a Stone Steward
-22	-	92	event	Archaedas	altar click starts encounter
+22	-	75	optional	Stonevault Mauler	the way to Archaedas: two Stonevault Maulers beside a Stonevault Flameweaver; pulled back to the north, out of reach of the group behind them; stand=24/302/-39.5; fight=spot
+22	-	76	optional	Stonevault Mauler	the way to Archaedas: a Stonevault Flameweaver and a Stonevault Mauler; pulled back to the north; stand=10/288/-38.3; fight=spot
+22	-	77	optional	Stonevault Flameweaver	the way to Archaedas: a Stonevault Mauler and two Flameweavers; pulled back up the way, out of reach of the group at the far end; stand=14/262/-35.1; fight=spot
+22	-	78	optional	Stonevault Flameweaver	the way to Archaedas: the group at the far end (three Stonevault Maulers and two Flameweavers), which sees the way up to the door; pulled back to the north; stand=10/249/-35.4; fight=spot
+22	-	79	optional	path Grimlok to Archaedas 2	path anchor: the way from Grimlok to Archaedas (the straight line leaves the mesh)
+22	-	80	door	Temple Door west	opened by hand
+22	-	81	optional	Earthen Stonebreaker	the way to Archaedas: four Earthen Stonebreakers, an Earthen Stonecarver and a Stone Steward; pulled back to the door; stand=66/252/-26.5; fight=spot
+22	-	82	optional	Earthen Stonecarver	the hall of the Stone Keepers: the group on the north side; dead before the altar is used; stand=82/280/-26.4; fight=spot
+22	-	83	optional	Stone Steward	the hall of the Stone Keepers: the group on the south-east side; dead before the altar is used; stand=100/252/-26.3; fight=spot
+22	-	84	optional	Uldaman path Grimlok to Archaedas 11	path anchor: the way from Grimlok to Archaedas (the straight line leaves the mesh)
+22	-	85	use	Altar of The Keepers	wakes the Stone Keepers
+22	-	86	optional	Stone Keeper	the way to Archaedas: lone Stone Keeper
+22	-	87	optional	Stone Keeper	the way to Archaedas: lone Stone Keeper
+22	-	88	optional	Stone Keeper	the way to Archaedas: lone Stone Keeper
+22	-	89	optional	Stone Keeper	the way to Archaedas: lone Stone Keeper
+22	-	90	optional	Uldaman path Grimlok to Archaedas 12	path anchor: the way from Grimlok to Archaedas (the straight line leaves the mesh)
+22	-	91	door	Temple Door keepers	opens when a Stone Keeper dies
+22	-	92	optional	Earthen Stonebreaker	the way to Archaedas: an Earthen Stonebreaker and a Stone Steward
+22	-	93	optional	Uldaman path Grimlok to Archaedas 13	path anchor: the way from Grimlok to Archaedas (a leg of 99 yd of path and the straight line leaves the mesh)
+22	-	94	optional	Uldaman path Grimlok to Archaedas 14	path anchor: the way from Grimlok to Archaedas (a leg of 99 yd of path and the straight line leaves the mesh)
+22	-	95	optional	Uldaman path Grimlok to Archaedas 15	path anchor: the way from Grimlok to Archaedas (a leg of 99 yd of path and the straight line leaves the mesh)
+22	-	96	optional	Earthen Stonebreaker	the way to Archaedas: four Earthen Stonebreakers, an Earthen Stonecarver and a Stone Steward
+22	-	97	optional	Uldaman path Grimlok to Archaedas 16	path anchor: the way from Grimlok to Archaedas (a leg of 90 yd of path and the straight line leaves the mesh)
+22	-	98	optional	Uldaman path Grimlok to Archaedas 17	path anchor: the way from Grimlok to Archaedas (a leg of 90 yd of path and the straight line leaves the mesh)
+22	-	99	optional	Uldaman path Grimlok to Archaedas 18	path anchor: the way from Grimlok to Archaedas (a leg of 90 yd of path and the straight line leaves the mesh)
+22	-	100	optional	Earthen Stonecarver	the way to Archaedas: two Earthen Stonebreakers, an Earthen Stonecarver and a Stone Steward
+22	-	101	door	Archaedas Temple Door	opened by hand
+22	-	102	use	Altar of Archaedas	starts the encounter
+22	-	103	boss	Archaedas	woken by the altar
 # Zul'Farrak (src: warcraft.wiki.gg/Zul'Farrak)
 24	-	1	boss	Theka the Martyr
 24	-	2	optional	Zul'Farrak path Theka the Martyr to Antu'sul 1	path anchor: the way from Theka the Martyr to Antu'sul (a leg of 141 yd of path and the straight line leaves the mesh)

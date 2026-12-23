@@ -88,6 +88,7 @@ route:
 |---|---|
 | `door_row_before` | a route row of kind `door` for that game object entry, within 10 yards of the blocker, comes at or before the leg's first row |
 | `door_row_at_arrival` | the leg ends at that door row and the hit is within 8 yards of the leg's end (the leader opens the door on arrival) |
+| `use_row_object` | the leg ends or starts at the `use` row of the blocker itself, such as an altar, and the hit is within 8 yards of that row (the leader stops beside the object) |
 | `boss_row_before` | the door's data (`data/route_doors.tsv`) names a creature whose death opens it, and a boss row of that creature (or of the unit its note names with `encounter=`) comes at or before the leg's first row |
 | none | a failure: a player stands in front of it |
 
@@ -100,7 +101,7 @@ row and a door that was not closed at the start are warnings. An input that lack
 exit 2 and a message, not a stack trace. A blocker that is meant to stay is listed with its reason in `ACCEPTED` of the tool.
 
 The tool and the module judge a blocker by the same rule (the module writes its verdict as `cover`, which the tool
-recomputes from the route table; a difference is a warning).
+recomputes from the route table; a difference is a warning), except `use_row_object`, which only the tool knows.
 
 ## The file
 

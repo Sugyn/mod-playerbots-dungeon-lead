@@ -97,7 +97,7 @@ table above, so a level can lag behind the latest campaign.
 | Classic | Sunken Temple | Route data only |  |
 | Classic | The Crown Chemical Co. | Route data only |  |
 | Classic | The Headless Horseman | Route data only |  |
-| Classic | Uldaman | Route data only |  |
+| Classic | Uldaman | Experimental | at level 40, 16 of 16 runs reached the route end, at level 37 only 2 of 16: the creatures of the second half are level 43 to 47; Ironaya needs the Staff of Prehistoria and is not walked to |
 | Classic | Wailing Caverns | Verified (modeled route) | the route ends at Verdan, on the upper level that the party drops to from a ledge; the Naralex escort and Mutanus are not modeled |
 | Classic | Zul'Farrak | Verified (modeled route) | the route does not model every event of the dungeon |
 | TBC | Auchenai Crypts | Route data only |  |
