@@ -204,12 +204,14 @@ uses a temporary table, so the database user needs the `CREATE TEMPORARY TABLES`
 AzerothCore user with all rights on `acore_playerbots` has it. Without it, loading stops with an
 access error and the previous routes stay.
 
-## The threat table (optional for now)
+## The threat table (recommended)
 
 `sql/playerbots_dungeon_threat.sql` holds the threat table, in the same database and loaded the same way
 as the route file, with the file name changed. The file drops both tables and creates them again, so the
 columns are always those of the file. The module reads the tables once, when the server starts: restart the
-worldserver after loading the file. It does not act on them yet, so a server without them works as before; with
+worldserver after loading the file. `AiPlayerbot.DungeonLead.ThreatTable` (default 2, every dungeon) lets the
+module act on them: which units get crowd control, the kill order and how dangerous an enemy cast is. A server without
+the tables works as before, and so does a unit without a row; with
 tables that have other columns than the module reads, it logs an error and runs without a threat table (with
 tables that hold no rows it logs a warning). Loading the file again replaces both tables with the content of the
 file: a row you corrected or added by a query is lost, so make it again after the load or, better, put the fact

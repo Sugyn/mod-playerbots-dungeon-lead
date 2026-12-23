@@ -4,14 +4,20 @@ The [README](../README.md#how-you-play-with-it) has the short version. This page
 
 ## Starting from the dungeon finder
 
-The dungeon finder is the game's tool for joining a group for a dungeon. This way of starting is off
-by default, and it is new: it has not yet been tried with a game client.
+The dungeon finder is the game's tool for joining a group for a dungeon. With
+`AiPlayerbot.DungeonLead.QueueAutoStart` at `1`, a group from the dungeon finder with a real player in it
+starts the module's run on its own. This start is off by default (`0`): the module has been played with a
+real player in a game client, in several dungeons, with runs that were started by hand, but a start from
+the dungeon finder with a real player in a game client has not been tried yet.
 
-1. Set `AiPlayerbot.DungeonLead.QueueAutoStart` to `1` and restart the worldserver
-   ([how to set it](install.md#the-config-file)).
+To turn this start on, set `QueueAutoStart` to `1` and restart the worldserver
+([how to set it](install.md#the-config-file)). You can always start by hand.
+
+1. Set `QueueAutoStart` to `1` (the default is `0`).
 2. Join the dungeon finder as a player. mod-playerbots fills your group with bots. (Whether it does
    this depends on mod-playerbots; its setting `Playerbots.RandomBotJoinLfg`, default `1`, lets its
-   random bots join the dungeon finder.)
+   random bots join the dungeon finder.) If you queue alone, the module can fill the other four seats
+   itself: see [Queueing alone](#queueing-alone).
 3. The group is teleported into the dungeon. When the bot tank is in the dungeon with you and no fight
    is on, the bot tank takes the lead and starts the route by itself.
 4. If you are the tank yourself, you lead and the module does nothing. If the dungeon has no route, the
@@ -24,19 +30,47 @@ by default, and it is new: it has not yet been tried with a game client.
 It is the same kind of run as one started by hand: the party waits for you when you fall behind or are
 away, and you can whisper `startdungeon status` and `stopdungeon` to the tank bot in the same way.
 
+### Queueing alone
+
+This is optional and off by default. A player on a listed account who queues alone for a dungeon that
+has a route gets the other four seats from bots. The owner turns it on with `QueueFill` and lists the
+account in `QueueFillAccounts` (see [configuration](configuration.md)). It needs `QueueAutoStart` = `1`.
+
+The bots are the characters of mod-playerbots' AddClass accounts. They log in at your level and join the
+dungeon finder with the roles you lack. While your queue waits, the fill keeps random bots out of the
+finder for that dungeon. Your own queue is never changed. If you leave the queue, the bots leave it too.
+
 ## What you see during a run
 
 **Who does what.** The tank leads, pulls and holds the enemies. The healer heals. The other bots
 follow the tank and fight. You can ride along or fight.
 
-**Marks.** The tank marks itself with a star. Before each fight it puts a skull on the main target and
-a cross on the second target. A moon marks an enemy that a bot in your party should crowd control (put
-to sleep, turned into a sheep and so on). The crowd control itself is done by the bots' own class
-behaviour and does not always land.
+**Marks.** A raid mark is a small symbol above an enemy's head. The tank marks itself with a star.
+Before each fight it puts a skull on the main target and a cross on the second target. When the party
+has a third kill target, it gets a square. The party kills in that order: skull, cross, square.
+
+**Crowd control.** This means putting an enemy out of the fight for a while, for example by sleep or by
+turning it into a sheep. Before a pull of three or more enemies, the tank picks which bot holds which
+enemy and marks the enemy with a symbol for that kind of hold (for example the moon for sheep and
+shackle). The others leave marked enemies alone, and keep area spells away from them. Spells can fail,
+so not every hold lands. Enemies that join a fight that is already on get crowd control too.
+
+**Interrupts.** For each enemy cast that matters, such as a heal, the module names one bot to
+interrupt it, and a second bot as backup.
+
+**Protecting the healer.** If an enemy attacks the healer, the tank taunts it off the healer.
+
+**Other things the bots do.** Hunters' and warlocks' pets do not start fights or break crowd control.
+Enemies that run for help are finished before they reach it, and bots do not make enemies run in
+fear. Bots do not drown, and the party does not swim after you when you go into the water. Party
+members step out of some boss attacks, for example Ingvar's Smash in Utgarde Keep.
 
 **The party waits.** Between fights the tank waits until you are close enough, the healer is alive,
-close and has mana, nobody is dead, eating or drinking, and the party is together. It then moves on. A
-party without a healer is not held up by a healer's mana.
+close and has mana, nobody is dead, eating or drinking, and the party is together. A damage dealer that
+uses mana and is low on it is waited for too, and a bot is told to drink. In heroic dungeons the party
+also rests after a fight until it is healed. A run with a real player in it starts with a short pause,
+so the bots can buff. Then the party moves on. A party without a healer is not held up by a healer's
+mana.
 
 **Out of mana?** Type `oom` in party chat and the party holds until you are back; see
 [Asking the party to wait](#asking-the-party-to-wait).
@@ -60,14 +94,17 @@ tells you then, and waits.
 
 ## Asking the party to wait
 
-Type one of these words in **party chat** (`/p`). The whole message must be the word: any case is
-fine, and full stops or exclamation marks after it too (`OOM!`, `ready.`), but not a sentence and not a
-question (`ready?` is a question, not an order).
+Type one of these words in **party chat** (`/p`), alone or in a short message of up to six words
+(`oom`, `need mana`, `drinking now`, `no mana`, `healer has no mana`). Any case is fine. Other
+languages work for some words too, for example the Czech `jsem oom`. A question (`ready?`, `am I
+ready?`), a denial (`not ready`, `no oom`) and a message that starts with `!`, `/`, `.` or `#` are not
+an order.
 
 | You type | What happens |
 |---|---|
 | `oom`, `mana` or `drinking` | The tank holds the walk and the next pull. It goes on when your mana is back at 80% and you are not eating or drinking, or after 90 seconds, whichever comes first (it says so when the time is up and you are on your feet). A class without mana waits only until you are standing. If your mana is back already, the word changes nothing. |
 | `ready` | The wait ends at once. |
+| `release` | A dead bot that is held for a resurrection (it waits for you or another resurrecter to bring it back) releases now. |
 
 - Only you are heard: the player the run belongs to. A bot, or another player in the group, saying
   the same words changes nothing. Raid chat, whispers and `/say` are not heard either.
@@ -127,6 +164,13 @@ group, for runs started by hand and from the dungeon finder alike. The tank says
   too long.
 - "Dungeon lead: could not take the party lead - not starting", and "Dungeon lead: OFF (not in a 5-man
   dungeon anymore)": the run did not start, or ended because the party left the dungeon.
+- "Dungeon lead: the server reset this instance, so the run ends here": a heroic dungeon is reset
+  once a day by the server (`Instance.ResetTimeHour` in `worldserver.conf`), and the server takes every
+  player who is in it out of the dungeon, you included. A run that is still going then is over; the
+  module lets the server do it and does not hold the party in the dungeon. Normal dungeons have no daily
+  reset. Start the run again in a new instance. (The same ending, said differently, if something else
+  keeps moving the party out of the dungeon: "...keeps moving the party out of the dungeon, so the run
+  ends here".)
 
 To stop a run yourself, whisper `stopdungeon` to the tank, or leave the dungeon.
 
