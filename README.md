@@ -45,12 +45,12 @@ You need these four things first. Dungeon Lead does not install them.
 4. **The database `acore_playerbots`:** the extra database of mod-playerbots, which creates it when the
    worldserver starts. The module keeps its list of dungeon routes in a table inside it.
 
-Tested with:
+Tested with (also the minimum):
 
 | Component | Revision |
 |---|---|
-| AzerothCore ([mod-playerbots fork](https://github.com/mod-playerbots/azerothcore-wotlk), branch `Playerbot`) | `45aabaa60` |
-| mod-playerbots | `86d1a19c7` |
+| AzerothCore ([mod-playerbots fork](https://github.com/mod-playerbots/azerothcore-wotlk), branch `Playerbot`) | `03fe795879c9` |
+| mod-playerbots | `b239315262c4` |
 
 To read your own revisions: the worldserver prints `AzerothCore rev. <revision>` at start (`server info`
 in the [console](#where-to-type-commands) shows it again); for mod-playerbots run
@@ -60,8 +60,8 @@ needs git checkouts, not ZIP downloads, and [build again](#install) (step 2). Ru
 AzerothCore folder:
 
 ```
-git checkout 45aabaa60
-git -C modules/mod-playerbots checkout 86d1a19c7
+git checkout 03fe795879c9b076116d7fcbc19499dfc871a48c
+git -C modules/mod-playerbots checkout b239315262c40ddb968ed6f14878aded345e908a
 ```
 
 Starting by hand, with a whisper to the tank bot, is the way that has been tried; the start from the
