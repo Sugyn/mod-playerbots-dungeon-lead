@@ -6,11 +6,14 @@ from .build import (MODE_HEROIC, MODE_NORMAL, creature_stats, entry_refs, owner_
 COLUMNS = ("entry", "normal_entry", "difficulty", "modes", "name", "level_min", "level_max", "rank", "ctype", "family",
            "unit_class", "uses_mana", "hp", "mana", "dps", "hp_mod", "dmg_mod", "imm_mech", "imm_school", "imm_dispel",
            "imm_aura", "flags_extra", "flags", "prio", "weak", "order_key", "cc_mask", "cc_mask_raw", "spells",
-           "spell_sources", "maps", "spawns", "ov_prio", "ov_cc", "ov_interrupt", "notes")
+           "spell_sources", "maps", "spawns", "ov_prio", "ov_cc", "ov_interrupt", "kick", "notes")
 ORDER_KEY = {"weak": 0, 1: 10, 2: 20, 3: 30, 4: 40, 5: 50, 0: 60}
 MAX_LISTED_SPELLS = 14
 NPC_FLAG_GOSSIP = 1
 WEAK_RANKS = C.WEAK_RANKS
+
+
+LETTER_ORDER = "HhCDASMKNI"   # the order the letters of a spell are written in
 
 
 def spell_listing(listing):
@@ -171,6 +174,7 @@ def to_record(r):
         "spell_sources": ",".join(sources), "maps": ",".join(map(str, r["maps"])), "spawns": r["spawns"],
         "ov_prio": "" if r["ov"].get("prio") is None else r["ov"]["prio"], "ov_cc": r["ov"].get("cc", ""),
         "ov_interrupt": ",".join(map(str, r.get("ov_interrupt", []))),
+        "kick": r.get("kick_text", ""),
         "notes": ";".join(notes),
     }
 
@@ -206,20 +210,39 @@ def apply_overrides(rows, unit_ov, sd=None):
         # an override fact may name the spell id of either mode (some modes use a spell that is not linked to the
         # other in SpellDifficulty): a row keeps the ids it casts itself or the id its mode makes of them; an id that
         # only the other mode's row casts is left out; an id no row of the entry casts is kept (it is flagged)
-        ids = []
-        for sid in ov.get("interrupt", []):
+        def resolve(listed):
+            ids = []
+            for sid in listed:
+                own = sd.heroic_variant(sid, bool(r["difficulty"])) if sd else sid
+                if own in r["spell_ids"]:
+                    rid = own
+                elif sid in r["spell_ids"]:
+                    rid = sid
+                elif sid in known_by_entry.get(r["normal_entry"], set()):
+                    continue
+                else:
+                    rid = own
+                if rid not in ids:
+                    ids.append(rid)
+            return ids
+        r["ov_interrupt"] = resolve(ov.get("interrupt", []))
+        # the must-kick list: the same resolution; `none` stays the word, an empty text is a unit with no list
+        kick = ov.get("kick")
+        r["kick_text"] = "" if kick is None else "none" if kick == "none" else ",".join(map(str, resolve(kick)))
+        # a spell an override fact calls a hit gets the letter D (the id of its own mode, as above); a spell the row
+        # does not list yet is listed with D alone
+        marked = []
+        for sid in ov.get("damage", []):
             own = sd.heroic_variant(sid, bool(r["difficulty"])) if sd else sid
-            if own in r["spell_ids"]:
-                rid = own
-            elif sid in r["spell_ids"]:
-                rid = sid
-            elif sid in known_by_entry.get(r["normal_entry"], set()):
-                continue
-            else:
-                rid = own
-            if rid not in ids:
-                ids.append(rid)
-        r["ov_interrupt"] = ids
+            rid = own if own in r["spell_ids"] else (sid if sid in r["spell_ids"] else None)
+            if rid is not None and rid not in marked:
+                marked.append(rid)
+        if marked:
+            listing = {sid: (letters, name) for sid, letters, name in r["summary"]["listing"]}
+            for sid in marked:
+                letters, name = listing.get(sid, ("", ""))
+                listing[sid] = ("".join(sorted(set(letters) | {"D"}, key=LETTER_ORDER.index)), name)
+            r["spells_text"] = spell_listing([(sid, letters, name) for sid, (letters, name) in listing.items()])
 
 
 def pending_summons(rows, world):

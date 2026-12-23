@@ -683,7 +683,8 @@ class _Builder:
         oc = last.get("outcome") or {}
         terminal = next((e for e in reversed(self.events)
                          if e["event_type"] in ("stop", "canary_stop", "test_result", "route_complete",
-                                                "leader_disconnected", "difficulty_mismatch")), None)
+                                                "leader_disconnected", "difficulty_mismatch", "instance_reset", "setup_mismatch",
+                                                "teleport_repeated")), None)
         return {
             "outcome": oc.get("outcome"),
             "failure_domain": oc.get("failure_domain"),
@@ -716,6 +717,17 @@ class _Builder:
                                       f"last mandatory step{waiting}{skipped}")
             elif t == "leader_disconnected":
                 self.note(e, "run", f"Leader left the world ({p.get('how')}) in {p.get('last_state')} - run ended")
+            elif t == "instance_reset":
+                self.note(e, "run", f"The instance was reset by the server in {p.get('last_state')} - run ended "
+                                    f"(left out of the figures)")
+            elif t == "setup_mismatch":
+                self.note(e, "run", f"The party did not fit tier {p.get('tier')} ({p.get('why')}) - run ended "
+                                    f"(left out of the figures)")
+            elif t == "teleport_repeated":
+                self.note(e, "run", f"A teleport out of the dungeon kept coming in {p.get('last_state')} - run ended")
+            elif t == "no_tool":
+                self.note(e, "plan", f"no_tool: {p.get('category')}/{p.get('subtype')} ({p.get('severity')}) - the plan goes on "
+                                     f"with {p.get('fallback')}, route steps {p.get('steps')}")
         for f in fights:
             what = f["objective"] or (f"on the way to {f['on_the_way_to']}" if f["on_the_way_to"] else "unplanned fight")
             adds = f" ({f['add_count']} adds)" if f["add_count"] else ""

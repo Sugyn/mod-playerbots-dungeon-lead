@@ -27,6 +27,14 @@ public:
     bool IsActive() override;
 };
 
+// The leader walks while it fights: the walk may be an old one (DungeonLeadCutWalkAction decides).
+class DungeonLeadWalksInFightTrigger : public Trigger
+{
+public:
+    DungeonLeadWalksInFightTrigger(PlayerbotAI* botAI) : Trigger(botAI, "dungeon lead walks in fight") {}
+    bool IsActive() override;
+};
+
 class DungeonLeadLeftInstanceTrigger : public Trigger
 {
 public:

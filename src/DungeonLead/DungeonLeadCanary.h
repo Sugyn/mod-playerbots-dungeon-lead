@@ -73,7 +73,9 @@ namespace DungeonLead
     // CanaryMaxConcurrent is checked against. Exposed so every caller that needs to respect that
     // one shared budget (DungeonTestBotPool::RunTestParty() included) reads the same number
     // instead of keeping its own possibly-divergent count.
-    uint32 ActiveCanaryCount();
+    // With `withQueueFills` false the solo queue fills of real players are left out: that is the count for asking
+    // whether a test or canary session is running (the start of a campaign or a scan), the default is the budget's.
+    uint32 ActiveCanaryCount(bool withQueueFills = true);
 
     // The single-bot primitive TriggerTargetedTest() builds its parties out of - exposed
     // separately for DungeonTestBotPool, which already knows which bots it wants grouped (its own

@@ -51,6 +51,10 @@ namespace DungeonLeadBrain
     // the longer rest of a heroic party with a hurt member. Also asked by the pull controller.
     uint32_t PostCombatPause(Player* bot, DungeonLeadState const& st, DungeonPartySnapshot const& party);
 
+    // The hold for the party's buffs (DungeonLeadKernel::BuffUpHold) begins, if the session is one that gets it
+    // (a player waits, and StartBuffSeconds is above 0): at the start of a run, and after a wipe recovery.
+    void ArmBuffUp(PlayerbotAI* botAI, DungeonLeadState& st);
+
     // One step for an active session (no-op for Starting/Stopping). Called from
     // GuardActiveSessions() every 2 s and from the route walk's isUseful() every AI tick.
     // Returns false if the session ended during the update (wipe give-up) - the caller must not

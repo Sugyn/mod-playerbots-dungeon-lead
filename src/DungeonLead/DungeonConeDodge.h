@@ -33,6 +33,16 @@ namespace DungeonLead
         uint32_t castMs = 0;
         uint32_t leftMs = 0;
         DungeonLeadKernel::ConeZone zone;
+        // The ground hazards on the map (DungeonLeadKernel::kHazardCreatures), read in the same tick: `hazardOn` is true
+        // when one is on the ground, whatever else the boss casts.
+        bool hazardOn = false;
+        DungeonLeadKernel::HazardField hazard;
+        uint64_t hazardGuid = 0;     // the first hazard's creature, whose record the member's sightings go to
+        bool hazardOutbound = false; // the creature is on its way to its place: the zone is where it is going
+        float hazardX = 0.0f;        // the centre of the damage now
+        float hazardY = 0.0f;
+        float hazardDamageYd = 0.0f;
+        float bossMeleeYd = 0.0f;    // the boss's melee reach to this bot
     };
 
     // The cast as of now, for one bot: read at most once per kReadTtlMs, however many of the bot's own
@@ -68,6 +78,14 @@ namespace DungeonLead
 //  - a spell hook stops a cast a member in the zone is in the middle of when the boss starts its cast
 //    (a bot that is preparing a cast never reaches its engine until the cast is over).
 // Each member's cast is one `cone_dodge` event, written from the world thread.
+//
+// The same strategy also walks a member out of the circle around a ground hazard: a creature that stands (or
+// runs) on the ground and hurts everyone in a circle for a while, Ingvar's thrown axe in his second form
+// (DungeonLeadKernel::kHazardCreatures, same key). A hook on creatures entering and leaving the world keeps
+// the few such creatures of a map, so the tick finds them without a search; the member's walk uses the cone
+// dodge's own spot test (ground, a short navmesh way) and keeps clear of a cast's cone and of the boss's ring.
+// A tank only goes where the boss still reaches it, and stays otherwise. Each creature is one `ground_hazard`
+// event, written from the world thread when it leaves the world.
 class DungeonLeadConeDodgeStrategy : public Strategy
 {
 public:
@@ -105,9 +123,13 @@ private:
 namespace DungeonLead
 {
     // From the world thread, once per tick: writes the cone_dodge events the bots' ticks queued and closes
-    // out a cast whose bot has not been seen since (it died, left the map).
+    // out a cast whose bot has not been seen since (it died, left the map), and the ground_hazard events of the
+    // hazard creatures that have left the world.
     void FlushConeDodgeEvents();
-    // The spell hook (registered once, from AddDungeonLeadScripts).
+    // The member has a walk out of a boss's cone or a ground hazard that was ordered a moment ago: no other module stops or sends it
+    // anywhere meanwhile.
+    bool AvoidingArea(Player* bot);
+    // The spell hook and the creature hook (registered once, from AddDungeonLeadScripts).
     void AddConeDodgeScripts();
 }
 

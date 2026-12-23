@@ -3,3 +3,25 @@
 map	601	Azjol-Nerub
 pack	28732,28733,28734	Anub'ar Warrior;Anub'ar Shadowcaster;Anub'ar Skirmisher	kill=28734	In the three add waves of the first boss on heroic the skirmishers die first.
 unit	29117	Anub'ar Champion	weak=1	The third champion of the Hadronox event runs a script that casts Rend and Pummel itself; it is the same creature kind as the other two, with the same hit points, and dies as fast, so it gets their verdict.
+# Must-kick list (kick=): the casts of a unit that are worth an interrupt order; kick=none: nothing of the unit is ordered.
+unit	28733	Anub'ar Shadowcaster	kick=52534,59357	Its Shadow Bolt is a big hit on one member and is the cast to stop.
+unit	28729	Watcher Narjil	kick=none	Immune to interrupt, silence and stun: nothing it casts can be stopped.
+unit	28730	Watcher Gashra	kick=none	Immune to interrupt, silence and stun: nothing it casts can be stopped.
+unit	28731	Watcher Silthik	kick=none	Immune to interrupt, silence and stun: nothing it casts can be stopped.
+unit	28922	Anub'ar Crusher	kick=none	Immune to interrupt, silence and stun: nothing it casts can be stopped.
+unit	29120	Anub'arak	kick=none	Immune to interrupt, silence and stun: nothing it casts can be stopped.
+unit	28684	Krik'thir the Gatewatcher	kick=none	Its Mind Flay and Curse of Fatigue are left to the class AI.
+unit	29063	Anub'ar Crypt Fiend	kick=none	Its Crushing Webs is a cast of half a second: nothing to answer with an interrupt.
+unit	29097	Anub'ar Crypt Fiend	kick=none	Its Crushing Webs is a cast of half a second: nothing to answer with an interrupt.
+unit	29118	Anub'ar Crypt Fiend	kick=none	Its Crushing Webs is a cast of half a second: nothing to answer with an interrupt.
+unit	29335	Anub'ar Webspinner	kick=none	Its Web Wrap is stopped by a stun only; there is nothing to interrupt.
+unit	29098	Anub'ar Necromancer	kick=none	A weak unit that dies at once: its Animate Bones is left to the kill order.
+unit	29119	Anub'ar Necromancer	kick=none	A weak unit that dies at once: its Animate Bones is left to the kill order.
+# Crowd control need (min=, holds=): groups that hurt without crowd control; see tools/threat/overrides.py.
+pack	28729,28730,28731,28732,28733,28734	Watcher Narjil;Watcher Gashra;Watcher Silthik;Anub'ar Warrior;Anub'ar Shadowcaster;Anub'ar Skirmisher	kill=28734;cc=28733:shackle,28733:shackle;min=5;holds=2	A group of five or more of this kind hurts the party without crowd control: Anub'ar Shadowcaster are held (two holds).
+pack	28729,28730,28732,28733,28734	Watcher Narjil;Watcher Gashra;Anub'ar Warrior;Anub'ar Shadowcaster;Anub'ar Skirmisher	kill=28734;cc=28733:shackle,28732:shackle;min=5;holds=2	A group of five or more of this kind hurts the party without crowd control: Anub'ar Shadowcaster and Anub'ar Warrior are held (two holds).
+pack	28729,28732,28733	Watcher Narjil;Anub'ar Warrior;Anub'ar Shadowcaster	cc=28733:shackle;min=3;holds=1	A group of this kind hurts the party without crowd control: Anub'ar Shadowcaster is held (one hold).
+pack	28730,28731,28732,28733,28734	Watcher Gashra;Watcher Silthik;Anub'ar Warrior;Anub'ar Shadowcaster;Anub'ar Skirmisher	kill=28734;cc=28733:shackle,28732:shackle;min=5;holds=2	A group of five or more of this kind hurts the party without crowd control: Anub'ar Shadowcaster and Anub'ar Warrior are held (two holds).
+pack	28730,28732,28734	Watcher Gashra;Anub'ar Warrior;Anub'ar Skirmisher	cc=28732:shackle;min=3;holds=1	A group of this kind hurts the party without crowd control: Anub'ar Warrior is held (one hold).
+pack	28731,28733,28734	Watcher Silthik;Anub'ar Shadowcaster;Anub'ar Skirmisher	cc=28733:shackle;min=3;holds=1	A group of this kind hurts the party without crowd control: Anub'ar Shadowcaster is held (one hold).
+pack	28922,29117,29118,29119	Anub'ar Crusher;Anub'ar Champion;Anub'ar Crypt Fiend;Anub'ar Necromancer	min=5;holds=0	A group of this kind does not hurt the party: no crowd control is spent on it.

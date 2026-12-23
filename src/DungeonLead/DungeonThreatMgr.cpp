@@ -64,8 +64,8 @@ void DungeonThreatMgr::Load()
     }
     if (!HasColumns("playerbots_dungeon_threat",
                     {"entry", "normal_entry", "difficulty", "rank", "ctype", "prio", "weak", "order_key", "cc_mask",
-                     "cc_mask_raw", "flags", "imm_mech", "imm_school", "imm_dispel", "spells", "ov_cc", "ov_interrupt"}) ||
-        !HasColumns("playerbots_dungeon_threat_pack", {"kind", "map_id", "entries", "kill_order", "cc_plan", "interrupt"}))
+                     "cc_mask_raw", "flags", "imm_mech", "imm_school", "imm_dispel", "spells", "ov_cc", "ov_interrupt", "kick"}) ||
+        !HasColumns("playerbots_dungeon_threat_pack", {"kind", "map_id", "entries", "kill_order", "cc_plan", "interrupt", "min_units", "holds"}))
     {
         LOG_ERROR("playerbots", "DungeonThreatMgr: the threat tables have other columns than this module reads - load "
                   "sql/playerbots_dungeon_threat.sql again; no threat table");
@@ -79,7 +79,7 @@ void DungeonThreatMgr::Load()
 
     QueryResult result = PlayerbotsDatabase.Query(
         "SELECT entry, normal_entry, difficulty, `rank`, ctype, prio, weak, order_key, cc_mask, cc_mask_raw, flags, "
-        "imm_mech, imm_school, imm_dispel, spells, ov_cc, ov_interrupt FROM playerbots_dungeon_threat");
+        "imm_mech, imm_school, imm_dispel, spells, ov_cc, ov_interrupt, kick FROM playerbots_dungeon_threat");
     if (result)
     {
         do
@@ -103,12 +103,13 @@ void DungeonThreatMgr::Load()
             row.spells = f[14].Get<std::string>();
             row.planCc = ParseCcList(f[15].Get<std::string>());
             row.interrupt = DungeonThreat::ParseIdList(f[16].Get<std::string>());
+            DungeonThreat::ParseKick(f[17].Get<std::string>(), row);
             table.Add(std::move(row));
         } while (result->NextRow());
     }
 
     QueryResult planResult = PlayerbotsDatabase.Query(
-        "SELECT kind, map_id, entries, kill_order, cc_plan, `interrupt` FROM playerbots_dungeon_threat_pack");
+        "SELECT kind, map_id, entries, kill_order, cc_plan, `interrupt`, min_units, holds FROM playerbots_dungeon_threat_pack");
     if (planResult)
     {
         do
@@ -121,6 +122,8 @@ void DungeonThreatMgr::Load()
             plan.kill = DungeonThreat::ParseIdList(f[3].Get<std::string>());
             plan.cc = DungeonThreat::ParseCcPlan(f[4].Get<std::string>());
             plan.interrupt = DungeonThreat::ParseIdList(f[5].Get<std::string>());
+            plan.minUnits = f[6].Get<uint32>();
+            plan.holds = f[7].Get<int32>();
             plans.Add(std::move(plan));
         } while (planResult->NextRow());
     }
@@ -142,6 +145,18 @@ DungeonThreat::Row const* DungeonThreatMgr::Find(uint32_t entry)
 {
     EnsureLoaded();
     return table_.Find(entry);
+}
+
+DungeonThreat::Row const* DungeonThreatMgr::FindMode(uint32_t normalEntry, bool heroic)
+{
+    EnsureLoaded();
+    return table_.FindMode(normalEntry, heroic);
+}
+
+DungeonThreat::Table const& DungeonThreatMgr::Get()
+{
+    EnsureLoaded();
+    return table_;
 }
 
 DungeonThreat::PlanTable const& DungeonThreatMgr::Plans()

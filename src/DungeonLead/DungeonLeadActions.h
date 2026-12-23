@@ -23,7 +23,7 @@ class PlayerbotAI;
 class Player;
 
 // "Dungeon lead": a bot (normally the tank) in a group WITH a real player walks the hand-authored
-// route of the current 5-man dungeon (playerbots_dungeon_route), pulling with "grind" on the way,
+// route of the current 5-man dungeon (playerbots_dungeon_route), pulling with "dungeon lead pull" on the way,
 // marking bosses/CC targets and holding back when the healer is low on mana or the group is spread.
 // Everything lives in the non-combat engine; combat itself is handled by the existing class AI.
 namespace DungeonLead
@@ -80,8 +80,8 @@ namespace DungeonLead
     // One-shot diagnostic: runs the EXACT same PathGenerator call MoveRouteTo() uses, from `bot`'s
     // current position to (dx, dy, dz), and dumps path type + actual end position + a sample of
     // waypoints - to see directly why a bot makes no progress toward a point (e.g. a platform far
-    // above), instead of guessing from telemetry. Not wired into any automatic path and not yet
-    // reachable through a command of this module.
+    // above), instead of guessing from telemetry. Called for every skip_stuck event; it is
+    // also a manual diagnostic.
     std::string DiagnosePath(Player* bot, float dx, float dy, float dz);
 
     // Reconciliation loop (see its definition in DungeonLeadActions.cpp): continuously re-asserts
@@ -110,6 +110,12 @@ namespace DungeonLead
     void AssistEvent(PlayerbotAI* botAI, DungeonLeadState& st);
     Unit* FindEventAttacker(PlayerbotAI* botAI, Creature* npc);
 
+    // An event step whose NPC runs its event, started by someone else (DungeonLeadKernel::StepEventHold): reads the NPC
+    // and the party, steps the clock in the session state, keeps the stall watch and the step's own clocks off while
+    // the event runs and writes the `event_hold` records. `npc` is the step's creature, alive.
+    DungeonLeadKernel::EventHold TickEventHold(PlayerbotAI* botAI, DungeonLeadState& st, DungeonRoute const& route,
+                                               DungeonRouteStep const& step, Creature* npc);
+
     // Shared session-start logic behind both the "startdungeon" chat command and the AutoBot
     // Canary controller (DungeonLeadCanary.h) - leadership takeover, follower snapshot, strategy
     // application, state reset, the star icon, logging. Callers do their OWN preconditions first
@@ -130,6 +136,9 @@ namespace DungeonLead
     bool StartSession(PlayerbotAI* botAI, Group* group, DungeonLeadSessionOrigin origin, Player* master,
                        bool testMode = false, uint32 requestedLfgId = 0,
                        int expectedDifficulty = DungeonLeadKernel::kNoExpectedDifficulty);
+    // True when the last StartSession call returned false because the party did not fit its tier (setup_mismatch,
+    // ValidationFitCheck): the run is over and recorded, so the caller must not try the same group again.
+    bool LastStartWasSetupMismatch();
     // The chat shortcuts run in the leader's own AI tick (a map update thread). A session changes
     // the strategies, formations and marks of several bots and the group, which is the world thread's
     // work: these hand the request over; RunDeferredRequests() carries it out. The facts are decided
@@ -279,8 +288,17 @@ namespace DungeonLead
     // active session must not be moved out of the dungeon by another system mid-run. Real players,
     // the dead, teleports within the map, and a party whose real player has already left are not
     // touched. Every cancel is recorded as "unexpected_teleport" with its target and the spell
-    // being cast, so the source can be found.
+    // being cast, so the source can be found. A cancel is not repeated without end for a teleport the core retries within 2 s:
+    // the core's own reset of the instance, and a teleport that comes again and again, are let
+    // through (see EndForcedExit).
     bool AllowTeleport(Player* player, uint32 mapId, float x, float y, float z, uint32 options);
+    // Two teleports out of the dungeon are never cancelled (DungeonLeadKernel::DecideSessionTeleport):
+    // the core's reset of the instance, and one that keeps coming after it was cancelled five times in a
+    // row. AllowTeleport lets it through and notes it for the session; this ends the session's run
+    // (event `instance_reset` / `teleport_repeated`, failure domain infrastructure, a line in party chat
+    // when a real player is in the party). Called from the guard pass and the stop action for a leader
+    // that is in the world; false when nothing was noted or the run has its result already.
+    bool EndForcedExit(PlayerbotAI* botAI);
 
     // DungeonLeadSessions.csv is a per-event stream; reconstructing how a run ended from it means
     // grouping interleaved rows by run_id, and a restart or a crash can leave no terminal row at
@@ -336,6 +354,18 @@ class DungeonLeadCcWatchAction : public Action
 {
 public:
     DungeonLeadCcWatchAction(PlayerbotAI* botAI) : Action(botAI, "dungeon lead cc watch") {}
+
+    bool Execute(Event event) override;
+    bool isUseful() override;
+};
+
+// Cuts a walk of the leader that was ordered before the fight it is in and leads to none of its enemies
+// (DungeonLeadKernel::DecideStaleWalk). Nothing else ends such a walk: the leader that has an enemy at its
+// side needs no new move, and the leash only refuses new ones.
+class DungeonLeadCutWalkAction : public Action
+{
+public:
+    DungeonLeadCutWalkAction(PlayerbotAI* botAI) : Action(botAI, "dungeon lead cut walk") {}
 
     bool Execute(Event event) override;
     bool isUseful() override;

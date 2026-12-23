@@ -228,7 +228,7 @@ namespace DungeonExtraPack
                 v.reason = Why(j);
             }
             if (units_.size() < kMaxUnits)
-                units_.push_back({j.id, j.home, j.hasSpawn && v.role == Role::OwnPack, true});
+                units_.push_back({j.id, j.home, j.hasSpawn && v.role == Role::OwnPack, true, v.role});
             ++alive_;
             summary_.peakAlive = std::max(summary_.peakAlive, alive_);
             if (v.role == Role::OwnPack)
@@ -259,13 +259,25 @@ namespace DungeonExtraPack
 
         Summary const& Totals() const { return summary_; }
 
+        // The role the unit got when it joined (Join); false when it was never judged (not seen, or past the unit limit).
+        bool RoleOf(uint64_t id, Role& role) const
+        {
+            for (Unit const& u : units_)
+                if (u.id == id)
+                {
+                    role = u.role;
+                    return true;
+                }
+            return false;
+        }
+
         // How many of the fight's flee notes of the caller (DungeonLeadState::fleeReported) have been passed on.
         std::size_t FleeCursor() const { return fleeCursor_; }
         void SetFleeCursor(std::size_t n) { fleeCursor_ = n; }
 
     private:
         struct Sample { uint32_t ms; float x, y; };
-        struct Unit { uint64_t id; Node home; bool ownPack; bool alive; };
+        struct Unit { uint64_t id; Node home; bool ownPack; bool alive; Role role; };
 
         bool Known(uint64_t id) const
         {

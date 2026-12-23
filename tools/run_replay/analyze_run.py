@@ -8,6 +8,11 @@ guessing.
 
 ANALYSIS_VERSION = 3  # 2: dungeon_support next to result; 3: teleport / dead-target / CC warnings
 
+# A run the server ended, not the party or the module: its result is EXCLUDED, and the summaries leave it out of
+# every figure (the daily reset of the instance took the party out of the dungeon); and a run whose members did not
+# fit the level tier and gear band it was sent in for (`setup_mismatch`), which says nothing about the module.
+EXCLUDED_FAILURE_REASONS = ("instance_reset", "setup_mismatch")
+
 # Health warnings from the run metrics (thresholds documented in tools/run_replay/README.md).
 DEAD_TARGET_WAIT_WARN_S = 10.0  # one wait on a dead or absent target longer than this
 CC_RATIO_WARN = 0.5             # landed / ended moons below this ...
@@ -184,6 +189,10 @@ def verdict(m, campaign_result=None):
     terminal = res["terminal_event"]
     if not md.get("complete_record"):
         result, why = "UNKNOWN", "the record starts mid-run"
+    elif res["failure_reason"] in EXCLUDED_FAILURE_REASONS:
+        what = ("the party did not fit its tier" if res["failure_reason"] == "setup_mismatch"
+                else "the run was ended from outside")
+        result, why = "EXCLUDED", f"{what}: {res['failure_reason']}"
     elif res["outcome"] == "running" and terminal in (None, "stop"):
         result, why = "UNKNOWN", "the record ends while the run was still running"
     elif route["complete"] and res["outcome"] == "complete" and not mandatory_failed:
@@ -207,13 +216,15 @@ def verdict(m, campaign_result=None):
             unhealthy.append("route_end_early_" + a["text"])
     if mandatory_failed:
         unhealthy.append("mandatory_objective_failed")
-    if res["terminal_event"] == "leader_disconnected":
-        unhealthy.append("leader_disconnected")
+    if res["terminal_event"] in ("leader_disconnected", "teleport_repeated"):
+        unhealthy.append(res["terminal_event"])
     if campaign_result and campaign_result.get("started") and not campaign_result.get("ended"):
         unhealthy.append("campaign_stopped_live_run")
     for k in ("skip_stuck", "leader_unstuck", "strategy_restored"):
         if k in kinds:
             warnings.append(k)
+    if result == "EXCLUDED":
+        warnings.append(res["failure_reason"])
     if mt["wipes"]:
         warnings.append(f"wipes={mt['wipes']}")
     warnings += _metric_warnings(mt)

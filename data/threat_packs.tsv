@@ -1,22 +1,56 @@
 # Pack and boss plans from the override files of data/threat_overrides, written by tools/gen_threat_table.py.
 # Regenerate it, do not edit it. kind pack: entries are the pack, kill_order the order (first dies first).
 # kind boss: entries is the boss, kill_order its adds in the order they die, interrupt the spells to stop.
-# cc_plan: entry:kind.
-kind	map_id	entries	kill_order	cc_plan	interrupt	note
-pack	601	28732,28733,28734	28734			In the three add waves of the first boss on heroic the skirmishers die first.
-boss	542	17377	17653	17653:polymorph		Five channelers hold the pentagram: they die or are held before the boss, and the shadow debuff is removed quickly. The three fire blasts need everyone to run out.
-boss	542	17381				A random member is mind controlled for a short time and can be polymorphed out of it; the tank is kited if it is the one.
-boss	600	26630				The boss is pulled away from the corpses of his invaders, because he explodes them.
-boss	600	26631	26627			Four crystal handlers die before the boss can be hurt.
-boss	600	27483	26641,26628			Raptors from the pens and from his roar die first, in melee range.
-pack	543	17306,17309	17309,17306	17309:polymorph		Both healers are dealt with before the boss: one dies at once, the other stays held for the whole fight when a control user is there; without one the tank keeps the boss and the healers die one after the other.
-pack	543	17271,17455	17455			The Beastmaster dies first: left alive it calls more hounds into the fight.
-pack	543	17281,17478	17281			The Ripper dies before the Scryers: it grows stronger with every caster that dies before it.
-boss	543	17308	17540			One member kills the hounds as they appear; the curse hurts everyone near the cursed member, so the group spreads out.
-boss	557	18344	18431			Beacons keep appearing every ten seconds and die at once; left alive they turn into strong ethereals.
-pack	547	17959,17963	17963,17959			When the handler dies the slaves run off into other packs, so the slaves die first.
-boss	547	17941	20208,18179,18176,18177			The totems die early: the healing ward first, the nova totem next, then the other two.
-boss	576	26763	26918			The rift dies first, then the wraiths it releases.
-boss	546	17826		17827:hibernate		The bear is not killed first: the boss dies first and the bear then turns into a friendly druid. The bear can be kept held while the boss is killed.
-boss	546	17882	22299			On heroic the striders join and cast lightning bolts; the group spreads out.
-boss	574	24201			52611	The skeleton summon is the cast that must be stopped; the shadow bolt may go through. The two brothers die close together.
+# cc_plan: entry:kind. min_units: the plan applies to a group of at least this many living units (0 = any).
+# holds: the crowd control holds the group needs, 0 to 2 (-1 = the plan says nothing: the size rule decides).
+kind	map_id	entries	kill_order	cc_plan	interrupt	min_units	holds	note
+pack	601	28732,28733,28734	28734			0	-1	In the three add waves of the first boss on heroic the skirmishers die first.
+pack	601	28729,28730,28731,28732,28733,28734	28734	28733:shackle,28733:shackle		5	2	A group of five or more of this kind hurts the party without crowd control: Anub'ar Shadowcaster are held (two holds).
+pack	601	28729,28730,28732,28733,28734	28734	28733:shackle,28732:shackle		5	2	A group of five or more of this kind hurts the party without crowd control: Anub'ar Shadowcaster and Anub'ar Warrior are held (two holds).
+pack	601	28729,28732,28733		28733:shackle		3	1	A group of this kind hurts the party without crowd control: Anub'ar Shadowcaster is held (one hold).
+pack	601	28730,28731,28732,28733,28734	28734	28733:shackle,28732:shackle		5	2	A group of five or more of this kind hurts the party without crowd control: Anub'ar Shadowcaster and Anub'ar Warrior are held (two holds).
+pack	601	28730,28732,28734		28732:shackle		3	1	A group of this kind hurts the party without crowd control: Anub'ar Warrior is held (one hold).
+pack	601	28731,28733,28734		28733:shackle		3	1	A group of this kind hurts the party without crowd control: Anub'ar Shadowcaster is held (one hold).
+pack	601	28922,29117,29118,29119				5	0	A group of this kind does not hurt the party: no crowd control is spent on it.
+pack	542	17370,17398,17414		17414:polymorph,17414:polymorph		5	2	A group of five or more of this kind hurts the party without crowd control: Shadowmoon Technician are held (two holds).
+pack	542	17371,17397,17477		17371:polymorph		5	1	A group of five or more of this kind hurts the party without crowd control: Shadowmoon Warlock is held (one hold).
+boss	542	17377	17653	17653:polymorph		0	-1	Five channelers hold the pentagram: they die or are held before the boss, and the shadow debuff is removed quickly. The three fire blasts need everyone to run out.
+boss	542	17381				0	-1	A random member is mind controlled for a short time and can be polymorphed out of it; the tank is kited if it is the one.
+pack	600	26621,26624,26636,27871		26636:shackle		5	1	A group of five or more of this kind hurts the party without crowd control: Risen Drakkari Soulmage is held (one hold).
+boss	600	26630				0	-1	The boss is pulled away from the corpses of his invaders, because he explodes them.
+boss	600	26631	26627			0	-1	Four crystal handlers die before the boss can be hurt.
+boss	600	27483	26641,26628			0	-1	Raptors from the pens and from his roar die first, in melee range.
+pack	543	17306,17309	17309,17306	17309:polymorph		0	1	Both healers are dealt with before the boss: one dies at once, the other stays held for the whole fight when a control user is there; without one the tank keeps the boss and the healers die one after the other.
+pack	543	17271,17455	17455			0	-1	The Beastmaster dies first: left alive it calls more hounds into the fight.
+pack	543	17281,17478	17281			4	0	The Ripper dies before the Scryers: it grows stronger with every caster that dies before it. A group of this kind does not hurt the party: no crowd control is spent on it.
+pack	543	17259,17264		17259:polymorph		3	1	A group of this kind hurts the party without crowd control: Bonechewer Hungerer is held (one hold).
+pack	543	17264,17269,17270,17271,17280		17269:polymorph,17269:polymorph		5	2	A group of five or more of this kind hurts the party without crowd control: Bleeding Hollow Darkcaster are held (two holds).
+pack	543	17264,17269,17271,17280		17269:polymorph,17269:polymorph		5	2	A group of five or more of this kind hurts the party without crowd control: Bleeding Hollow Darkcaster are held (two holds).
+pack	543	17264,17270,17271,17280		17264:polymorph,17270:polymorph		5	2	A group of five or more of this kind hurts the party without crowd control: Bonechewer Ravener and Bleeding Hollow Archer are held (two holds).
+pack	543	17264,17271,17280,17455	17455	17264:polymorph		5	1	A group of five or more of this kind hurts the party without crowd control: Bonechewer Ravener is held (one hold).
+pack	543	17259,17264,17269,17271,17280				5	0	A group of this kind does not hurt the party: no crowd control is spent on it.
+boss	543	17308	17540			0	-1	One member kills the hounds as they appear; the curse hurts everyone near the cursed member, so the group spreads out.
+pack	557	18309,18311		18309:polymorph		4	1	A group of this kind hurts the party without crowd control: Ethereal Scavenger is held (one hold).
+pack	557	18309,18311,18313,18317				4	0	A group of this kind does not hurt the party: no crowd control is spent on it.
+pack	557	18309,18311,18313		18309:polymorph,18313:polymorph		5	2	A group of five or more of this kind hurts the party without crowd control: Ethereal Scavenger and Ethereal Sorcerer are held (two holds).
+pack	557	18311,18313		18313:polymorph,18313:polymorph		5	2	A group of five or more of this kind hurts the party without crowd control: Ethereal Sorcerer are held (two holds).
+pack	557	18313,18314,18331,19307		18314:polymorph,18331:polymorph		5	2	A group of five or more of this kind hurts the party without crowd control: Nexus Stalker and Ethereal Darkcaster are held (two holds).
+pack	557	18313,18317,18331,19307		18317:polymorph,18331:polymorph		5	2	A group of five or more of this kind hurts the party without crowd control: Ethereal Priest and Ethereal Darkcaster are held (two holds).
+pack	557	18313,18317,19306		18317:polymorph,18313:polymorph		5	2	A group of five or more of this kind hurts the party without crowd control: Ethereal Priest and Ethereal Sorcerer are held (two holds).
+pack	557	18314,18317,19306		18317:polymorph,18314:polymorph		5	2	A group of five or more of this kind hurts the party without crowd control: Ethereal Priest and Nexus Stalker are held (two holds).
+pack	557	18313,18317				5	0	A group of this kind does not hurt the party: no crowd control is spent on it.
+boss	557	18344	18431			0	-1	Beacons keep appearing every ten seconds and die at once; left alive they turn into strong ethereals.
+pack	547	17959,17963	17963,17959			0	-1	When the handler dies the slaves run off into other packs, so the slaves die first.
+pack	547	17940,17941,17962,21127		17940:polymorph,17940:polymorph		5	2	A group of five or more of this kind hurts the party without crowd control: Coilfang Technician are held (two holds).
+pack	547	17957,17959,17960,17961,17963,17964	17963,17959	17960:polymorph,17961:polymorph		5	2	A group of five or more of this kind hurts the party without crowd control: Coilfang Soothsayer and Coilfang Enchantress are held (two holds).
+pack	547	17938,21126,21127,21128				5	0	A group of this kind does not hurt the party: no crowd control is spent on it.
+pack	547	17938,17960,21127,21128				5	0	A group of this kind does not hurt the party: no crowd control is spent on it.
+boss	547	17941	20208,18179,18176,18177			0	-1	The totems die early: the healing ward first, the nova totem next, then the other two.
+boss	576	26763	26918			0	-1	The rift dies first, then the wraiths it releases.
+pack	546	17724,17725,17871		17871:banish		3	1	A group of this kind hurts the party without crowd control: Underbog Shambler is held (one hold).
+pack	546	17725,17871		17871:banish		3	1	A group of this kind hurts the party without crowd control: Underbog Shambler is held (one hold).
+boss	546	17826		17827:hibernate		0	-1	The bear is not killed first: the boss dies first and the bear then turns into a friendly druid. The bear can be kept held while the boss is killed.
+boss	546	17882	22299			0	-1	On heroic the striders join and cast lightning bolts; the group spreads out.
+pack	574	24078,24080		24078:polymorph,24078:polymorph		5	2	A group of five or more of this kind hurts the party without crowd control: Dragonflayer Metalworker are held (two holds).
+pack	574	24082,24083		24082:polymorph		3	1	A group of this kind hurts the party without crowd control: Proto-Drake Handler is held (one hold).
+boss	574	24201				0	-1	The skeleton summon has no interrupt flag and cannot be stopped; the two brothers die close together.

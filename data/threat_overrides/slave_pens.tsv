@@ -3,3 +3,12 @@
 map	547	The Slave Pens
 pack	17959,17963	Coilfang Slavehandler;Wastewalker Slave	kill=17963,17959	When the handler dies the slaves run off into other packs, so the slaves die first.
 boss	17941	Mennu the Betrayer	adds_first=20208,18179,18176,18177	The totems die early: the healing ward first, the nova totem next, then the other two.
+# Must-kick list (kick=): the casts of a unit that are worth an interrupt order; kick=none: nothing of the unit is ordered.
+unit	17940	Coilfang Technician	kick=21096,37671	Blizzard is a channelled ground cast that hurts the group; it is the cast to stop.
+unit	21126	Coilfang Scale-Healer	kick=34945,39378	Heals its pack; the heal is the cast to stop.
+unit	21128	Coilfang Ray	kick=34984	Psychic Horror is the cast to stop: it holds a member.
+# Crowd control need (min=, holds=): groups that hurt without crowd control; see tools/threat/overrides.py.
+pack	17940,17941,17962,21127	Coilfang Technician;Mennu the Betrayer;Coilfang Collaborator;Coilfang Tempest	cc=17940:polymorph,17940:polymorph;min=5;holds=2	A group of five or more of this kind hurts the party without crowd control: Coilfang Technician are held (two holds).
+pack	17957,17959,17960,17961,17963,17964	Coilfang Champion;Coilfang Slavehandler;Coilfang Soothsayer;Coilfang Enchantress;Wastewalker Slave;Wastewalker Worker	kill=17963,17959;cc=17960:polymorph,17961:polymorph;min=5;holds=2	A group of five or more of this kind hurts the party without crowd control: Coilfang Soothsayer and Coilfang Enchantress are held (two holds).
+pack	17938,21126,21127,21128	Coilfang Observer;Coilfang Scale-Healer;Coilfang Tempest;Coilfang Ray	min=5;holds=0	A group of this kind does not hurt the party: no crowd control is spent on it.
+pack	17938,17960,21127,21128	Coilfang Observer;Coilfang Soothsayer;Coilfang Tempest;Coilfang Ray	min=5;holds=0	A group of this kind does not hurt the party: no crowd control is spent on it.

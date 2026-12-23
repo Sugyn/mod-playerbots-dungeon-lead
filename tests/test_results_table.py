@@ -76,6 +76,20 @@ class FiguresTest(unittest.TestCase):
         text = results_table.render([summary([run("1", result="UNKNOWN")])])
         self.assertIn("| Deadmines | 1 | 0 | 0% | - | - | - | - |", text)
 
+    def test_an_excluded_run_is_not_a_run_of_the_table(self):
+        # ended by the server: not started, not full, no minutes - and the text says so
+        f = figures(summary([run("1"), run("2", result="EXCLUDED", minutes=3, wipes=5, deaths=5)]))["Deadmines"]
+        self.assertEqual((f["started"], f["full"], f["wipes"], f["deaths"]), (1, 1, 0, 0))
+        self.assertAlmostEqual(f["minutes"], 30.0)
+        text = flat(results_table.render([summary([run("1"), run("2", result="EXCLUDED")])]))
+        self.assertIn("| Deadmines | 1 | 1 | 100% |", text)
+        self.assertIn("1 run was ended by the server", text)
+        # a dungeon with nothing but excluded runs has no row
+        only = results_table.per_dungeon(results_table.collect([summary([run("1", result="EXCLUDED")])])[0])
+        self.assertEqual(only, [])
+        # no excluded run: the text is the one it always was
+        self.assertNotIn("ended by the server", flat(results_table.render([summary([run("1")])])))
+
     def test_no_crowd_control_marks_is_a_dash(self):
         f = figures(summary([run("1", cc=None), run("2", cc={"landed": 0, "moons": 0})]))["Deadmines"]
         self.assertIsNone(f["cc"])
@@ -148,6 +162,16 @@ class TextTest(unittest.TestCase):
         text = flat(results_table.render([s]))
         self.assertIn("from a set of parties that take turns", text)
         self.assertNotIn("the party `bot5-party-set", text)
+
+    def test_a_party_set_names_only_the_parties_that_ran(self):
+        prof = "bot5-party-set-lfg-target-level"
+        s = summary([run("r1", profile=prof, party="P3"), run("r2", profile=prof, party="P1")],
+                    validation_profile=prof)
+        text = flat(results_table.render([s]))
+        self.assertIn("(P1 warrior and priest with warrior, mage and rogue; P3 druid and paladin with druid, "
+                      "rogue and priest)", text)
+        for absent in ("P2", "P4", "P5", "death knight"):
+            self.assertNotIn(absent, text)
 
     def test_parallelism_of_several_campaigns(self):
         s = summary([run("1")])

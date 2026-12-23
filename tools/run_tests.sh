@@ -7,6 +7,7 @@ out="$root/build-tests"
 mkdir -p "$out"
 
 "${CXX:-g++}" -std=c++17 -Wall -Wextra -Werror -I"$root/src/DungeonLead" \
+    -DDL_DATA_DIR="\"$root/data\"" -DDL_FIXTURE_DIR="\"$root/tests/fixtures\"" \
     "$root"/tests/*.cpp -o "$out/run_tests"
 "$out/run_tests"
 

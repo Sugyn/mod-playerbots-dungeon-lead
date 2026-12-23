@@ -4,7 +4,7 @@ from .table import COLUMNS
 
 UNIT_TABLE = "playerbots_dungeon_threat"
 PACK_TABLE = "playerbots_dungeon_threat_pack"
-PACK_COLUMNS = ("kind", "map_id", "entries", "kill_order", "cc_plan", "interrupt", "note")
+PACK_COLUMNS = ("kind", "map_id", "entries", "kill_order", "cc_plan", "interrupt", "min_units", "holds", "note")
 
 SQL_TYPES = {
     "entry": "INT UNSIGNED NOT NULL", "normal_entry": "INT UNSIGNED NOT NULL", "difficulty": "TINYINT UNSIGNED NOT NULL",
@@ -19,7 +19,7 @@ SQL_TYPES = {
     "spells": "VARCHAR(255) NOT NULL", "spell_sources": "VARCHAR(32) NOT NULL", "maps": "VARCHAR(64) NOT NULL",
     "spawns": "INT UNSIGNED NOT NULL",
     "ov_prio": "TINYINT UNSIGNED NULL", "ov_cc": "VARCHAR(64) NOT NULL", "ov_interrupt": "VARCHAR(64) NOT NULL",
-    "notes": "VARCHAR(255) NOT NULL",
+    "kick": "VARCHAR(64) NOT NULL", "notes": "VARCHAR(255) NOT NULL",
 }
 INT_COLUMNS = {c for c, t in SQL_TYPES.items() if "INT" in t and c != "ov_prio"}
 FLOAT_COLUMNS = {"dps", "hp_mod", "dmg_mod"}
@@ -61,7 +61,8 @@ def write_packs_tsv(path, packs):
         f.write("# Pack and boss plans from the override files of data/threat_overrides, written by tools/gen_threat_table.py.\n")
         f.write("# Regenerate it, do not edit it. kind pack: entries are the pack, kill_order the order (first dies first).\n")
         f.write("# kind boss: entries is the boss, kill_order its adds in the order they die, interrupt the spells to stop.\n")
-        f.write("# cc_plan: entry:kind.\n")
+        f.write("# cc_plan: entry:kind. min_units: the plan applies to a group of at least this many living units (0 = any).\n")
+        f.write("# holds: the crowd control holds the group needs, 0 to 2 (-1 = the plan says nothing: the size rule decides).\n")
         f.write("\t".join(PACK_COLUMNS) + "\n")
         for p in packs:
             f.write("\t".join(pack_fields(p)) + "\n")
@@ -69,7 +70,8 @@ def write_packs_tsv(path, packs):
 
 def pack_fields(p):
     return [p["kind"], str(p["map"]), ",".join(map(str, p["entries"])), ",".join(map(str, p["kill"])),
-            ",".join(f"{e}:{k}" for e, k in p["cc"]), ",".join(map(str, p["interrupt"])), p["note"].replace("\t", " ")]
+            ",".join(f"{e}:{k}" for e, k in p["cc"]), ",".join(map(str, p["interrupt"])), str(p.get("min_units", 0)),
+            str(p.get("holds", -1)), p["note"].replace("\t", " ")]
 
 
 def q(s):
@@ -94,13 +96,15 @@ def create_pack_table():
     return (f"CREATE TABLE `{PACK_TABLE}` (\n  `id` INT UNSIGNED NOT NULL AUTO_INCREMENT,\n"
             "  `kind` VARCHAR(8) NOT NULL,\n  `map_id` INT UNSIGNED NOT NULL,\n  `entries` VARCHAR(255) NOT NULL,\n"
             "  `kill_order` VARCHAR(255) NOT NULL,\n  `cc_plan` VARCHAR(255) NOT NULL,\n  `interrupt` VARCHAR(64) NOT NULL,\n"
+            "  `min_units` INT UNSIGNED NOT NULL,\n  `holds` TINYINT NOT NULL,\n"
             "  `note` VARCHAR(512) NOT NULL,\n  PRIMARY KEY (`id`), KEY `map` (`map_id`)\n"
             ") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;")
 
 
 def write_sql(path, records, packs):
     unit_lines = ["(" + ",".join(sql_value(c, r[c]) for c in COLUMNS) + ")" for r in records]
-    pack_lines = ["(" + ",".join([q(pack_fields(p)[0]), pack_fields(p)[1]] + [q(x) for x in pack_fields(p)[2:]]) + ")" for p in packs]
+    pack_lines = ["(" + ",".join([q(pack_fields(p)[0]), pack_fields(p)[1]] + [q(x) for x in pack_fields(p)[2:6]] +
+                                 pack_fields(p)[6:8] + [q(pack_fields(p)[8])]) + ")" for p in packs]
     unit_cols = ",".join(f"`{c}`" for c in COLUMNS)
     pack_cols = ",".join(f"`{c}`" for c in PACK_COLUMNS)
     with open(path, "w", encoding="utf-8", newline="\n") as f:

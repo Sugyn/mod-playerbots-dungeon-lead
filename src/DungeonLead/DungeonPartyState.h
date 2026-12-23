@@ -42,6 +42,10 @@ namespace DungeonPartyState
     // flag that has had no enemy for kStaleCombatMs does not count. The route walk and its trigger
     // use this, not the raw flag, so they never disagree with the brain about whether to walk.
     bool LeaderFightsEnemy(Player* leader);
+
+    // A living enemy in combat with the party (on a member's threat list) is under fear or confusion or runs for help, wherever it is
+    // within DungeonLeadKernel::kDisplacedFarYd: the party does not walk on or count its pack as cleared while it lives.
+    bool DisplacedEnemyAlive(Player* leader);
     // The same for any member (the leader's session state holds the clocks).
     bool MemberFightsEnemy(Player* leader, Player* member);
     // The member's combat flag is held only by units the session left out of its combat rule

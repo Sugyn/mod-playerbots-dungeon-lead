@@ -1,8 +1,18 @@
 # Facts for this dungeon; format and rules: tools/threat/overrides.py, docs/threat-table.md.
 # The data wins where a fact here does not fit it (see the conflict report of tools/gen_threat_table.py).
 map	574	Utgarde Keep
-unit	23960	Dragonflayer Runecaster	prio=2;cc=polymorph	Dies first in its pack: area fire damage and a damage shield on an ally. Can be sheeped.
-unit	28410	Dragonflayer Spiritualist	prio=2	Heals its group (Healing Wave) and throws lightning bolts from range; the table class is healer, the more urgent of the two. Dies first in its pack.
-boss	24201	Dalronn the Controller	interrupt=52611	The skeleton summon is the cast that must be stopped; the shadow bolt may go through. The two brothers die close together.
+unit	23960	Dragonflayer Runecaster	prio=2;cc=polymorph;kick=54965,59617	Dies first in its pack: area fire damage and a damage shield on an ally. Can be sheeped. Bolthorn's Rune of Flame is the cast to stop; the damage shield is not.
+unit	28410	Dragonflayer Spiritualist	prio=2;kick=51586	Heals its group (Healing Wave) and throws lightning bolts from range; the table class is healer, the more urgent of the two. Dies first in its pack. Healing Wave is the cast to stop.
+boss	24201	Dalronn the Controller		The skeleton summon has no interrupt flag and cannot be stopped; the two brothers die close together.
 unit	29684	Ticking Bomb	non_combat=1	A bomb that blows up on its own and is gone when attacked; it is no creature to fight.
 unit	32246	Ticking Time Bomb	non_combat=1	A bomb that blows up on its own and is gone when attacked; it is no creature to fight.
+# Must-kick list (kick=): the casts of a unit that are worth an interrupt order; kick=none: nothing of the unit is ordered.
+unit	23953	Prince Keleseth	kick=43667,59389	Its Shadow Bolt takes more than half of a member's health and is the cast to stop.
+unit	23956	Dragonflayer Strategist	kick=54962,60227	Ticking Time Bomb is the cast to stop: the bombs hit hard.
+unit	24082	Proto-Drake Handler	kick=54983,59696	Its Throw is a big hit on one member and is the cast to stop.
+unit	23954	Ingvar the Plunderer	kick=none	Nothing it casts has an interrupt flag, so nothing it casts can be stopped.
+unit	24201	Dalronn the Controller	kick=none	Its Shadow Bolt is left to the class AI and its other casts have no interrupt flag.
+unit	24069	Dragonflayer Bonecrusher	kick=none	Its Knockdown Spin is stopped by a stun only; there is nothing to interrupt.
+# Crowd control need (min=, holds=): groups that hurt without crowd control; see tools/threat/overrides.py.
+pack	24078,24080	Dragonflayer Metalworker;Dragonflayer Weaponsmith	cc=24078:polymorph,24078:polymorph;min=5;holds=2	A group of five or more of this kind hurts the party without crowd control: Dragonflayer Metalworker are held (two holds).
+pack	24082,24083	Proto-Drake Handler;Enslaved Proto-Drake	cc=24082:polymorph;min=3;holds=1	A group of this kind hurts the party without crowd control: Proto-Drake Handler is held (one hold).

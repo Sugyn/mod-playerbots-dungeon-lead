@@ -5,3 +5,10 @@ unit	17734	Underbog Lord	prio=5	Hits very hard; pulled alone.
 unit	17723	Bog Giant	prio=5	Hits very hard; pulled alone.
 boss	17826	Swamplord Musel'ek	cc_adds=17827:hibernate	The bear is not killed first: the boss dies first and the bear then turns into a friendly druid. The bear can be kept held while the boss is killed.
 boss	17882	The Black Stalker	adds_first=22299	On heroic the striders join and cast lightning bolts; the group spreads out.
+# Must-kick list (kick=): the casts of a unit that are worth an interrupt order; kick=none: nothing of the unit is ordered.
+unit	17730	Murkblood Healer	kick=15585,29427,35943,37979	Its heals (Prayer of Healing, Holy Light) are the casts to stop.
+unit	17731	Fen Ray	kick=34984	Psychic Horror is the cast to stop: it holds a member.
+unit	17871	Underbog Shambler	kick=34163,37967	Fungal Regrowth heals its pack and is the cast to stop.
+# Crowd control need (min=, holds=): groups that hurt without crowd control; see tools/threat/overrides.py.
+pack	17724,17725,17871	Underbat;Underbog Lurker;Underbog Shambler	cc=17871:banish;min=3;holds=1	A group of this kind hurts the party without crowd control: Underbog Shambler is held (one hold).
+pack	17725,17871	Underbog Lurker;Underbog Shambler	cc=17871:banish;min=3;holds=1	A group of this kind hurts the party without crowd control: Underbog Shambler is held (one hold).

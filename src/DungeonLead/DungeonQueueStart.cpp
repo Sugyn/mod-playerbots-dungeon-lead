@@ -460,7 +460,10 @@ void DungeonLead::QueueStartTick()
                 if (!ok)
                 {
                     tankAI->SetMaster(nullptr);
-                    ClearHandled(group->GetGUID());
+                    // a party that does not fit its tier is recorded once and left alone: trying it again on the
+                    // next tick would only write the same records again
+                    if (!DungeonLead::LastStartWasSetupMismatch())
+                        ClearHandled(group->GetGUID());
                 }
                 break;
             }

@@ -231,6 +231,83 @@ class AnalyzeTest(unittest.TestCase):
         self.assertNotEqual(v["result"], "UNKNOWN")
         self.assertIn("leader_disconnected", v["unhealthy"])
 
+    def test_an_instance_reset_ends_the_run_from_outside(self):
+        r = Run()
+        r.ev(0, "start", {"detail": "tank=yes origin=auto_canary"})
+        r.ev(5000, "position_sample", {"moving": True, "in_combat": False}, x=10, y=0, step=2)
+        r.ev(9000, "instance_reset", {"who": "Mage", "map": 33, "instance": 1, "last_state": "combat", "step": 2},
+             state="combat", step=2, outcome="failed")
+        r.events[-1]["outcome"] = {"outcome": "failed", "failure_domain": "infrastructure",
+                                   "failure_reason": "instance_reset"}
+        m = model.reconstruct(r.events)
+        self.assertEqual(m["result"]["terminal_event"], "instance_reset")
+        self.assertEqual(m["result"]["failure_reason"], "instance_reset")
+        v = analyze_run.verdict(m)
+        self.assertEqual(v["result"], "EXCLUDED")
+        self.assertEqual(v["health"], "warning")
+        self.assertEqual(v["unhealthy"], [])
+        self.assertIn("instance_reset", v["warnings"])
+        self.assertTrue(any("reset by the server" in t["text"] for t in m["timeline"]))
+
+    def test_a_setup_mismatch_is_left_out_of_the_figures(self):
+        r = Run()
+        r.ev(0, "start", {"detail": "tank=yes origin=auto_canary"})
+        r.ev(9000, "setup_mismatch", {"tier": 20, "why": "Mage:level,item_level"}, state="combat", step=0,
+             outcome="failed")
+        r.events[-1]["outcome"] = {"outcome": "failed", "failure_domain": "infrastructure",
+                                   "failure_reason": "setup_mismatch"}
+        m = model.reconstruct(r.events)
+        self.assertEqual(m["result"]["terminal_event"], "setup_mismatch")
+        v = analyze_run.verdict(m)
+        self.assertEqual(v["result"], "EXCLUDED")
+        self.assertIn("did not fit", v["result_reason"])
+        self.assertEqual(v["unhealthy"], [])
+        self.assertIn("setup_mismatch", v["warnings"])
+        self.assertTrue(any("did not fit tier 20" in t["text"] for t in m["timeline"]))
+
+    def test_a_no_tool_need_is_in_the_timeline(self):
+        r = Run()
+        r.ev(0, "start", {"detail": "tank=yes origin=auto_canary"})
+        r.ev(10, "no_tool", {"category": "cc", "subtype": "humanoid", "severity": "want", "fallback": "kill_order",
+                             "steps": [5, 6]})
+        m = model.reconstruct(r.events)
+        self.assertTrue(any(t["kind"] == "plan" and "cc/humanoid" in t["text"] and "kill_order" in t["text"]
+                            for t in m["timeline"]))
+
+    def test_a_generated_composition_is_its_own_party_group(self):
+        from tools.run_replay import summary
+        self.assertEqual(summary._party("lfg6-lvl20-mix-bot5-lfg-target-level"), "MIX")
+        self.assertEqual(summary._party("lfg6-lvl20-p2-bot5-lfg-target-level"), "P2")
+        self.assertIsNone(summary._party("lfg6-lvl20-bot5-wtank-phealer-wmr-dps-lfg-target-level"))
+
+    def test_an_excluded_run_counts_only_as_a_run(self):
+        from tools.run_replay import summary
+        rows = [{"result": "FULL_ROUTE", "duration_ms": 60000, "wipes": 0, "deaths": 0, "dead_target_waits": None,
+                 "teleports": None, "run_back": None, "cc": None, "wipe_to_resume_s": None, "time_split": None,
+                 "backtrack_ratio": None},
+                {"result": "EXCLUDED", "duration_ms": 3600000, "wipes": 9, "deaths": 9, "dead_target_waits": None,
+                 "teleports": None, "run_back": None, "cc": None, "wipe_to_resume_s": None, "time_split": None,
+                 "backtrack_ratio": None},
+                {"result": "UNKNOWN", "duration_ms": 1, "wipes": 0, "deaths": 0, "dead_target_waits": None,
+                 "teleports": None, "run_back": None, "cc": None, "wipe_to_resume_s": None, "time_split": None,
+                 "backtrack_ratio": None}]
+        g = summary.aggregate(rows)
+        self.assertEqual((g["runs"], g["finished"], g["unknown"], g["excluded"]), (3, 1, 1, 1))
+        self.assertEqual((g["full_route"], g["full_route_rate"], g["wipes_per_run"]), (1, 1.0, 0))
+        self.assertEqual(g["duration_min"]["median"], 1.0)
+        self.assertIn("1 unknown, 1 excluded", summary._runs(g))
+        self.assertEqual(summary._runs(summary.aggregate(rows[:1])), "1 (0 unknown)")
+
+    def test_a_repeated_teleport_is_an_unhealthy_end_not_an_excluded_one(self):
+        r = Run()
+        r.ev(0, "start", {"detail": "tank=yes origin=auto_canary"})
+        r.ev(9000, "teleport_repeated", {"who": "Mage", "last_state": "combat", "step": 2}, state="combat", step=2)
+        r.events[-1]["outcome"] = {"outcome": "failed", "failure_domain": "infrastructure",
+                                   "failure_reason": "teleport_repeated"}
+        v = analyze_run.verdict(model.reconstruct(r.events))
+        self.assertNotEqual(v["result"], "EXCLUDED")
+        self.assertIn("teleport_repeated", v["unhealthy"])
+
     def test_report_renders(self):
         m = model.reconstruct(synthetic())
         md = report.timeline_md(m)

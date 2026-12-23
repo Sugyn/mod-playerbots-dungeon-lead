@@ -9,7 +9,7 @@
  *
  * Loads the threat table (DungeonThreat.h) from the playerbots database once, when the server starts (the first
  * world tick; a lookup before that loads it too), and answers read-only lookups afterwards. A table that is
- * changed in the database is read after the next restart. Nothing acts on the table yet.
+ * changed in the database is read after the next restart.
  */
 
 #ifndef MOD_DUNGEONLEAD_THREATMGR_H
@@ -31,6 +31,10 @@ public:
     // The row of a creature template entry (the heroic entry of a heroic fight), or null when the table has none
     // or is not installed. The table and the plans are immutable after the first call: the pointers stay valid.
     DungeonThreat::Row const* Find(uint32_t entry);
+    // The row of a spawn's entry in the dungeon mode: the heroic row in a heroic dungeon when the table has one, else
+    // the normal row.
+    DungeonThreat::Row const* FindMode(uint32_t normalEntry, bool heroic);
+    DungeonThreat::Table const& Get();
     DungeonThreat::PlanTable const& Plans();
     uint32_t Rows();
 

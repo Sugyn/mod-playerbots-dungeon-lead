@@ -581,6 +581,89 @@ class TableTest(unittest.TestCase):
         self.assertEqual(self.by(100)["ov_interrupt"], [500, 10])     # 501 only the heroic row casts
         self.assertEqual(self.by(101)["ov_interrupt"], [501, 10])
 
+    def test_kick_list_resolves_per_mode_and_none_stays_a_word(self):
+        table.apply_overrides(self.rows, {100: {"kick": [500, 501, 10]}, 110: {"kick": "none"}, 120: {}}, self.sd)
+        self.assertEqual(table.to_record(self.by(100))["kick"], "500,10")      # 501 only the heroic row casts
+        self.assertEqual(table.to_record(self.by(101))["kick"], "501,10")
+        self.assertEqual(table.to_record(self.by(110))["kick"], "none")
+        self.assertEqual(table.to_record(self.by(120))["kick"], "")            # no fact: no list
+
+    def test_a_kick_fact_is_parsed_and_checked(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "x.tsv"
+            path.write_text("map\t543\tHellfire Ramparts\nunit\t110\tCaster\tkick=17,12\tnote\nunit\t100\tHealer\tkick=none\tnote\n",
+                            encoding="utf-8")
+            parsed = overrides.parse_file(path)
+            self.assertEqual(parsed["units"][0]["kick"], [17, 12])
+            self.assertEqual(parsed["units"][1]["kick"], "none")
+            unit_ov, _, conflicts = overrides.apply([parsed], self.rows, self.sd)
+            self.assertEqual((unit_ov[110]["kick"], unit_ov[100]["kick"]), ([17, 12], "none"))
+            self.assertEqual(conflicts, [])
+            # an id that is no spell at all is a conflict; an id that is a spell but in no row of the entry is not (a
+            # heroic id the client data does not link)
+            path.write_text("map\t543\tHellfire Ramparts\nunit\t110\tCaster\tkick=999\tnote\n", encoding="utf-8")
+            _, _, conflicts = overrides.apply([overrides.parse_file(path)], self.rows, self.sd)
+            self.assertEqual(len(conflicts), 1)
+            self.assertIn("kick spell 999", conflicts[0])
+            for bad in ("kick=x", "kick="):
+                path.write_text("map\t543\tHellfire Ramparts\nunit\t110\tCaster\t%s\tnote\n" % bad, encoding="utf-8")
+                with self.assertRaises(overrides.OverrideError):
+                    overrides.parse_file(path)
+
+    def test_a_pack_line_carries_the_crowd_control_need(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "x.tsv"
+            path.write_text("map\t543\tD\n"
+                            "pack\t100,140\tHealer;Plain\tcc=140:polymorph,140:polymorph;min=5\tn\n"
+                            "pack\t100,110\tHealer;Caster\tcc=110:polymorph\tn\n"
+                            "pack\t100,120\tHealer;Cat\tholds=0;min=6\tn\n"
+                            "pack\t110,120\tCaster;Cat\tkill=110\tn\n", encoding="utf-8")
+            _, packs, _ = overrides.apply([overrides.parse_file(path)], self.rows, self.sd)
+            by = {tuple(p["entries"]): p for p in packs}
+            self.assertEqual((by[(100, 140)]["min_units"], by[(100, 140)]["holds"]), (5, 2))   # the length of the cc list, at most 2
+            self.assertEqual((by[(100, 110)]["min_units"], by[(100, 110)]["holds"]), (0, 1))
+            self.assertEqual((by[(100, 120)]["min_units"], by[(100, 120)]["holds"]), (6, 0))   # an explicit none
+            self.assertEqual(by[(110, 120)]["holds"], -1)                                       # no statement
+            for bad in ("holds=3", "holds=x", "min=x"):
+                path.write_text("map\t543\tD\npack\t100,140\tHealer;Plain\t%s\tn\n" % bad, encoding="utf-8")
+                with self.assertRaises(overrides.OverrideError):
+                    overrides.parse_file(path)
+
+    def test_a_damage_fact_adds_the_letter_d_to_the_spell(self):
+        self.assertEqual(self.by(110)["spells_text"], "12:CI,17:N")
+        before = (self.by(110)["prio"], table.flags_value(self.by(110)))
+        table.apply_overrides(self.rows, {110: {"damage": [17]}}, self.sd)
+        r = self.by(110)
+        self.assertEqual(r["spells_text"], "12:CI,17:DN")           # the letters in their usual order, the rest as it was
+        self.assertEqual(r["ov_interrupt"], [])
+        self.assertEqual((r["prio"], table.flags_value(r)), before)   # no flag and no class changes
+        self.assertEqual(table.to_record(r)["spells"], "12:CI,17:DN")
+
+    def test_a_damage_fact_resolves_per_mode_and_adds_to_the_letters_of_a_listed_spell(self):
+        table.apply_overrides(self.rows, {100: {"damage": [500, 501, 12]}}, self.sd)
+        self.assertEqual(self.by(100)["spells_text"], "10:HI,500:HD,11:hI")     # 501 only the heroic row casts, 12 no row of the entry
+        self.assertEqual(self.by(101)["spells_text"], "10:HI,501:HD,11:hI")
+        # a spell that has other letters keeps them
+        table.apply_overrides(self.rows, {110: {"damage": [12, 17]}}, self.sd)
+        self.assertEqual(self.by(110)["spells_text"], "12:CDI,17:DN")
+
+    def test_a_damage_fact_is_parsed_and_checked(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "x.tsv"
+            path.write_text("map\t543\tHellfire Ramparts\nunit\t110\tCaster\tdamage=17,12\tnote\n", encoding="utf-8")
+            parsed = overrides.parse_file(path)
+            self.assertEqual(parsed["units"][0]["damage"], [17, 12])
+            unit_ov, _, conflicts = overrides.apply([parsed], self.rows, self.sd)
+            self.assertEqual(unit_ov[110]["damage"], [17, 12])
+            self.assertEqual(conflicts, [])
+            path.write_text("map\t543\tHellfire Ramparts\nunit\t110\tCaster\tdamage=999\tnote\n", encoding="utf-8")
+            _, _, conflicts = overrides.apply([overrides.parse_file(path)], self.rows, self.sd)
+            self.assertEqual(len(conflicts), 1)
+            self.assertIn("damage spell 999", conflicts[0])
+            path.write_text("map\t543\tHellfire Ramparts\nunit\t110\tCaster\tdamage=x\tnote\n", encoding="utf-8")
+            with self.assertRaises(overrides.OverrideError):
+                overrides.parse_file(path)
+
     def test_a_non_combat_fact_takes_a_unit_out_of_every_list(self):
         table.apply_overrides(self.rows, {110: {"non_combat": True}}, self.sd)
         r = self.by(110)
@@ -847,7 +930,7 @@ class EmitTest(unittest.TestCase):
         return [row]
 
     def test_files(self):
-        plans = [{"kind": "pack", "map": 543, "entries": [1, 2], "kill": [2, 1], "cc": [(1, "sap")], "interrupt": [], "note": "a\tb"},
+        plans = [{"kind": "pack", "map": 543, "entries": [1, 2], "kill": [2, 1], "cc": [(1, "sap")], "interrupt": [], "min_units": 4, "holds": 1, "note": "a\tb"},
                  {"kind": "boss", "map": 543, "entries": [3], "kill": [], "cc": [], "interrupt": [9], "note": "it's"}]
         with tempfile.TemporaryDirectory() as tmp:
             emit.write_tsv(Path(tmp) / "t.tsv", self.sample())
@@ -867,8 +950,10 @@ class EmitTest(unittest.TestCase):
             self.assertNotIn("tele_", sql)
             self.assertIn("once, when it starts", sql)
             packs = (Path(tmp) / "p.tsv").read_text()
-            self.assertIn("pack\t543\t1,2\t2,1\t1:sap\t\ta b", packs)
-            self.assertIn("boss\t543\t3\t\t\t9\tit's", packs)
+            self.assertIn("pack\t543\t1,2\t2,1\t1:sap\t\t4\t1\ta b", packs)
+            self.assertIn("boss\t543\t3\t\t\t9\t0\t-1\tit's", packs)
+            self.assertIn("`min_units` INT UNSIGNED NOT NULL", sql)
+            self.assertIn("('pack',543,'1,2','2,1','1:sap','',4,1,'a b')", sql)
 
     def test_an_empty_table_is_still_created(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -957,6 +1042,122 @@ class ShippedDataTest(unittest.TestCase):
         packs = (ROOT / "data" / "threat_packs.tsv").read_text(encoding="utf-8")
         self.assertIn("pack\t543\t17271,17455\t17455", packs)
         self.assertIn("pack\t543\t17281,17478\t17281", packs)
+
+    def test_the_kick_column_is_a_list_of_spell_ids_or_none(self):
+        listed = 0
+        for r in self.rows:
+            k = r["kick"]
+            if k and k != "none":
+                listed += 1
+                self.assertTrue(all(x.isdigit() for x in k.split(",")), r["entry"])
+        self.assertGreater(listed, 30)
+        by = {r["entry"]: r for r in self.rows}
+        # the heal of the Ethereal Priest and its heroic id, the one Shadow Bolt of the Shadowcaster, the immune boss
+        self.assertEqual(by["18317"]["kick"], "34945")
+        self.assertEqual(by["20257"]["kick"], "22883")
+        self.assertIn("59357", by["31605"]["kick"].split(","))
+        self.assertEqual(by["24201"]["kick"], "none")
+        self.assertEqual(by["17653"]["kick"], "none")
+        self.assertEqual(by["17280"]["kick"], "")       # a unit with no fact has no list
+
+    def test_the_units_whose_casts_are_not_kicked_have_no_fallback(self):
+        # a unit with no kick fact falls back to the danger rule, so a unit whose casts were looked at and left out has a
+        # fact of its own: none, or the one cast that matters (a boss plan counts)
+        by = {r["entry"]: r for r in self.rows}
+        planned = set()
+        for line in (ROOT / "data" / "threat_packs.tsv").read_text(encoding="utf-8").splitlines():
+            f = line.split("\t")
+            if len(f) > 5 and f[0] == "boss" and f[5]:
+                planned.add(f[2])
+        left_out = {
+            "19306": "Mana Leech", "20263": "Mana Leech", "28231": "Crystalline Tender", "30525": "Crystalline Tender",
+            "17540": "Fiendish Hound", "18056": "Fiendish Hound", "28684": "Krik'thir", "31612": "Krik'thir",
+            "17256": "Hellfire Channeler", "26737": "Crazed Mana-Surge", "30519": "Crazed Mana-Surge",
+            "17399": "Seductress", "18614": "Seductress", "24069": "Dragonflayer Bonecrusher", "31658": "Dragonflayer Bonecrusher",
+            "26625": "Darkweb Recluse", "31336": "Darkweb Recluse", "29335": "Anub'ar Webspinner", "31609": "Anub'ar Webspinner",
+            "29063": "Anub'ar Crypt Fiend", "29097": "Anub'ar Crypt Fiend", "29118": "Anub'ar Crypt Fiend",
+            "31594": "Anub'ar Crypt Fiend", "31595": "Anub'ar Crypt Fiend", "31596": "Anub'ar Crypt Fiend",
+            "29098": "Anub'ar Necromancer", "29119": "Anub'ar Necromancer", "31602": "Anub'ar Necromancer",
+            "31603": "Anub'ar Necromancer",
+        }
+        for entry, name in left_out.items():
+            self.assertEqual(by[entry]["kick"], "none", f"{entry} {name}")
+        # Vazruden's casts are scripted: nothing of him is on a cast bar, in both modes
+        self.assertNotIn("17307", planned)
+        self.assertEqual((by["17307"]["kick"], by["18435"]["kick"]), ("none", "none"))
+
+    def test_a_list_names_the_cast_of_both_modes(self):
+        by = {r["entry"]: r for r in self.rows}
+        both = {
+            "17269": "20754", "18049": "36808", "17940": "21096", "19891": "37671", "26636": "49696", "31354": "59013",
+            "23960": "54965", "31663": "59617", "23956": "54962", "31666": "60227", "24082": "54983", "31675": "59696",
+        }
+        for entry, spell in both.items():
+            self.assertEqual(by[entry]["kick"], spell, entry)
+
+    def test_a_group_that_needs_no_hold_has_its_plan_before_the_one_that_holds(self):
+        plans = {}
+        for line in (ROOT / "data" / "threat_packs.tsv").read_text(encoding="utf-8").splitlines():
+            f = line.split("\t")
+            if len(f) == 9 and f[0] == "pack" and f[1] == "557":
+                plans[f[2]] = (int(f[6]), int(f[7]))
+        # a scavenger, a crypt raider, a sorcerer and a priest need no hold: the plan with four entries is the better fit
+        self.assertEqual(plans["18309,18311,18313,18317"], (4, 0))
+        self.assertEqual(plans["18309,18311"][1], 1)
+        # the first of the harmless Ramparts groups is no wider than the group it was seen in
+        ramparts = {}
+        for line in (ROOT / "data" / "threat_packs.tsv").read_text(encoding="utf-8").splitlines():
+            f = line.split("\t")
+            if len(f) == 9 and f[0] == "pack" and f[1] == "543":
+                ramparts[f[2]] = (int(f[6]), int(f[7]))
+        self.assertEqual(ramparts["17281,17478"], (4, 0))
+
+    def test_an_event_row_is_no_boss_when_the_extra_entries_say_so(self):
+        by = {r["entry"]: r for r in self.rows}
+        boss_bit = 1 << 11
+        for entry in ("26621", "31347"):
+            self.assertEqual(int(by[entry]["flags"]) & boss_bit, 0, entry)
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / "extra.tsv"
+            path.write_text("map\tentry\tname\tuse\tnote\n600\t26621\tGhoul Tormentor\tnotboss\tn\n"
+                            "600\t26631\tNovos\tboss\tn\n", encoding="utf-8")
+            sys.path.insert(0, str(ROOT / "tools"))
+            import gen_threat_table as gen
+            rows, none, names, bosses, notbosses = gen.read_extra_entries(path)
+        self.assertEqual((notbosses, bosses, none), ({26621}, {26631}, set()))
+        self.assertNotIn(26621, rows)
+
+    def test_the_verify_option_compares_bytes(self):
+        sys.path.insert(0, str(ROOT / "tools"))
+        import gen_threat_table as gen
+        with tempfile.TemporaryDirectory() as d:
+            a, b, c = (Path(d) / n for n in "abc")
+            a.write_bytes(b"x")
+            b.write_bytes(b"x")
+            c.write_bytes(b"y")
+            self.assertEqual(gen.differing([(a, b)]), [])
+            self.assertEqual(gen.differing([(a, c), (a, b)]), ["a"])
+            self.assertEqual(gen.differing([(a, Path(d) / "missing")]), ["a"])
+
+    def test_the_dalronn_plan_names_no_cast_nothing_can_stop(self):
+        for line in (ROOT / "data" / "threat_packs.tsv").read_text(encoding="utf-8").splitlines():
+            f = line.split("\t")
+            if len(f) > 5 and f[0] == "boss" and f[2] == "24201":
+                self.assertEqual(f[5], "")
+
+    def test_the_crowd_control_need_of_the_packs(self):
+        packs = [l.split("\t") for l in (ROOT / "data" / "threat_packs.tsv").read_text(encoding="utf-8").splitlines()
+                 if l.startswith(("pack\t", "boss\t"))]
+        self.assertGreater(len(packs), 30)
+        for f in packs:
+            self.assertEqual(len(f), 9, f)
+            self.assertIn(f[7], ("-1", "0", "1", "2"), f)
+            self.assertTrue(f[6].isdigit(), f)
+            if f[0] == "boss":
+                self.assertEqual((f[6], f[7]), ("0", "-1"))
+            if f[7] in ("1", "2"):
+                self.assertTrue(f[4], f)      # a hold needs its target
+        self.assertTrue(any(f[7] == "0" for f in packs))
 
     def test_heroic_rows_name_a_normal_row(self):
         entries = {r["entry"] for r in self.rows}

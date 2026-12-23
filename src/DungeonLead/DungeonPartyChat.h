@@ -42,6 +42,10 @@ namespace DungeonLead
     // gone) and the bot healer that says it is drinking. Writes `player_chat` events.
     void StepPartyChat(PlayerbotAI* botAI, DungeonLeadState& st, DungeonPartySnapshot const& party);
 
+    // From GuardActiveSessions() for an active session, after StepPartyChat: a damage dealer bot that the leader waits for
+    // (readiness: low on mana, DpsManaPct) and that does not drink is told to. Writes `drink_order` events.
+    void StepDrinkOrder(PlayerbotAI* botAI, DungeonLeadState& st, DungeonPartySnapshot const& party);
+
     // Test tool: the simulated player says `text` in party chat the way a client does - a chat packet
     // queued on its own session, handled by the core's chat handler like any player's.
     bool SayInPartyChat(Player* speaker, std::string const& text);
