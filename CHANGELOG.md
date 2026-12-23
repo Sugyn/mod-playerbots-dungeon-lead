@@ -9,6 +9,7 @@ while the module is in alpha.
 ### Changed
 
 - Route rows of kind `optional` can name creatures to kill first with `first=<entry>` too, so a row does not have to be required for it. No shipped row changes.
+- Gnomeregan: the party no longer walks to Blastmaster Emi Shortfuse and back, and it does not defend her during the Grubbis event. If you want to do that event, whisper `stopdungeon` first. Several groups that stand close together (the Holdouts, the alarm systems, the spiral before Mekgineer Thermaplugg) are pulled one at a time from a safe spot, and an Alliance party no longer tries to pull the Holdouts, who are friendly to it. Update `0070_gnomeregan_check.sql`; restart the worldserver after applying it.
 
 ## [0.21.0-alpha] - 2026-12-23
 
