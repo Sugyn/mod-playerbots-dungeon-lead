@@ -1343,7 +1343,8 @@ AiPlayerbot.DungeonLead.ValidationPartySet = ""
 #        Description: Test tool: the levels a validation campaign sends its parties in at, instead of
 #                      the dungeon's finder target level. A list of levels or of min, mid and max (the
 #                      lowest, the middle and the highest level the dungeon finder admits for the
-#                      dungeon), e.g. "15,20,25" or "min,mid,max" (Deadmines: 15, 20, 25). A level
+#                      dungeon), e.g. "15,20,25" or "min,mid,max" (Deadmines: 15, 20, 25); "min+2" is
+#                      two levels above the lowest, for several dungeons in one campaign. A level
 #                      outside the dungeon's finder range is no tier of it and is logged. The tier of a
 #                      run follows from the run alone (its pass number and its dungeon's place in the
 #                      campaign's list), spread so that every party of ValidationPartySet meets every
