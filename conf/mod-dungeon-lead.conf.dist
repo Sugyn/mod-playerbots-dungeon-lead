@@ -1222,6 +1222,50 @@ AiPlayerbot.DungeonLead.DebugDefault = 0
 
 AiPlayerbot.DungeonLead.EnemyCastTelemetry = 1
 
+#    AiPlayerbot.DungeonLead.EventLog
+#        Description: 1 = every event of a run is written to DungeonLeadEvents.v2.jsonl and
+#                      DungeonLeadSessions.csv, the files a bug report and the replay tools need
+#                      (docs/telemetry-schema-v2.md): about 2 MB per dungeon run. 0 = neither file is
+#                      written. The runs themselves are the same. DungeonLeadRuns.csv (one line per
+#                      run) is written in both cases.
+#        Range:       0-1
+#        Default:     1
+
+AiPlayerbot.DungeonLead.EventLog = 1
+
+#    AiPlayerbot.DungeonLead.LogMaxFileMB
+#        Description: The size in megabytes at which a data file of the module is renamed to NAME.1 (an
+#                      older NAME.1 to NAME.2 and so on) and a new one is started. It holds for each of
+#                      DungeonLeadEvents.v2.jsonl, DungeonLeadSessions.csv, DungeonLeadRuns.csv,
+#                      DungeonLeadCampaigns.jsonl and DungeonLeadDebug.log. It is never more than a
+#                      sixth of LogTotalMB.
+#        Range:       1-4096
+#        Default:     64
+
+AiPlayerbot.DungeonLead.LogMaxFileMB = 64
+
+#    AiPlayerbot.DungeonLead.LogKeepFiles
+#        Description: How many renamed files are kept for each of these names; older ones are deleted.
+#                      0 = a full file is deleted and started again.
+#        Range:       0-99
+#        Default:     5
+
+AiPlayerbot.DungeonLead.LogKeepFiles = 5
+
+#    AiPlayerbot.DungeonLead.LogTotalMB
+#        Description: The hard limit in megabytes for all data files of the module together, the files
+#                      of the dungeon scan (DungeonLeadScan_lfg...) included. When it is reached, the
+#                      oldest renamed files and the oldest scan files are deleted; with none left, the
+#                      largest current file is started anew. If nothing can be deleted, further
+#                      lines are not written and the server log says so.
+#                      512 MB hold about 200 dungeon runs. Files from before an update that are over
+#                      the limit are deleted when the server starts: move them away first if you want
+#                      to keep them.
+#        Range:       5-65536
+#        Default:     512
+
+AiPlayerbot.DungeonLead.LogTotalMB = 512
+
 ########################################
 # TESTING (test servers only, off by default)
 ########################################

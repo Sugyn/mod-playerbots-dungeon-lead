@@ -283,6 +283,8 @@ namespace DungeonLead
     // files. World thread only: every world tick (self-throttled to ~2 s, sooner if the buffer
     // fills) and with `force` at shutdown.
     void FlushTelemetry(bool force = false);
+    // Once, on the first world tick: brings the data files already on disk under their limits.
+    void StartTelemetry();
 
     // Called before any player teleport (PlayerScript hook). False cancels it: a living bot of an
     // active session must not be moved out of the dungeon by another system mid-run. Real players,

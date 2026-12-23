@@ -6,6 +6,15 @@ while the module is in alpha.
 
 ## [Unreleased]
 
+### Added
+
+- The module's log files have a size limit. A full file is renamed to `NAME.1` and a new one is started (`LogMaxFileMB`, `LogKeepFiles`), and all files together never take more than `LogTotalMB` (default 512 MB, about 200 runs). Before you upgrade: if the log files together are over `LogTotalMB`, old ones are deleted when the server starts; move `DungeonLeadEvents.v2.jsonl` and `DungeonLeadSessions.csv` away first if you want to keep them.
+- The event log can be turned off (`EventLog = 0`; on by default). The runs are the same without it, but bug reports and the replay tools need it.
+
+### Changed
+
+- The replay tools and `tools/summarize_runs.py` read a log over its renamed files, so a run that lies across two files is read whole.
+
 ## [0.21.0-alpha] - 2026-12-23
 
 Before you upgrade: this version needs a newer AzerothCore (Playerbot branch) and a newer mod-playerbots, because the module now reads spell cooldowns through the core's spell history. The minimum is AzerothCore `03fe795879c9` and mod-playerbots `b239315262c4`; older revisions do not build (see "Requirements" in the README). Load `sql/playerbots_dungeon_route.sql` again, and load `sql/playerbots_dungeon_threat.sql` too (its columns changed; with the old table the module logs an error and runs without it). Then build again and restart the worldserver.

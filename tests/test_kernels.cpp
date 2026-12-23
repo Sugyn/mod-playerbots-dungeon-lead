@@ -12,8 +12,13 @@
 #include "DungeonRouteTypes.h"
 #include "DungeonThreat.h"
 #include "DungeonTelemetryBuffer.h"
+#include "DungeonLogFiles.h"
 #include "DungeonTelemetryV2.h"
 
+#include <filesystem>
+#include <fstream>
+#include <iterator>
+#include <random>
 #include <algorithm>
 #include <array>
 #include <cstdio>
@@ -2687,6 +2692,207 @@ namespace
         Check(lines[0].text == "a\n" && lines[1].file == TelemetryFile::Runs, "order and target file kept");
         Check(buf.Size() == 0 && buf.Drain(dropped).empty() && dropped == 0, "drained buffer is empty, count reset");
         Check(buf.Push(TelemetryFile::Sessions, "e\n"), "accepts again after a drain");
+    }
+}
+
+namespace
+{
+    // A fresh directory per case, removed at its end.
+    struct LogDir
+    {
+        std::filesystem::path path;
+        explicit LogDir(char const* name)
+            : path(std::filesystem::temp_directory_path() / ("dl_log_test_" + std::to_string(std::random_device{}()) + name))
+        {
+            std::filesystem::remove_all(path);
+            std::filesystem::create_directories(path);
+        }
+        ~LogDir()
+        {
+            std::error_code ec;
+            std::filesystem::remove_all(path, ec);
+        }
+        std::string Read(std::string const& name) const
+        {
+            std::ifstream f(path / name, std::ios::binary);
+            return std::string(std::istreambuf_iterator<char>(f), {});
+        }
+        void Put(std::string const& name, std::string const& text, int ageHours = 0) const
+        {
+            std::ofstream(path / name, std::ios::binary) << text;
+            std::filesystem::last_write_time(path / name,
+                                             std::filesystem::file_time_type::clock::now() - std::chrono::hours(ageHours));
+        }
+        bool Has(std::string const& name) const { return std::filesystem::exists(path / name); }
+        uint64_t Bytes() const
+        {
+            uint64_t n = 0;
+            for (auto const& e : std::filesystem::directory_iterator(path))
+                if (e.is_regular_file())
+                    n += e.file_size();
+            return n;
+        }
+    };
+
+    LogLimits Limits(uint64_t file, uint32_t keep, uint64_t total)
+    {
+        LogLimits l;
+        l.maxFileBytes = file;
+        l.keepFiles = keep;
+        l.totalBytes = total;
+        return l;
+    }
+
+    void TestLogFilesRotation()
+    {
+        LogDir d("rotate");
+        LogFiles f(d.path.string(), {{"a.csv", "head\n"}, {"b.jsonl", ""}});
+        f.SetLimits(Limits(50, 3, 100000));
+        std::string all;
+        for (int i = 0; i < 20; ++i)
+        {
+            std::string const line = "line-" + std::to_string(100 + i) + "\n";  // 9 bytes
+            all += line;
+            Check(f.Write(0, line, 0) && f.Write(1, line, 0), "a line is written");
+        }
+        Check(f.Flush(0) && f.Flush(1), "flush");
+        Check(d.Has("a.csv.1") && d.Has("a.csv.3") && !d.Has("a.csv.4"), "renamed files up to the number kept");
+        std::string joined;
+        for (char const* n : {"b.jsonl.3", "b.jsonl.2", "b.jsonl.1", "b.jsonl"})
+        {
+            std::string const part = d.Read(n);
+            Check(!part.empty() && part.size() <= 50 && part.back() == '\n', "a file ends with a whole line and keeps its limit");
+            joined += part;
+        }
+        Check(joined == all, "oldest first, the files hold every line in order");
+        for (char const* n : {"a.csv.3", "a.csv.2", "a.csv.1", "a.csv"})
+            Check(d.Read(n).rfind("head\n", 0) == 0, "every new file starts with the header");
+        Check(f.TakeProblems().empty(), "no problem to report");
+    }
+
+    void TestLogFilesTotal()
+    {
+        LogDir d("total");
+        d.Put("a.csv.2", std::string(120, 'o'), 5);
+        d.Put("a.csv.1", std::string(120, 'n'), 4);
+        d.Put("a.csv.20261201", std::string(10, 'x'), 900);  // the owner's own copy
+        d.Put("scan_1.jsonl", std::string(100, 's'), 9);
+        d.Put("scan_2.jsonl", std::string(100, 's'), 1);
+        std::filesystem::last_write_time(d.path / "scan_2.jsonl", std::filesystem::file_time_type::clock::now());
+        LogFiles f(d.path.string(), {{"a.csv", ""}, {"b.jsonl", ""}});
+        f.SetExtras(d.path.string(), "scan_");
+        f.SetLimits(Limits(200, 9, 360));
+        f.Enforce(0);
+        Check(!d.Has("scan_1.jsonl") && d.Has("a.csv.2") && d.Has("a.csv.1") && d.Has("scan_2.jsonl"),
+              "over the total: the oldest files go first, an extra file being written stays");
+        Check(d.Has("a.csv.20261201"), "a file with another ending is not touched");
+        Check(f.TakeRemoved().size() == 1 && f.TakeRemoved().empty(), "what was deleted is reported once");
+        for (int i = 0; i < 400; ++i)
+        {
+            Check(f.Write(size_t(i % 2), "0123456789\n", 0), "a line is written");
+            f.Flush(size_t(i % 2));
+            Check(d.Bytes() - 10 <= 360, "all files together never pass the total");
+        }
+        f.SetLimits(Limits(200, 0, 360));
+        Check(f.Write(0, "x\n", 0) && !d.Has("a.csv.1") && !d.Has("b.jsonl.1"), "no renamed files kept: they are deleted");
+    }
+
+    // An owner's file from before the limit existed: far over it, dealt with before the first line.
+    void TestLogFilesOldBigFile()
+    {
+        LogDir d("big");
+        d.Put("a.csv", std::string(5000, 'z'));
+        LogFiles f(d.path.string(), {{"a.csv", "head\n"}});
+        f.SetLimits(Limits(100, 3, 1000));
+        f.Enforce(0);
+        Check(!d.Has("a.csv") && !d.Has("a.csv.1") && f.TakeRemoved().size() == 1, "larger than the total: deleted and reported");
+        Check(f.Write(0, "x\n", 0) && f.Flush(0) && d.Read("a.csv") == "head\nx\n", "a new file starts");
+        std::filesystem::remove(d.path / "a.csv");
+        f.Refresh();
+        Check(f.Write(0, "y\n", 0) && f.Flush(0) && d.Read("a.csv") == "head\ny\n", "a file the owner deleted starts again");
+    }
+
+    // The first start with old files: the giant goes, not the small ones beside it. A finished extra file
+    // that is larger than the total does not stop the log, and a total that the live files fill alone goes on.
+    void TestLogFilesKeepsWriting()
+    {
+        LogDir d("giant");
+        d.Put("a.csv", std::string(9000, 'z'));
+        d.Put("b.jsonl.1", std::string(80, 'b'), 50);
+        d.Put("scan_1.jsonl", std::string(80, 's'), 60);
+        LogFiles f(d.path.string(), {{"a.csv", ""}, {"b.jsonl", ""}});
+        f.SetExtras(d.path.string(), "scan_");
+        f.SetLimits(Limits(100, 3, 600));
+        f.Enforce(0);
+        Check(d.Has("b.jsonl.1") && d.Has("scan_1.jsonl") && !d.Has("a.csv.1"), "the file over the limit goes before older small ones");
+        d.Put("a.csv.1", std::string(300, 'z'), 90);
+        d.Put("b.jsonl.2", std::string(900, 'b'), 40);
+        f.Refresh();
+        Check(d.Has("a.csv.1") && !d.Has("b.jsonl.2"), "a file over the total goes before an older one over the file limit");
+        d.Put("scan_9.jsonl", std::string(5000, 's'), 1);
+        f.Refresh();
+        Check(f.Write(0, "x\n", 0) && !d.Has("scan_9.jsonl"), "a finished extra file over the total is deleted, the log goes on");
+        d.Put("scan_live.jsonl", std::string(300, 's'));
+        f.Refresh();
+        for (int i = 0; i < 200; ++i)
+        {
+            Check(f.Write(size_t(i % 2), "0123456789\n", uint64_t(i)), "the log goes on beside an extra file being written");
+            f.Flush(size_t(i % 2));
+            Check(d.Bytes() <= 600, "and the total holds");
+        }
+        Check(d.Has("scan_live.jsonl"), "the extra file being written stays");
+        d.Put("scan_live.jsonl", std::string(590, 's'));
+        f.BeginBatch();
+        uint64_t const before = d.Bytes();
+        bool any = false;
+        for (int i = 0; i < 5; ++i)
+            any = f.Write(0, "0123456789\n", 0) || any;
+        Check(!any && f.Flush(0) && d.Bytes() == before, "no room beside it: lines are lost, nothing is deleted in vain");
+    }
+
+    void TestLogFilesFailure()
+    {
+        LogDir d("fail");
+        // a directory with something in it stands where the renamed file should go
+        std::filesystem::create_directories(d.path / "a.csv.1" / "x");
+        LogFiles f(d.path.string(), {{"a.csv", ""}});
+        f.SetLimits(Limits(20, 1, 200));
+        size_t written = 0;
+        for (int i = 0; i < 12; ++i)
+            written += f.Write(0, "0123456789\n", uint64_t(i)) ? 1 : 0;
+        Check(written == 12 && f.Flush(0) && d.Read("a.csv").size() == 132, "a failed rotation loses no line");
+        Check(f.TakeProblems().size() == 1, "and is reported once");
+        for (int i = 0; i < 12; ++i)
+            f.Write(0, "0123456789\n", LogFiles::kRetryMs + 100);
+        Check(f.Flush(0) && d.Read("a.csv").size() <= 200, "the total holds even then: further lines are lost");
+        Check(f.TakeProblems().empty(), "the same problem is not reported again");
+        std::filesystem::remove_all(d.path / "a.csv.1");
+        Check(f.Write(0, "0123456789\n", 3 * LogFiles::kRetryMs) && f.Flush(0) && d.Read("a.csv") == "0123456789\n",
+              "it rotates again when the cause is gone");
+        // Only the rename of the live file fails, again and again (here it is gone each time; on Windows a
+        // program that holds it open is enough): the older files stay.
+        LogDir h("hold");
+        for (int n = 1; n <= 5; ++n)
+            h.Put("b.csv." + std::to_string(n), "old " + std::to_string(n), 10 * n);
+        LogFiles g(h.path.string(), {{"b.csv", ""}});
+        g.SetLimits(Limits(20, 5, 2000));
+        for (uint64_t i = 1; i <= 6; ++i)
+        {
+            Check(g.Write(0, "0123456789\n", i * LogFiles::kRetryMs * 2) && g.Flush(0), "a line is written");
+            std::filesystem::remove(h.path / "b.csv");
+            g.Write(0, "0123456789\n", i * LogFiles::kRetryMs * 2 + 1);
+            std::filesystem::remove(h.path / "b.csv");
+            g.Refresh();
+        }
+        Check(h.Read("b.csv.2") == "old 1" && h.Read("b.csv.5") == "old 4" && !h.Has("b.csv.1"),
+              "a rename that keeps failing costs the oldest file once, not one file per attempt");
+
+        LogFiles none((d.path / "missing").string(), {{"a.csv", ""}});
+        Check(!none.Write(0, "x\n", 0) && !none.Write(7, "x\n", 0), "a file that cannot be opened: the line counts as lost");
+        std::filesystem::create_directories(d.path / "missing");
+        Check(!none.Write(0, "x\n", 0) && !none.Write(0, "x\n", 0), "one attempt per flush");
+        none.BeginBatch();
+        Check(none.Write(0, "x\n", 0), "and the next one with the next flush");
     }
 }
 
@@ -15515,6 +15721,11 @@ int main()
     TestDungeonDifficulty();
     TestTelemetryBuffer();
     TestSinkHealth();
+    TestLogFilesRotation();
+    TestLogFilesTotal();
+    TestLogFilesOldBigFile();
+    TestLogFilesKeepsWriting();
+    TestLogFilesFailure();
     TestTelemetryV2();
     TestObjectivePolicy();
     TestRequiredRouteContract();

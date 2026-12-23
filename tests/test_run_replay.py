@@ -1,5 +1,6 @@
 """Tests for tools/run_replay (no worldserver): a synthetic schema v2 run covering a pull with adds,
 a healer death and wipe with checkpoint restore, a recovery, a door interaction and a boss kill."""
+import gzip
 import json
 import os
 import sys
@@ -414,6 +415,84 @@ class GoldenTest(unittest.TestCase):
         self.assertTrue(m["wipes"] and m["wipes"][0]["checkpoint"], "case B restores a checkpoint")
         m = json.loads(golden.read(os.path.join(golden.ROOT, "D_interaction_event", "run_model.json.gz")))
         self.assertGreaterEqual(len(m["interactions"]), 5, "case D runs an event")
+
+
+class RotatedLogTest(unittest.TestCase):
+    """The module renames a full log to NAME.1, NAME.2: a run can lie across the files."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.path = os.path.join(tmp.name, "events.jsonl")
+        self.lines = [json.dumps({"schema_version": 2, "event_type": "waiting", "run_id": "1", "event_seq": n,
+                                  "run_ms": n}) + "\n" for n in range(1, 10)]
+
+    def put(self, suffix, lines, opener=open):
+        with opener(self.path + suffix, "wt", encoding="utf-8") as f:
+            f.writelines(lines)
+
+    def test_a_run_across_files_is_read_whole(self):
+        self.put("", self.lines[6:])
+        self.put(".1", self.lines[3:6])
+        self.put(".2.gz", self.lines[:3], gzip.open)
+        self.put(".20261201", ["not a log\n"])
+        self.put(".bak", ["not a log\n"])
+        evs, _ = schema.load_events(self.path)
+        self.assertEqual([e["event_seq"] for e in evs], list(range(1, 10)))
+        self.assertEqual(schema.run_ids(self.path), ["1"])
+        self.assertEqual([p[len(self.path):] for p in schema.parts(self.path)], [".2.gz", ".1", ""])
+
+    def test_ten_files_are_in_order(self):
+        for n in range(1, 12):
+            self.put(f".{n}", [])
+        self.assertEqual([p[len(self.path):] for p in schema.parts(self.path)], [f".{n}" for n in range(11, 0, -1)])
+
+    def test_a_rename_while_the_files_are_opened(self):
+        self.put("", self.lines[6:])
+        self.put(".1", self.lines[3:6])
+        self.put(".2", self.lines[:3])
+        real, moved = schema.parts, []
+
+        def parts(path):
+            out = real(path)
+            if not moved:  # the server renames right after the first look
+                moved.append(True)
+                for n in (2, 1):
+                    os.replace(f"{path}.{n}", f"{path}.{n + 1}")
+                os.replace(path, path + ".1")
+                self.put("", [])
+            return out
+
+        schema.parts = parts
+        self.addCleanup(setattr, schema, "parts", real)
+        self.assertEqual([json.loads(line)["event_seq"] for _, _, line in schema.lines(self.path)], list(range(1, 10)))
+
+    def test_a_file_that_is_there_twice_is_refused(self):
+        self.put("", self.lines[6:])
+        self.put(".1", self.lines[3:6])
+        self.put(".1.gz", self.lines[:3], gzip.open)
+        with self.assertRaises(schema.SchemaError):
+            schema.load_events(self.path)
+
+    def test_a_single_file_is_read_as_before(self):
+        self.put("", self.lines)
+        self.assertEqual(schema.parts(self.path), [self.path])
+        with self.assertRaises(FileNotFoundError):
+            schema.load_events(self.path + ".missing")
+
+    def test_a_raw_record_grows_and_keeps_its_lost_beginning(self):
+        all_, a, b = "".join(self.lines), "".join(self.lines[:6]), "".join(self.lines[4:])
+        self.assertEqual(campaign.join_records(a, all_), all_)
+        self.assertEqual(campaign.join_records(a, b), all_)
+        self.assertEqual(campaign.join_records(all_, b), all_)
+        self.assertIsNone(campaign.join_records(a, "".join(self.lines[8:])))
+        self.assertIsNone(campaign.join_records(a, "".join([self.lines[4], self.lines[7]])))
+
+    def test_summary_reads_the_v1_files_over_their_parts(self):
+        from tools import summarize_runs
+        for suffix, rows in ((".1", ["h,i\n", "1,a\n"]), ("", ["h,i\n", "2,b\n"])):
+            self.put(suffix, rows)
+        self.assertEqual(summarize_runs.read(self.path), [["h", "i"], ["1", "a"], ["2", "b"]])
 
 
 class StatusTest(unittest.TestCase):

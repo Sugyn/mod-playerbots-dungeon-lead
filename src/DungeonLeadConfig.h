@@ -198,6 +198,11 @@ public:
     // script's own step sent again (DungeonLeadKernel::DecideScriptStall).
     bool dungeonLeadEncounterNudge;
     bool dungeonLeadEnemyCastTelemetry;
+    // The data files of the module (DungeonLogFiles.h): per-event files on or off, and their limits.
+    bool dungeonLeadEventLog;
+    uint32 dungeonLeadLogMaxFileMB;
+    uint32 dungeonLeadLogKeepFiles;
+    uint32 dungeonLeadLogTotalMB;
     bool dungeonLeadBossStateFromInstance;
     uint32 dungeonLeadValidationSimPlayer;
     bool dungeonLeadQueueAutoStart;
@@ -481,6 +486,10 @@ private:
         dungeonLeadEncounterNudge = Bounded("AiPlayerbot.DungeonLead.EncounterNudge", 1, 0, 1) != 0;
 
         dungeonLeadEnemyCastTelemetry = Bounded("AiPlayerbot.DungeonLead.EnemyCastTelemetry", 1, 0, 1) != 0;
+        dungeonLeadEventLog = Bounded("AiPlayerbot.DungeonLead.EventLog", 1, 0, 1) != 0;
+        dungeonLeadLogMaxFileMB = Bounded("AiPlayerbot.DungeonLead.LogMaxFileMB", 64, 1, 4096);
+        dungeonLeadLogKeepFiles = Bounded("AiPlayerbot.DungeonLead.LogKeepFiles", 5, 0, 99);
+        dungeonLeadLogTotalMB = Bounded("AiPlayerbot.DungeonLead.LogTotalMB", 512, 5, 65536);
         dungeonLeadBossStateFromInstance = Bounded("AiPlayerbot.DungeonLead.BossStateFromInstance", 1, 0, 1) != 0;
         dungeonLeadValidationSimPlayer = Bounded("AiPlayerbot.DungeonLead.ValidationSimPlayer", 0, 0, 2);
         dungeonLeadQueueAutoStart = Bounded("AiPlayerbot.DungeonLead.QueueAutoStart", 0, 0, 1) != 0;

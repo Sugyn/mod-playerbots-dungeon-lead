@@ -174,3 +174,7 @@ Crowd control means putting an enemy out of the fight for a while, for example b
 |---|---|---|---|
 | `AiPlayerbot.DungeonLead.DebugDefault` | 0 | 0-1 | 1 = the detailed notes for bug reports are on from the start of every run (as after `startdungeon debug`). |
 | `AiPlayerbot.DungeonLead.EnemyCastTelemetry` | 1 | 0-1 | Records what the enemies of a fight cast, counted per fight. Only data for reports; it changes no behaviour. 0 = off. |
+| `AiPlayerbot.DungeonLead.EventLog` | 1 | 0-1 | 1 = every event of a run goes to `DungeonLeadEvents.v2.jsonl` and `DungeonLeadSessions.csv`, about 2 MB per run; a bug report and the replay tools need them. 0 = neither file is written; the runs themselves are the same. |
+| `AiPlayerbot.DungeonLead.LogMaxFileMB` | 64 | 1-4096 | A data file of the module that reaches this size is renamed to `NAME.1` (an older `NAME.1` to `NAME.2` and so on) and a new one is started. Never more than a sixth of `LogTotalMB`. |
+| `AiPlayerbot.DungeonLead.LogKeepFiles` | 5 | 0-99 | How many renamed files are kept per name. 0 = a full file is deleted and started again. |
+| `AiPlayerbot.DungeonLead.LogTotalMB` | 512 | 5-65536 | The hard limit for all data files of the module together, scan files included; the oldest are deleted first. 512 MB hold about 200 runs. Files from before an update that are over the limit are deleted when the server starts: move them away first if you want to keep them. |

@@ -304,7 +304,32 @@ Measured on one validation campaign (16 runs, 4 parties at a time):
 
 Average line 730 bytes. With four parties that is ~240 lines a minute against a 20 000-line buffer
 flushed every ~2 s: no `telemetry_dropped` in v1 or v2, nothing in Errors.log. The v2 file grows
-~15 MB per 16-run campaign and is not rotated yet.
+about 2 MB per run (a long run up to 4 MB) and is limited (next section).
+
+## Size limit and off switch
+
+All files of the diagram above have a limit (`LogMaxFileMB`, `LogKeepFiles`, `LogTotalMB`; see
+[configuration](configuration.md#debug-and-telemetry)). A file that would grow past `LogMaxFileMB` is renamed to
+`NAME.1`, an older `NAME.1` to `NAME.2` and so on, and a new file is started. `NAME.1` is always newer than `NAME.2`.
+
+- The world thread renames between two lines, so a line is never split. A run can begin in `NAME.1` and end in `NAME`.
+- A new `DungeonLeadSessions.csv` or `DungeonLeadRuns.csv` starts with the header line again.
+- All files together, the scan files (`DungeonLeadScan_lfg...`) included, stay under `LogTotalMB`: the oldest file
+  is deleted first (before it one that is larger than `LogMaxFileMB`, such as a file from before the limit). If a file
+  cannot be renamed, the server log says so once, the lines go on into the current file and the rename is tried again a
+  minute later. A scan file that is being written is counted and not deleted. When no renamed file is left,
+  the largest current file is renamed and deleted. If the total is reached and nothing can be
+  deleted, further lines are lost and counted like any other write failure.
+- The tools of `tools/run_replay` and `tools/summarize_runs.py` take the plain name and read `NAME.2`, `NAME.1` and
+  `NAME` in this order; they open all files before they read the first, so a rename in the meantime does no harm. Keep
+  the files of one log together in one directory. Another reader does the same, and one that reads on from where it
+  stopped knows a file by its inode or its first bytes, not by its name.
+- Compress renamed files only in a copy (`NAME.2.gz` is read too): the module does not rename a compressed file.
+- A campaign writes about 2 MB per run. Before a large campaign set the limits so that the whole campaign fits, or
+  collect the files while it runs.
+
+`EventLog = 0` writes neither `DungeonLeadEvents.v2.jsonl` nor `DungeonLeadSessions.csv`. The module still counts the
+events, because the check for a run that hangs looks at the time of the last one; nothing else depends on them.
 
 ## Extra pack (`combat_unit_joined`, `fight_ended`)
 
