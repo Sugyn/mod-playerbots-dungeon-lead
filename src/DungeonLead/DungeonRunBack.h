@@ -72,6 +72,8 @@ namespace DungeonLead
     bool RunBackActive(DungeonLeadState const& st, Player* who);
     // Any party bot is on its way back and still held for.
     bool RunBackAny(DungeonLeadState const& st);
+    // A dead bot is held for a resurrection (a bot's or a real player's).
+    bool RunBackAnyHeld(DungeonLeadState const& st);
     // `who` died and walks back to the party alive (not a living straggler's walk order).
     bool RunBackReturning(DungeonLeadState const& st, Player* who);
     // `who` is such a bot and its far fights are still exempt from the party's combat (the exemption

@@ -15,6 +15,8 @@
 
 #include "DungeonRunBack.h"
 
+#include "DungeonDrownGuard.h"
+#include "DungeonDryGroundLive.h"
 #include "DungeonLeadActions.h"
 #include "DungeonLeadConfig.h"
 #include "DungeonLeadKernels.h"
@@ -29,6 +31,7 @@
 #include "PathGenerator.h"
 #include "Player.h"
 #include "Playerbots.h"
+#include "SpellHistory.h"
 #include "SpellInfo.h"
 #include "SpellMgr.h"
 #include "Timer.h"
@@ -64,6 +67,9 @@ namespace
         7328,  10322, 10324, 20772, 20773, 48949, 48950,  // Redemption (paladin)
         2008,  20609, 20610, 20776, 20777, 25590, 49277,  // Ancestral Spirit (shaman)
     };
+    // What a real player can bring a dead bot back with: the same spells and the druid's Rebirth (every rank). A bot's
+    // list stays the list above, so that bots alone behave as they always did.
+    constexpr uint32 kPlayerRebirthSpells[] = {20484, 20739, 20742, 20747, 20748, 26994, 48477};
     // Retries of a release or of a teleport that did not happen, at most this often.
     constexpr uint32 kRetryMs = 5000;
     // A leg toward a target the search could not reach: this far along the straight line.
@@ -85,6 +91,19 @@ namespace
     {
         for (uint32 id : kResurrectionSpells)
             if (p->HasSpell(id))
+                return true;
+        return false;
+    }
+
+    // A real player who knows a resurrection spell that is off cooldown (the spell history says).
+    bool PlayerCanResurrectNow(Player* p)
+    {
+        auto const usable = [p](uint32 id) { return p->HasSpell(id) && !p->GetSpellHistory()->HasCooldown(id); };
+        for (uint32 id : kResurrectionSpells)
+            if (usable(id))
+                return true;
+        for (uint32 id : kPlayerRebirthSpells)
+            if (usable(id))
                 return true;
         return false;
     }
@@ -950,6 +969,14 @@ bool DungeonLead::RunBackAny(DungeonLeadState const& st)
     return false;
 }
 
+bool DungeonLead::RunBackAnyHeld(DungeonLeadState const& st)
+{
+    for (auto const& entry : st.runBack)
+        if (entry.second.dead && entry.second.phase == RunBackPhase::Held)
+            return true;
+    return false;
+}
+
 bool DungeonLead::RunBackReturning(DungeonLeadState const& st, Player* who)
 {
     if (!who)
@@ -1145,12 +1172,40 @@ void DungeonLead::RunBackMembers(PlayerbotAI* leaderAI, DungeonLeadState& st)
                             break;
                         }
                     }
+                // A real player of the group who can resurrect holds the release too: the leader cannot order him, he
+                // casts when he is out of the fight and in reach. Not in a run of bots alone.
+                bool playerResurrecter = false;
+                if (onMap && DungeonLeadKernel::PlayerRezHoldApplies(
+                                 DungeonLeadKernel::SessionRequestedByPlayer(true, st.origin == DungeonLeadSessionOrigin::AutoCanary),
+                                 st.testMode, !st.campaignId.empty()))
+                    for (GroupReference* r3 = group->GetFirstMember(); r3; r3 = r3->next())
+                    {
+                        Player* p = r3->GetSource();
+                        if (p && p != m && p->IsInWorld() && p->IsAlive() && p->GetMapId() == st.mapId && !IsSessionBot(p) &&
+                            PlayerCanResurrectNow(p))
+                        {
+                            playerResurrecter = true;
+                            if (resurrecter.empty())
+                                resurrecter = p->GetName();
+                            break;
+                        }
+                    }
+                rez.playerResurrecter = playerResurrecter;
+                rez.releaseWord = DungeonLeadKernel::ReleaseWordAfterDeath(st.rezReleaseTs, e.diedTs);
                 if (DungeonLeadKernel::HoldRelease(rez))
                 {
                     if (e.phase != RunBackPhase::Held)
                     {
                         e.phase = RunBackPhase::Held;
-                        RunBackEvent(leaderAI, m, e, "held", DungeonLeadKernel::JsonLine().Str("resurrecter", resurrecter));
+                        RunBackEvent(leaderAI, m, e, "held",
+                                     DungeonLeadKernel::JsonLine().Str("resurrecter", resurrecter).Bool("player", playerResurrecter));
+                    }
+                    // said once per death, in the bot's own voice
+                    if (playerResurrecter && !e.rezTold)
+                    {
+                        e.rezTold = true;
+                        if (PlayerbotAI* deadAI = GET_PLAYERBOT_AI(m))
+                            deadAI->SayToParty("Waiting for a resurrection - say release to let me release");
                     }
                     if (sDungeonLeadConfig.dungeonLeadRezOrder)
                         OrderResurrection(leaderAI, group, m, e, st.mapId, partyInCombat, now);
@@ -1560,4 +1615,376 @@ void DungeonLead::RunBackMembers(PlayerbotAI* leaderAI, DungeonLeadState& st)
             it = st.rejoinDeaths.erase(it);
         else
             ++it;
+}
+
+// ---- the drown guard (DungeonDrownGuard.h) ---------------------------------------------------------------------------------
+namespace
+{
+    struct DrownWatch
+    {
+        DungeonLeadKernel::DrownTrack track;
+        uint32 moves = 0;
+        uint32 pass = 0;  // the last pass that saw the bot
+        uint32 noGroundTs = 0;  // the last no_ground record of this bot
+    };
+
+    // What follows a session that has ended: the party's bots stay watched for kDrownTailMs, and are held on the ground
+    // while a real player of the party is in the water (kWaterTailHoldMs).
+    struct DrownTail
+    {
+        ObjectGuid leader;
+        DungeonRunTag tag;
+        uint32 mapId = 0;
+        uint32 instanceId = 0;
+        uint32 endMs = 0;
+        std::vector<ObjectGuid> bots;
+        std::vector<ObjectGuid> players;  // the real players of the party
+        std::vector<DungeonLeadMemberSnapshot> snaps;
+        bool started = false;   // the first pass of the guard has seen the tail (it decides on the hold there, in the world thread)
+        bool forceEnd = false;  // a newer tail of the same leader took its place
+        bool holding = false;
+        uint32 dryMs = 0;  // how long no real player of the party has been in the water
+        std::vector<ObjectGuid> held;  // the bots this tail gave "stay" (and took the follow from)
+    };
+
+    std::mutex g_drownMtx;
+    std::unordered_map<uint64, DrownWatch> g_drown;  // by bot
+    std::vector<DrownTail> g_tails;
+    uint32 g_drownPass = 0;
+    uint32 g_drownMs = 0;
+
+    bool InWater(Player* p)
+    {
+        return p->IsInWater() || p->IsUnderWater();
+    }
+
+    // A bot of a party that is in a dungeon and alive: the only kind the guard moves (a real player never).
+    bool DrownEligible(Player* m)
+    {
+        return m && m->IsInWorld() && m->IsAlive() && !m->IsBeingTeleported() && m->GetMap() && m->GetMap()->IsDungeon() &&
+               DungeonLead::IsBotActor(m);
+    }
+
+    // `underRule` false: the route step the party is on is under the water on purpose, only the breath counts. A bot that breathes
+    // water (SPELL_AURA_WATER_BREATHING) is not under the water for the guard.
+    DungeonLeadKernel::DrownVerdict DrownStep(Player* m, uint32 dtMs, uint32 pass, bool underRule = true)
+    {
+        if (!DrownEligible(m))
+            return DungeonLeadKernel::DrownVerdict::None;
+        DrownWatch& w = g_drown[m->GetGUID().GetRawValue()];
+        w.pass = pass;
+        bool const under = m->IsUnderWater() && !m->HasAuraType(SPELL_AURA_WATER_BREATHING);
+        return DungeonLeadKernel::StepDrownTrack(w.track, dtMs, under, underRule);
+    }
+
+    // The route step a party is on, or the last one of a route it has done, is one it is under the water for (its note says
+    // "underwater").
+    bool OnUnderwaterStep(uint32 lfgId, size_t stepIndex)
+    {
+        DungeonRoute const* route = lfgId ? sDungeonRouteMgr.GetByLfgId(lfgId) : nullptr;
+        if (!route || route->steps.empty())
+            return false;
+        return DungeonLeadKernel::NoteMarksUnderwater(route->steps[DungeonLeadKernel::WaterStep(stepIndex, route->steps.size())].note);
+    }
+
+    // `tag` by reference: an event after the session takes the next event_seq from it, and the next event goes on from there.
+    void DrownMove(Player* m, ObjectGuid leader, DungeonRunTag& tag, char const* phase)
+    {
+        DrownWatch& w = g_drown[m->GetGUID().GetRawValue()];
+        float x = 0.f, y = 0.f, z = 0.f;
+        bool byPath = false;
+        bool const found = DungeonLead::NearestDryGround(m, x, y, z, &byPath);
+        DungeonLeadKernel::JsonLine j;
+        j.Str("what", found ? "moved" : "no_ground")
+            .Str("phase", phase)
+            .Str("who", m->GetName())
+            .Num("under_ms", w.track.underMs)
+            .Num("breath_ms", w.track.breathMs)
+            .Num("moves", w.moves + (found ? 1u : 0u))
+            .Num("from_x", m->GetPositionX())
+            .Num("from_y", m->GetPositionY())
+            .Num("from_z", m->GetPositionZ());
+        if (found)
+        {
+            j.Num("to_x", x).Num("to_y", y).Num("to_z", z).Bool("by_path", byPath).Num("distance", m->GetExactDist(x, y, z));
+            LOG_INFO("playerbots.dungeonlead", "[DungeonLead] {} under the water for {} ms (breath {} ms): put on dry ground ({:.0f},{:.0f},{:.0f}) -> ({:.0f},{:.0f},{:.0f})",
+                     m->GetName(), w.track.underMs, w.track.breathMs, m->GetPositionX(), m->GetPositionY(), m->GetPositionZ(), x, y, z);
+            m->GetMotionMaster()->Clear();
+            m->StopMoving();
+            // a little above the ground: the core settles it
+            m->NearTeleportTo(x, y, z + 0.3f, m->GetOrientation());
+            ++w.moves;
+        }
+        DungeonLeadKernel::DrownTrackMoved(w.track);
+        // no_ground is written once in kNoGroundEventMs per bot: a bot with no dry ground near is tried again every few seconds
+        uint32 const clock = getMSTime();
+        uint32 const stamp = clock ? clock : 1;
+        if (found || DungeonLeadKernel::ThrottleOpen(w.noGroundTs != 0, w.noGroundTs ? getMSTimeDiff(w.noGroundTs, stamp) : 0,
+                                                     DungeonLeadKernel::kNoGroundEventMs))
+        {
+            if (!found)
+                w.noGroundTs = stamp;
+            DungeonLead::RecordRunEventAfterSession(leader, tag, "drown_guard", j.Done());
+        }
+    }
+
+    // The bot goes on "stay" instead of the default follow (a strategy that follows the master walks into the water after him).
+    void TailHoldBot(DrownTail& t, Player* m)
+    {
+        PlayerbotAI* ai = DungeonLead::IsBotActor(m) ? GET_PLAYERBOT_AI(m) : nullptr;
+        if (!ai || !ai->GetAiObjectContext() || ai->HasStrategy("stay", BOT_STATE_NON_COMBAT))
+            return;
+        ai->ChangeStrategy("-follow,+stay", BOT_STATE_NON_COMBAT);
+        t.held.push_back(m->GetGUID());
+    }
+
+    // The follow comes back where the snapshot of the session had it.
+    void TailReleaseBot(DrownTail& t, ObjectGuid guid)
+    {
+        auto const it = std::find(t.held.begin(), t.held.end(), guid);
+        if (it == t.held.end())
+            return;
+        t.held.erase(it);
+        Player* m = ObjectAccessor::FindPlayer(guid);
+        PlayerbotAI* ai = m && m->IsInWorld() ? GET_PLAYERBOT_AI(m) : nullptr;
+        if (!ai || !ai->GetAiObjectContext())
+            return;
+        bool hadFollow = true;
+        for (DungeonLeadMemberSnapshot const& s : t.snaps)
+            if (s.guid == guid)
+                hadFollow = std::find(s.nonCombatStrategies.begin(), s.nonCombatStrategies.end(), "follow") != s.nonCombatStrategies.end();
+        ai->ChangeStrategy(hadFollow && !ai->HasStrategy("follow", BOT_STATE_NON_COMBAT) ? "-stay,+follow" : "-stay", BOT_STATE_NON_COMBAT);
+    }
+
+    void TailEvent(DrownTail& t, char const* what, uint32 sinceEndMs)
+    {
+        DungeonLead::RecordRunEventAfterSession(t.leader, t.tag, "drown_guard",
+                                                DungeonLeadKernel::JsonLine()
+                                                    .Str("what", what)
+                                                    .Str("phase", "tail")
+                                                    .Num("bots", uint32(t.held.size()))
+                                                    .Num("since_end_ms", sinceEndMs)
+                                                    .Done());
+    }
+
+    void TailEndHold(DrownTail& t, uint32 now, char const* why)
+    {
+        if (!t.holding)
+            return;
+        t.holding = false;
+        TailEvent(t, why, getMSTimeDiff(t.endMs, now));
+        std::vector<ObjectGuid> const held = t.held;
+        for (ObjectGuid const& g : held)
+            TailReleaseBot(t, g);
+    }
+
+    bool InActiveSession(Player* m)
+    {
+        Group* g = m->GetGroup();
+        if (!g)
+            return false;
+        ObjectGuid const leader = g->GetLeaderGUID();
+        return sDungeonRouteMgr.HasState(leader) && DungeonLeadKernel::IsActive(sDungeonRouteMgr.State(leader).state);
+    }
+}
+
+void DungeonLead::DrownGuardTick()
+{
+    if (!sDungeonLeadConfig.dungeonLeadDrownGuard)
+        return;
+    uint32 const clock = getMSTime();
+    uint32 const now = clock ? clock : 1;
+    if (g_drownMs && getMSTimeDiff(g_drownMs, now) < 1000)
+        return;
+    uint32 const dt = g_drownMs ? std::min<uint32>(getMSTimeDiff(g_drownMs, now), 5000) : 1000;
+    g_drownMs = now;
+    std::lock_guard<std::mutex> lock(g_drownMtx);
+    uint32 const pass = ++g_drownPass;
+    uint32 moved = 0;
+
+    // the sessions that are active: the members of the leader's group
+    for (ObjectGuid const& guid : sDungeonRouteMgr.GetActiveSessionGuids())
+    {
+        if (!sDungeonRouteMgr.HasState(guid) || !DungeonLeadKernel::IsActive(sDungeonRouteMgr.State(guid).state))
+            continue;
+        Player* leader = ObjectAccessor::FindPlayer(guid);
+        Group* group = leader && leader->IsInWorld() ? leader->GetGroup() : nullptr;
+        if (!group)
+            continue;
+        DungeonLeadState const& st = sDungeonRouteMgr.State(guid);
+        bool const underRule = !OnUnderwaterStep(st.lfgId, st.stepIndex);
+        for (GroupReference* ref = group->GetFirstMember(); ref; ref = ref->next())
+            if (Player* m = ref->GetSource())
+                if (DrownStep(m, dt, pass, underRule) == DungeonLeadKernel::DrownVerdict::Move && moved < DungeonLeadKernel::kDrownMovesPerPass)
+                {
+                    ++moved;  // (a bot that waits is still due in the next pass)
+                    DungeonRunTag tag = MakeRunTag(sDungeonRouteMgr.State(guid));
+                    DrownMove(m, guid, tag, "session");
+                }
+    }
+
+    // the parties whose session has ended
+    for (size_t i = 0; i < g_tails.size();)
+    {
+        DrownTail& t = g_tails[i];
+        uint32 const sinceEnd = getMSTimeDiff(t.endMs, now);
+        if (t.forceEnd || sinceEnd >= DungeonLeadKernel::kDrownTailMs)
+        {
+            TailEndHold(t, now, "hold_end");
+            g_tails.erase(g_tails.begin() + long(i));
+            continue;
+        }
+        if (!t.started)
+        {
+            // the hold is decided and applied here, in the world thread (Stop may be called from a map thread), and only for the bots
+            // that are in the instance of the session now
+            t.started = true;
+            bool wet = false;
+            for (ObjectGuid const& pg : t.players)
+            {
+                Player* p = ObjectAccessor::FindPlayer(pg);
+                if (p && p->IsInWorld() && p->GetMapId() == t.mapId && p->GetInstanceId() == t.instanceId && InWater(p))
+                    wet = true;
+            }
+            if (wet)
+            {
+                t.holding = true;
+                for (ObjectGuid const& bg : t.bots)
+                    if (Player* m = ObjectAccessor::FindPlayer(bg); m && m->IsInWorld() && m->GetMapId() == t.mapId &&
+                                                                    m->GetInstanceId() == t.instanceId)
+                        TailHoldBot(t, m);
+                TailEvent(t, "hold_start", sinceEnd);
+            }
+        }
+        if (t.holding)
+        {
+            bool wet = false;
+            for (ObjectGuid const& pg : t.players)
+            {
+                Player* p = ObjectAccessor::FindPlayer(pg);
+                if (p && p->IsInWorld() && p->GetMapId() == t.mapId && p->GetInstanceId() == t.instanceId && InWater(p))
+                    wet = true;
+            }
+            t.dryMs = wet ? 0 : t.dryMs + dt;
+            if (!DungeonLeadKernel::WaterTailHolds(sinceEnd, t.dryMs))
+                TailEndHold(t, now, "hold_end");
+        }
+        for (size_t b = 0; b < t.bots.size();)
+        {
+            Player* m = ObjectAccessor::FindPlayer(t.bots[b]);
+            if (!m || !m->IsInWorld())
+            {
+                ++b;
+                continue;
+            }
+            // in another instance, or taken by another session: no longer this party's
+            if (m->GetMapId() != t.mapId || m->GetInstanceId() != t.instanceId || InActiveSession(m))
+            {
+                TailReleaseBot(t, t.bots[b]);
+                t.bots.erase(t.bots.begin() + long(b));
+                continue;
+            }
+            if (DrownStep(m, dt, pass, !OnUnderwaterStep(t.tag.lfgId, t.tag.stepIndex)) == DungeonLeadKernel::DrownVerdict::Move && moved < DungeonLeadKernel::kDrownMovesPerPass)
+            {
+                ++moved;
+                DrownMove(m, t.leader, t.tag, "tail");
+            }
+            ++b;
+        }
+        if (t.bots.empty())
+        {
+            g_tails.erase(g_tails.begin() + long(i));
+            continue;
+        }
+        ++i;
+    }
+
+    for (auto it = g_drown.begin(); it != g_drown.end();)
+        it = it->second.pass == pass ? std::next(it) : g_drown.erase(it);
+}
+
+void DungeonLead::DrownGuardSessionEnded(ObjectGuid leader, DungeonRunTag const& tag, Group* group,
+                                         std::vector<DungeonLeadMemberSnapshot> const& snapshots)
+{
+    if (!sDungeonLeadConfig.dungeonLeadDrownGuard || !group)
+        return;
+    std::lock_guard<std::mutex> lock(g_drownMtx);
+    // an earlier tail of this leader ends at the next pass of the guard (its hold is let go there)
+    for (DrownTail& old : g_tails)
+        if (old.leader == leader)
+            old.forceEnd = true;
+    DrownTail t;
+    t.leader = leader;
+    t.tag = tag;
+    t.mapId = tag.mapId;
+    t.instanceId = tag.instanceId;
+    t.endMs = getMSTime() ? getMSTime() : 1;
+    t.snaps = snapshots;
+    for (GroupReference* ref = group->GetFirstMember(); ref; ref = ref->next())
+    {
+        Player* m = ref->GetSource();
+        if (!m || !m->IsInWorld())
+            continue;
+        if (m->GetGUID() == leader || DungeonLead::IsBotActor(m))
+        {
+            if (DungeonLead::IsBotActor(m))
+                t.bots.push_back(m->GetGUID());
+            if (!t.instanceId && m->GetGUID() == leader)
+            {
+                t.mapId = m->GetMapId();
+                t.instanceId = m->GetInstanceId();
+            }
+        }
+        else if (IsRealPlayer(m))
+            t.players.push_back(m->GetGUID());
+    }
+    if (t.bots.empty())
+        return;
+    g_tails.push_back(std::move(t));
+}
+
+void DungeonLead::DrownGuardReleaseHold(Player* member)
+{
+    if (!member)
+        return;
+    std::lock_guard<std::mutex> lock(g_drownMtx);
+    for (DrownTail& t : g_tails)
+        TailReleaseBot(t, member->GetGUID());
+}
+
+bool DungeonLead::WaterHoldLeaveWater(PlayerbotAI* leaderAI, DungeonLeadState& st)
+{
+    Player* bot = leaderAI->GetBot();
+    if (!sDungeonLeadConfig.dungeonLeadDrownGuard || !bot->IsAlive() || bot->IsInCombat() || !(bot->IsInWater() || bot->IsUnderWater()))
+        return false;
+    uint32 const clock = getMSTime();
+    uint32 const now = clock ? clock : 1;
+    if (st.waterHoldExitTs && getMSTimeDiff(st.waterHoldExitTs, now) < 2500)
+        return bot->isMoving();
+    st.waterHoldExitTs = now;
+    float x = 0.f, y = 0.f, z = 0.f;
+    bool byPath = false;
+    if (!DungeonLead::NearestDryGround(bot, x, y, z, &byPath))
+    {
+        if (DungeonLeadKernel::ThrottleOpen(st.waterHoldNoGroundTs != 0,
+                                            st.waterHoldNoGroundTs ? getMSTimeDiff(st.waterHoldNoGroundTs, now) : 0,
+                                            DungeonLeadKernel::kNoGroundEventMs))
+        {
+            st.waterHoldNoGroundTs = now;
+            DungeonLead::RecordEventV2(leaderAI, "water_hold",
+                                       DungeonLeadKernel::JsonLine().Str("what", "no_ground").Bool("leader_under_water", bot->IsUnderWater()).Done());
+        }
+        return false;
+    }
+    bot->GetMotionMaster()->MovePoint(0, x, y, z, FORCED_MOVEMENT_NONE, 0.0f, 0.0f, true, false);
+    DungeonLead::RecordEventV2(leaderAI, "water_hold",
+                               DungeonLeadKernel::JsonLine()
+                                   .Str("what", "leave_water")
+                                   .Num("x", x)
+                                   .Num("y", y)
+                                   .Num("z", z)
+                                   .Bool("by_path", byPath)
+                                   .Num("distance", bot->GetExactDist(x, y, z))
+                                   .Done());
+    return true;
 }

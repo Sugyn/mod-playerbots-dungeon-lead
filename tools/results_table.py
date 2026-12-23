@@ -9,7 +9,9 @@ One row per dungeon, over the runs of all given summaries (a run listed twice co
 runs started, runs that reached the route end with every boss and required objective done (full
 route), their share of the started runs, the median duration, wipes and deaths per run, and the share
 of marked crowd control targets that were crowd controlled. A run whose result is unknown counts as
-started and not full; minutes, wipes and deaths are over the runs with a known result. The text
+started and not full; minutes, wipes and deaths are over the runs with a known result. A run whose
+result is excluded (the server ended it, e.g. the daily reset of the instance) is left out of every
+figure, the started count included; the text says how many. The text
 states the AzerothCore and mod-playerbots revisions, the module version, the party and how many
 parties ran at the same time, as the summaries record them. Summaries of different revisions,
 module builds, module versions or parties are refused: one table says one thing.
@@ -33,7 +35,8 @@ END = "<!-- results:end -->"
 SUMMARY_VERSION = 1
 WIDTH = 100
 SHA_WIDTH = 9
-KNOWN_RESULTS = ("FULL_ROUTE", "PARTIAL", "FAILED")  # any other result counts as unknown
+KNOWN_RESULTS = ("FULL_ROUTE", "PARTIAL", "FAILED")  # any other result counts as unknown, but EXCLUDED
+EXCLUDED_RESULT = "EXCLUDED"  # ended by the server: not a run of the party, left out of every figure
 
 # The party of a validation campaign, as the campaign names it (DungeonValidationCampaign.cpp).
 PROFILES = {
@@ -42,10 +45,17 @@ PROFILES = {
         "for damage) at the level of the dungeon finder entry of the dungeon",
     "bot5-party-set-lfg-target-level":
         "five bots of one faction at the level of the dungeon finder entry of the dungeon, from a set of "
-        "parties that take turns over the runs of a dungeon (P1 warrior and priest with warrior, mage and "
-        "rogue; P2 paladin and shaman with hunter, warlock and warrior; P3 druid and paladin with druid, "
-        "rogue and priest; P4 warrior and druid with paladin, shaman and warrior; P5 death knight and "
-        "shaman with hunter, mage and death knight)",
+        "parties that take turns over the runs of a dungeon",
+}
+
+# The parties of the party set (DungeonValidationCampaign.cpp); the text names those that ran.
+PARTY_SET_PROFILE = "bot5-party-set-lfg-target-level"
+PARTY_SET = {
+    "P1": "warrior and priest with warrior, mage and rogue",
+    "P2": "paladin and shaman with hunter, warlock and warrior",
+    "P3": "druid and paladin with druid, rogue and priest",
+    "P4": "warrior and druid with paladin, shaman and warrior",
+    "P5": "death knight and shaman with hunter, mage and death knight",
 }
 
 HEADER = ("| Dungeon | Runs started | Full route | Full / started | Minutes (median) | Wipes / run "
@@ -148,6 +158,7 @@ def describe(rows, campaigns):
         "profile": _one("the party", [r.get("profile") for r in rows]
                         + [c.get("validation_profile") for c in campaigns]),
         "parallel": parallel,
+        "parties": sorted({r["party"] for r in rows if r.get("party")}),
     }
 
 
@@ -158,7 +169,8 @@ def per_dungeon(rows):
     ordered by name. Two LFG ids of one name are told apart in the name."""
     groups = {}
     for r in rows:
-        groups.setdefault((r.get("lfg_id") or 0, r.get("dungeon") or "?"), []).append(r)
+        if r["result"] != EXCLUDED_RESULT:
+            groups.setdefault((r.get("lfg_id") or 0, r.get("dungeon") or "?"), []).append(r)
     names = [name for _, name in groups]
     out = []
     for (lfg, name) in sorted(groups, key=lambda k: (k[1].lower(), k[0])):
@@ -204,6 +216,9 @@ def render(summaries):
     facts = describe(rows, campaigns)
     party = PROFILES.get(facts["profile"]) or (f"the party `{facts['profile']}`" if facts["profile"]
                                                else "a party that the summaries do not name")
+    if facts["profile"] == PARTY_SET_PROFILE and facts["parties"]:
+        named = [f"{p} {PARTY_SET[p]}" if p in PARTY_SET else p for p in facts["parties"]]
+        party += f" ({'; '.join(named)})"
     if not facts["parallel"]:
         parallel = "How many parties ran at the same time is not recorded."
     elif len(facts["parallel"]) == 1:
@@ -213,11 +228,15 @@ def render(summaries):
     module = f"Dungeon Lead {facts['module']}" if facts["module"] else "Dungeon Lead (version not recorded)"
     intro = (f"Bot-only test parties: {party}. Recorded on {_revision('AzerothCore', facts['core'])}, "
              f"{_revision('mod-playerbots', facts['playerbots'])} and {module}. {parallel}")
+    excluded = sum(1 for r in rows if r["result"] == EXCLUDED_RESULT)
     legend = ("Runs started counts every run, also one whose result is unknown. Full route: the party "
               "reached the end of the route with every boss and required step done (for a dungeon whose "
               "route leaves out parts, only the modeled route). Minutes, wipes and deaths are over the "
               "runs with a known result. Crowd control landed: the share of the targets marked for "
               "crowd control that were crowd controlled.")
+    if excluded:
+        legend += (f" {excluded} run{' was' if excluded == 1 else 's were'} ended by the server (the daily reset "
+                   f"of the instance) and {'is' if excluded == 1 else 'are'} left out of the table.")
     lines = [
         BEGIN,
         "<!-- Generated by tools/results_table.py from campaign summaries; do not edit by hand. -->",

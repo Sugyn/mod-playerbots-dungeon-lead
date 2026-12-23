@@ -16,8 +16,10 @@
 #include "Creature.h"
 #include "DungeonLeadActions.h"
 #include "DungeonLeadConfig.h"
+#include "DungeonInterrupts.h"
 #include "DungeonLeadKernels.h"
 #include "DungeonTelemetryV2.h"
+#include "Group.h"
 #include "Map.h"
 #include "ObjectAccessor.h"
 #include "ObjectMgr.h"
@@ -430,11 +432,27 @@ void DungeonLead::WriteEnemyCasts(PlayerbotAI* botAI, uint32_t fightId, uint32_t
     CastRow const& t = summary.total;
     if (!t.started && !t.completed && !t.instant)
         return;
+    // how dangerous each spell is, by the judgement the interrupts make (worked out once per spell of an entry); the caster
+    // is one of the fight's units that cast it, while it can still be found
+    Group* const group = bot->GetGroup();
+    Map* const fightMap = bot->FindMap();
+    bool const heroic = fightMap && fightMap->IsHeroic();
     std::string spells;
     for (CastRow const& r : summary.rows)
     {
         CreatureTemplate const* ct = sObjectMgr->GetCreatureTemplate(r.casterEntry);
         SpellInfo const* info = sSpellMgr->GetSpellInfo(r.spellId);
+        Creature* caster = nullptr;
+        for (CastNote const& n : notes)
+            if (n.casterEntry == r.casterEntry && n.spellId == r.spellId && n.casterGuid)
+            {
+                caster = ObjectAccessor::GetCreature(*bot, ObjectGuid(n.casterGuid));
+                if (caster)
+                    break;
+            }
+        uint32 danger = 0;
+        bool fromTable = false;
+        bool const judged = DungeonLead::Interrupts::SpellDanger(r.casterEntry, r.spellId, caster, group, heroic, danger, fromTable);
         std::string by;
         for (CastByCount const& b : r.by)
             by += (by.empty() ? "" : ",") + DungeonLeadKernel::JsonLine()
@@ -464,6 +482,8 @@ void DungeonLead::WriteEnemyCasts(PlayerbotAI* botAI, uint32_t fightId, uint32_t
             .Num("no_outcome", r.noOutcome)
             .Num("before_death", r.preDeath)
             .Raw("interrupted_by", "[" + by + "]");
+        if (judged)
+            one.Num("danger", danger).Str("danger_src", fromTable ? "table" : "rule");
         spells += (spells.empty() ? "" : ",") + one.Done();
     }
     DungeonLead::RecordEventV2(botAI, "enemy_casts",

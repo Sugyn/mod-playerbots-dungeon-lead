@@ -9,6 +9,7 @@
 #ifndef PLAYERBOTS_DUNGEONLEADSTRATEGY_H
 #define PLAYERBOTS_DUNGEONLEADSTRATEGY_H
 
+#include "GrindingStrategy.h"
 #include "Multiplier.h"
 #include "Strategy.h"
 
@@ -25,8 +26,20 @@ public:
     void InitMultipliers(std::vector<Multiplier*>& multipliers) override;
 };
 
+// The leader's own pulls: what the stock "grind" strategy does, under a type of its own. "grind" counts as a damage
+// dealer's strategy, so mod-playerbots took the leading tank for one (PlayerbotAI::IsDps) and its dungeon strategies gave
+// it the damage dealers' targets.
+class DungeonLeadPullStrategy : public GrindingStrategy
+{
+public:
+    DungeonLeadPullStrategy(PlayerbotAI* botAI) : GrindingStrategy(botAI) {}
+
+    std::string const getName() override { return "dungeon lead pull"; }
+    uint32 GetType() const override { return STRATEGY_TYPE_NONCOMBAT; }
+};
+
 // Gates the class AI's own movement/pulls by the session: no chasing beyond the combat leash, and
-// no opportunistic pull ("grind") unless the brain's state and the party's pull readiness allow it.
+// no opportunistic pull ("attack anything") unless the brain's state and the party's pull readiness allow it.
 class DungeonLeadMultiplier : public Multiplier
 {
 public:
@@ -47,6 +60,24 @@ public:
 
     std::string const getName() override { return "dungeon lead run back"; }
     void InitMultipliers(std::vector<Multiplier*>& multipliers) override;
+};
+
+// BOT_STATE_COMBAT of the followers, while ThreatHold or MeleeStand is on: the holds of the damage dealers are asked for
+// every attack and every approach of a running fight.
+class DungeonLeadFightStrategy : public Strategy
+{
+public:
+    DungeonLeadFightStrategy(PlayerbotAI* botAI) : Strategy(botAI) {}
+
+    std::string const getName() override { return "dungeon lead fight"; }
+    void InitMultipliers(std::vector<Multiplier*>& multipliers) override;
+};
+
+class DungeonLeadFightMultiplier : public Multiplier
+{
+public:
+    DungeonLeadFightMultiplier(PlayerbotAI* botAI) : Multiplier(botAI, "dungeon lead fight") {}
+    float GetValue(Action* action) override;
 };
 
 class DungeonLeadRunBackMultiplier : public Multiplier

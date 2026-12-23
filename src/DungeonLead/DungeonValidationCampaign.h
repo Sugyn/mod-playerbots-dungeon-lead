@@ -27,6 +27,8 @@ namespace DungeonLead
     std::string StartValidation(std::vector<uint32> const& lfgIds);
     std::string StopValidation();
     std::string ValidationStatus();
+    // Whether a campaign is running.
+    bool ValidationRunning();
 
     // World thread, every update (throttled internally).
     void ValidationTick();
@@ -34,8 +36,10 @@ namespace DungeonLead
     // Telemetry lineage: when `tankName` leads a party of the running campaign, its campaign_id,
     // scenario_id and party_id ("P1".."P5" for a party of the set; all left empty otherwise, the
     // party id also for the single party every campaign had before the set).
+    // `level` is the level the run's party is made at, `tier` its level tier (ValidationLevelTiers; 0 = none) - both 0
+    // outside a campaign; a generated composition (ValidationPartyMix) has the party id "MX" and a hash of its seats.
     void ValidationLineage(std::string const& tankName, std::string& campaignId, std::string& scenarioId,
-                           std::string& partyId);
+                           std::string& partyId, uint32& level, uint32& tier);
 }
 
 #endif

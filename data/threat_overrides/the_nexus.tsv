@@ -2,3 +2,14 @@
 # The data wins where a fact here does not fit it (see the conflict report of tools/gen_threat_table.py).
 map	576	The Nexus
 boss	26763	Anomalus	adds_first=26918	The rift dies first, then the wraiths it releases.
+# Must-kick list (kick=): the casts of a unit that are worth an interrupt order; kick=none: nothing of the unit is ordered.
+unit	26727	Mage Hunter Ascendant	kick=13323	Polymorph on a member is the cast to stop.
+unit	26728	Mage Hunter Initiate	kick=17682	Drain Mana is a long channel that empties a caster and is the cast to stop.
+unit	26735	Azure Scale-Binder	kick=15586,61326	Heals its pack; the heal is the cast to stop.
+unit	26803	Horde Cleric	kick=17843,56919	Flash Heal is the cast to stop.
+unit	26805	Alliance Cleric	kick=17843,56919	Flash Heal is the cast to stop.
+unit	26929	Grand Magus Telestra	kick=47731,47736	Its Critter and Time Stop take a member out of the fight and are the casts to stop.
+unit	26723	Keristrasza	kick=none	Immune to interrupt, silence and stun: nothing it casts can be stopped.
+unit	26731	Grand Magus Telestra	kick=none	Immune to interrupt, silence and stun: nothing it casts can be stopped.
+unit	28231	Crystalline Tender	kick=none	Its Tranquility is a long channel on a crystal that never costs a member: left to the class AI.
+unit	26737	Crazed Mana-Surge	kick=none	Its Arcane Nova is stopped by a stun only, and its Mana Burn is left to the class AI.

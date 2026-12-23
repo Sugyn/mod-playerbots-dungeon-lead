@@ -7,6 +7,7 @@
  */
 
 #include "DungeonValidationCampaign.h"
+#include "DungeonScan.h"
 
 #include "DBCStores.h"
 #include "DungeonLeadActions.h"
@@ -45,8 +46,11 @@ namespace
         std::string startedAt;  // UTC time the party was sent in, joins run_result to its run
         uint32 phaseTs = 0;
         bool started = false;
-        bool retried = false;           // this dungeon already went back to the queue once
+        uint32 requeues = 0;            // how many times this run went back to the queue (it never started)
         int party = DungeonLeadKernel::kPartyLegacy;  // the party of the set this run sends in (0 = the single party)
+        uint32 level = 0;               // the level the party is made at: the run's tier, else the dungeon's target level
+        uint32 tier = 0;                // the level tier of the run (ValidationLevelTiers), 0 = none
+        std::string mixId;              // "MX..." when the run has a generated composition (ValidationPartyMix)
         uint32 inactiveTs = 0;          // first tick the started session looked gone, 0 = active
         std::vector<std::string> bots;  // tank first
     };
@@ -60,12 +64,16 @@ namespace
     // A started session must look gone this long before the run counts as ended: the tank is not
     // found while a wipe recovery teleports it, and releasing the bots then kills a live run.
     constexpr uint32 kEndedConfirmMs = 30000;
+    // A run that never started is queued again this many times (so it is tried up to three times in all)
+    // before it counts as lost: a bot that died while it waited, or one that did not arrive, is no reason
+    // to lose the run of a party of the set.
+    constexpr uint32 kMaxRequeues = 2;
 
     struct Queued
     {
         uint32 lfg = 0;
         uint32 pass = 0;
-        bool retried = false;  // already went back to the queue once
+        uint32 requeues = 0;  // how many times it went back to the queue
     };
 
     bool g_running = false;
@@ -84,6 +92,8 @@ namespace
     // rogue (DungeonLeadKernel::PartyProfile(0)), with one the party of the set the run was given.
     // The manifest of a campaign with a party set names the set instead of one party.
     constexpr char const* kPartySetProfile = "bot5-party-set-lfg-target-level";
+    // the profile of a run with a generated composition (ValidationPartyMix)
+    constexpr char const* kMixProfile = "mix-bot5-lfg-target-level";
 
     // The set as configured, for the manifest ("" = the single party).
     std::string PartySetText()
@@ -98,13 +108,17 @@ namespace
     // party_id of a run's records (DungeonLeadKernel::PartyId): "legacy" when the set had no party for the level
     std::string PartyIdOf(Slot const& slot)
     {
+        if (!slot.mixId.empty())
+            return slot.mixId;
         return DungeonLeadKernel::PartyId(slot.party, !sDungeonLeadConfig.dungeonLeadValidationPartySlots.empty());
     }
 
     std::string CampaignProfile()
     {
-        return sDungeonLeadConfig.dungeonLeadValidationPartySlots.empty() ? DungeonLeadKernel::PartyProfile(0)
-                                                                          : std::string(kPartySetProfile);
+        return sDungeonLeadConfig.dungeonLeadValidationPartySlots.empty() &&
+                       !sDungeonLeadConfig.dungeonLeadValidationPartyMix
+                   ? DungeonLeadKernel::PartyProfile(0)
+                   : std::string(kPartySetProfile);
     }
 
     std::string UtcStamp(char const* fmt)
@@ -130,6 +144,34 @@ namespace
         return d->TargetLevel ? d->TargetLevel : (d->MinLevel + d->MaxLevel) / 2;
     }
 
+    // Whether any party fit setting is on: only then do the campaign's records carry its fields, so that a campaign
+    // without them writes what it always wrote.
+    bool PartyFitOn()
+    {
+        return DungeonLeadKernel::PartyFitOn(sDungeonLeadConfig.dungeonLeadValidationLevelTiers,
+                                             sDungeonLeadConfig.dungeonLeadValidationPartyMix,
+                                             sDungeonLeadConfig.dungeonLeadValidationGearBands,
+                                             sDungeonLeadConfig.dungeonLeadValidationFitCheck);
+    }
+
+    // The level tiers of a dungeon (ValidationLevelTiers: levels, or min, mid and max of the finder's range for the
+    // dungeon); empty when none are configured or none lies in the dungeon's range.
+    std::vector<uint32> TiersOf(uint32 lfgId)
+    {
+        std::string const& text = sDungeonLeadConfig.dungeonLeadValidationLevelTiers;
+        LFGDungeonEntry const* d = text.empty() ? nullptr : sLFGDungeonStore.LookupEntry(lfgId);
+        if (!d)
+            return {};
+        uint32 bad = 0;
+        std::vector<uint32> const tiers = DungeonLeadKernel::ParseLevelTiers(text, d->MinLevel, d->MaxLevel, &bad);
+        if (bad || tiers.empty())
+            VLog("level tiers \"" + text + "\" of dungeon " + std::to_string(lfgId) + " (finder " +
+                 std::to_string(d->MinLevel) + "-" + std::to_string(d->MaxLevel) + "): " + std::to_string(bad) +
+                 " entr" + (bad == 1 ? "y" : "ies") + " outside the range or no tier" +
+                 (tiers.empty() ? ", the target level is used" : ""));
+        return tiers;
+    }
+
     void Enter(Slot& slot, Phase p)
     {
         slot.phase = p;
@@ -139,7 +181,9 @@ namespace
     std::string SlotName(size_t i, Slot const& slot)
     {
         return "slot " + std::to_string(i + 1) + " lfg=" + std::to_string(slot.lfg) +
-               (slot.party ? " " + DungeonLeadKernel::PartyName(slot.party) : std::string());
+               (slot.party ? " " + DungeonLeadKernel::PartyName(slot.party) : std::string()) +
+               (slot.mixId.empty() ? std::string() : " " + slot.mixId) +
+               (slot.tier ? " tier=" + std::to_string(slot.tier) : std::string());
     }
 
     // The place of a dungeon in the campaign's list: the rotation of the party set starts at a different
@@ -202,31 +246,66 @@ namespace
                     return;
                 slot.lfg = g_queue.front().lfg;
                 slot.pass = g_queue.front().pass;
-                slot.retried = g_queue.front().retried;
+                slot.requeues = g_queue.front().requeues;
                 g_queue.pop_front();
                 Enter(slot, Phase::Acquire);
                 return;
             case Phase::Acquire:
             {
                 uint32 const acquireTs = getMSTime();
-                uint32 const level = TargetLevel(slot.lfg);
-                VLog("dungeon " + std::to_string(slot.lfg) + " level " + std::to_string(level) + " (" + SlotName(i, slot) + ")");
+                uint32 level = TargetLevel(slot.lfg);
+                // the tier of this run: a function of the run alone, like its party (ValidationLevelTiers)
+                slot.tier = 0;
+                slot.mixId.clear();
+                if (std::vector<uint32> const tiers = TiersOf(slot.lfg); !tiers.empty())
+                {
+                    uint32 const slots = std::max<uint32>(1, uint32(sDungeonLeadConfig.dungeonLeadValidationPartySlots.size()));
+                    slot.tier = DungeonLeadKernel::TierForRun(tiers, slots, slot.pass, DungeonIndex(slot.lfg));
+                    level = slot.tier;
+                }
+                slot.level = level;
+                VLog("dungeon " + std::to_string(slot.lfg) + " level " + std::to_string(level) + (slot.tier ? " (tier)" : "") + " (" +
+                     SlotName(i, slot) + ")");
                 slot.bots.clear();
                 std::string name;
-                // the party of the set this run is for (a function of the run alone; 0 = the single party)
+                // the composition of this run: a generated one (ValidationPartyMix) or the party of the set (a function
+                // of the run alone; 0 = the single party)
+                std::vector<DungeonLeadKernel::PartySeat> seats;
                 slot.party = DungeonLeadKernel::kPartyLegacy;
-                if (!sDungeonLeadConfig.dungeonLeadValidationPartySlots.empty())
+                if (sDungeonLeadConfig.dungeonLeadValidationPartyMix)
+                {
+                    uint64 const seed = DungeonLeadKernel::MixSeed(sDungeonLeadConfig.dungeonLeadValidationPartyMixSeed,
+                                                                    DungeonIndex(slot.lfg), slot.pass);
+                    if (DungeonLeadKernel::MixRun(sDungeonLeadConfig.dungeonLeadValidationPartyMix, seed))
+                    {
+                        std::vector<DungeonLeadKernel::MixedSeat> const mix = DungeonLeadKernel::MixComposition(seed, level);
+                        for (DungeonLeadKernel::MixedSeat const& m : mix)
+                            seats.push_back({m.role == 0   ? DungeonLeadKernel::SeatRole::Tank
+                                             : m.role == 1 ? DungeonLeadKernel::SeatRole::Healer
+                                                           : DungeonLeadKernel::SeatRole::Dps,
+                                             m.classId, m.specNo == DungeonLeadKernel::kMixKeepSpec ? DungeonLeadKernel::kKeepSpec : m.specNo});
+                        if (!mix.empty())
+                        {
+                            slot.mixId = DungeonLeadKernel::MixPartyId(mix);
+                            VLog("generated composition " + slot.mixId + " for " + SlotName(i, slot));
+                        }
+                        else
+                            VLog("no composition can be made at level " + std::to_string(level) + " for " + SlotName(i, slot));
+                    }
+                }
+                if (seats.empty() && !sDungeonLeadConfig.dungeonLeadValidationPartySlots.empty())
                 {
                     slot.party = DungeonLeadKernel::PartyForRun(sDungeonLeadConfig.dungeonLeadValidationPartySlots, level,
                                                                  slot.pass, DungeonIndex(slot.lfg));
                     VLog(slot.party ? "party " + DungeonLeadKernel::PartyName(slot.party) + " for " + SlotName(i, slot)
                                     : "no party of the set can be formed at level " + std::to_string(level) +
                                           ", the single party for " + SlotName(i, slot));
+                    if (slot.party)
+                        seats = DungeonLeadKernel::PartySeats(slot.party);
                 }
-                if (slot.party)
+                if (!seats.empty())
                 {
                     // the seats of the party, the tank first; one faction per party (see below)
-                    std::vector<DungeonLeadKernel::PartySeat> const seats = DungeonLeadKernel::PartySeats(slot.party);
                     std::vector<uint8> classes;
                     for (DungeonLeadKernel::PartySeat const& seat : seats)
                         classes.push_back(seat.classId);
@@ -295,9 +374,10 @@ namespace
                                            std::to_string(slot.started) + " ended=" +
                                            std::to_string(slot.started && gone) +
                                            " minutes=" + std::to_string(inPhase / 60000);
-                if (!slot.started && !slot.retried)
+                if (DungeonLeadKernel::RunRequeued(slot.started, slot.requeues, kMaxRequeues))
                 {
-                    // the party never got going (a bot failed, a start race): one more try later
+                    // the party never got going (a bot short, a member that did not arrive, a start race): another
+                    // try later, with fresh bots, in the same party of the set; a bounded number of tries
                     VLog("requeue " + SlotName(i, slot) + " - the party never started");
                     DungeonLead::RecordCampaign(DungeonLeadKernel::JsonLine()
                                                     .Num("schema_version", int32_t(DungeonLeadKernel::kTelemetrySchemaVersion))
@@ -307,26 +387,28 @@ namespace
                                                     .Num("pass", uint32_t(slot.pass))
                                                     .Str("party_id", PartyIdOf(slot))
                                                     .Str("reason", "party_never_started")
+                                                    .Num("requeue", uint32_t(slot.requeues + 1))
                                                     .Done());
-                    g_queue.push_back({slot.lfg, slot.pass, true});
+                    g_queue.push_back({slot.lfg, slot.pass, slot.requeues + 1});
                     Enter(slot, Phase::Release);
                     return;
                 }
                 VLog(result);
                 g_results.push_back(result);
-                DungeonLead::RecordCampaign(DungeonLeadKernel::JsonLine()
-                                                .Num("schema_version", int32_t(DungeonLeadKernel::kTelemetrySchemaVersion))
-                                                .Str("record", "run_result")
-                                                .Str("campaign_id", g_campaignId)
-                                                .Num("lfg_id", uint32_t(slot.lfg))
-                                                .Num("pass", uint32_t(slot.pass))
-                                                .Str("party_id", PartyIdOf(slot))
-                                                .Str("run_started_at", slot.startedAt)
-                                                .Str("tank", slot.bots.empty() ? "" : slot.bots.front())
-                                                .Bool("started", slot.started)
-                                                .Bool("ended", slot.started && gone)
-                                                .Num("minutes", uint32_t(inPhase / 60000))
-                                                .Done());
+                DungeonLeadKernel::JsonLine resultLine;
+                resultLine.Num("schema_version", int32_t(DungeonLeadKernel::kTelemetrySchemaVersion))
+                    .Str("record", "run_result")
+                    .Str("campaign_id", g_campaignId)
+                    .Num("lfg_id", uint32_t(slot.lfg))
+                    .Num("pass", uint32_t(slot.pass))
+                    .Str("party_id", PartyIdOf(slot));
+                DungeonLeadKernel::AddResultFit(resultLine, PartyFitOn(), uint32_t(slot.level), uint32_t(slot.tier));
+                resultLine.Str("run_started_at", slot.startedAt)
+                    .Str("tank", slot.bots.empty() ? "" : slot.bots.front())
+                    .Bool("started", slot.started)
+                    .Bool("ended", slot.started && gone)
+                    .Num("minutes", uint32_t(inPhase / 60000));
+                DungeonLead::RecordCampaign(resultLine.Done());
                 Enter(slot, Phase::Release);
                 return;
             }
@@ -342,13 +424,30 @@ std::string DungeonLead::StartValidation(std::vector<uint32> const& lfgIds)
 {
     if (g_running)
         return "A validation campaign is already running - " + ValidationStatus();
+    if (DungeonLead::ScanActive())
+        return "A dungeon scan is running - wait for it or stop it first";
     if (lfgIds.empty())
         return "No dungeons given";
     for (uint32 id : lfgIds)
         if (!TargetLevel(id))
             return "Unknown LFG dungeon id " + std::to_string(id);
-    if (DungeonLead::ActiveCanaryCount() > 0)
+    // (a solo queue fill of a real player is no test session: it does not stop a campaign)
+    if (DungeonLead::ActiveCanaryCount(/*withQueueFills*/ false) > 0)
         return "A test/canary session is still running - wait for it or release it first";
+
+    // a dungeon whose tier (or, without tiers, target level) the band file has no band for is not fit-checked
+    if (sDungeonLeadConfig.dungeonLeadValidationFitCheck)
+        for (uint32 id : lfgIds)
+        {
+            std::vector<uint32> levels = TiersOf(id);
+            if (levels.empty())
+                levels.push_back(TargetLevel(id));
+            for (uint32 level : levels)
+                if (!sDungeonLeadConfig.dungeonLeadGearBands.Tier(level))
+                    LOG_ERROR("playerbots.dungeonlead", "[DungeonLead][Validation] the gear band file has no band for level {} "
+                              "of dungeon {}: the party fit check is off for runs at that level (name the level in "
+                              "ValidationLevelTiers, or make the file with tools/gen_gear_bands.py --levels)", level, id);
+        }
 
     g_list = lfgIds;
     g_repeat = sDungeonLeadConfig.dungeonLeadValidationRepeat;
@@ -371,21 +470,28 @@ std::string DungeonLead::StartValidation(std::vector<uint32> const& lfgIds)
         idsJson += (idsJson.empty() ? "" : ",") + std::to_string(id);
     }
     g_campaignId = "verify-" + UtcStamp("%Y%m%d-%H%M") + "-" + DUNGEONLEAD_COMMIT_SHA;
-    DungeonLead::RecordCampaign(DungeonLeadKernel::JsonLine()
-                                    .Num("schema_version", int32_t(DungeonLeadKernel::kTelemetrySchemaVersion))
-                                    .Str("record", "campaign_started")
-                                    .Str("campaign_id", g_campaignId)
-                                    .Str("started_at", UtcStamp("%Y-%m-%dT%H:%M:%SZ"))
-                                    .Str("commit_sha", DUNGEONLEAD_COMMIT_SHA)
-                                    .Str("module_version", DUNGEONLEAD_MODULE_VERSION)
-                                    .Str("validation_profile", CampaignProfile())
-                                    .Str("party_set", PartySetText())
-                                    .Num("parallelism", uint32_t(parallel))
-                                    .Num("timeout_minutes", uint32_t(sDungeonLeadConfig.dungeonLeadCanaryTimeoutMinutes))
-                                    .Num("repeat", uint32_t(g_repeat))
-                                    .Raw("dungeons", "[" + idsJson + "]")
-                                    .Raw("context", DungeonLead::ContextJson())
-                                    .Done());
+    DungeonLeadKernel::JsonLine startedLine;
+    startedLine.Num("schema_version", int32_t(DungeonLeadKernel::kTelemetrySchemaVersion))
+        .Str("record", "campaign_started")
+        .Str("campaign_id", g_campaignId)
+        .Str("started_at", UtcStamp("%Y-%m-%dT%H:%M:%SZ"))
+        .Str("commit_sha", DUNGEONLEAD_COMMIT_SHA)
+        .Str("module_version", DUNGEONLEAD_MODULE_VERSION)
+        .Str("validation_profile", CampaignProfile())
+        .Str("party_set", PartySetText());
+    DungeonLeadKernel::AddCampaignFit(startedLine, PartyFitOn(), sDungeonLeadConfig.dungeonLeadValidationLevelTiers,
+                                      sDungeonLeadConfig.dungeonLeadValidationPartyMix,
+                                      sDungeonLeadConfig.dungeonLeadValidationPartyMixSeed,
+                                      sDungeonLeadConfig.dungeonLeadValidationGearBands,
+                                      sDungeonLeadConfig.dungeonLeadValidationFitCheck);
+    if (sDungeonLeadConfig.dungeonLeadValidationSpellbookCheck)
+        startedLine.Num("spellbook_check", sDungeonLeadConfig.dungeonLeadValidationSpellbookCheck);
+    startedLine.Num("parallelism", uint32_t(parallel))
+        .Num("timeout_minutes", uint32_t(sDungeonLeadConfig.dungeonLeadCanaryTimeoutMinutes))
+        .Num("repeat", uint32_t(g_repeat))
+        .Raw("dungeons", "[" + idsJson + "]")
+        .Raw("context", DungeonLead::ContextJson());
+    DungeonLead::RecordCampaign(startedLine.Done());
     std::string const passes = g_repeat ? std::to_string(g_repeat) + " pass(es)" : "repeated until stopped";
     VLog("campaign start " + g_campaignId + ": " + ids + " (" + std::to_string(parallel) + " at a time, " + passes + ")");
     return "Validation campaign started: " + std::to_string(lfgIds.size()) + " dungeon(s), " + passes + ", " +
@@ -416,6 +522,8 @@ std::string DungeonLead::StopValidation()
     return "Validation campaign stopped";
 }
 
+bool DungeonLead::ValidationRunning() { return g_running; }
+
 std::string DungeonLead::ValidationStatus()
 {
     if (!g_running)
@@ -432,6 +540,22 @@ std::string DungeonLead::ValidationStatus()
     return out;
 }
 
+namespace
+{
+    // What stands in the way of the autostart right now, empty when nothing does: a refusal of StartValidation that a wait
+    // can end (a campaign, a scan, a test or canary session; the solo queue fills of real players are none).
+    std::string AutostartObstacle()
+    {
+        if (g_running)
+            return "a validation campaign is running";
+        if (DungeonLead::ScanActive())
+            return "a dungeon scan is running";
+        if (uint32 const n = DungeonLead::ActiveCanaryCount(/*withQueueFills*/ false))
+            return std::to_string(n) + " test/canary session(s) still running";
+        return "";
+    }
+}
+
 void DungeonLead::ValidationTick()
 {
     // AiPlayerbot.DungeonLead.ValidationAutostart: one campaign per process, 120 s after the first
@@ -439,23 +563,60 @@ void DungeonLead::ValidationTick()
     // console or SOAP. Empty (default) = off.
     static uint32 const firstTick = getMSTime();
     static bool autostartDone = false;
+    static bool tried = false;
+    static uint32 firstTry = 0, lastTry = 0, tries = 0;
     if (!autostartDone && GetMSTimeDiffToNow(firstTick) >= kAutostartDelayMs)
     {
-        autostartDone = true;
-        std::vector<uint32> ids;
-        std::stringstream ss(sDungeonLeadConfig.dungeonLeadValidationAutostart);
-        std::string tok;
-        while (std::getline(ss, tok, ','))
-            try
+        // a try at the start, then every 30 s while something stands in the way, for 15 minutes at most
+        uint32 const now = getMSTime();
+        switch (DungeonLeadKernel::JudgeAutostart(tried, tried ? getMSTimeDiff(firstTry, now) : 0,
+                                                  tried ? getMSTimeDiff(lastTry, now) : 0))
+        {
+            case DungeonLeadKernel::AutostartStep::Wait:
+                break;
+            case DungeonLeadKernel::AutostartStep::GiveUp:
+                autostartDone = true;
+                LOG_INFO("playerbots.dungeonlead", "[DungeonLead][Validation] autostart: given up after {} tries, {}", tries,
+                         AutostartObstacle());
+                break;
+            case DungeonLeadKernel::AutostartStep::Try:
             {
-                ids.push_back(static_cast<uint32>(std::stoul(tok)));
+                if (!tried)
+                {
+                    tried = true;
+                    firstTry = now ? now : 1;
+                }
+                lastTry = now ? now : 1;
+                ++tries;
+                std::vector<uint32> ids;
+                std::stringstream ss(sDungeonLeadConfig.dungeonLeadValidationAutostart);
+                std::string tok;
+                while (std::getline(ss, tok, ','))
+                    try
+                    {
+                        ids.push_back(static_cast<uint32>(std::stoul(tok)));
+                    }
+                    catch (std::exception const&)
+                    {
+                        // a blank or non-numeric entry is skipped
+                    }
+                if (ids.empty())
+                {
+                    autostartDone = true;
+                    break;
+                }
+                if (std::string const why = AutostartObstacle(); !why.empty())
+                {
+                    LOG_INFO("playerbots.dungeonlead",
+                             "[DungeonLead][Validation] autostart: waiting (try {}): {} - next try in {} s, given up after {} min",
+                             tries, why, DungeonLeadKernel::kAutostartRetryMs / 1000, DungeonLeadKernel::kAutostartGiveUpMs / 60000);
+                    break;
+                }
+                autostartDone = true;
+                LOG_INFO("playerbots.dungeonlead", "[DungeonLead][Validation] autostart: {}", DungeonLead::StartValidation(ids));
+                break;
             }
-            catch (std::exception const&)
-            {
-                // a blank or non-numeric entry is skipped
-            }
-        if (!ids.empty())
-            LOG_INFO("playerbots.dungeonlead", "[DungeonLead][Validation] autostart: {}", DungeonLead::StartValidation(ids));
+        }
     }
 
     if (!g_running)
@@ -485,19 +646,23 @@ void DungeonLead::ValidationTick()
 }
 
 void DungeonLead::ValidationLineage(std::string const& tankName, std::string& campaignId, std::string& scenarioId,
-                                    std::string& partyId)
+                                    std::string& partyId, uint32& level, uint32& tier)
 {
     campaignId.clear();
     scenarioId.clear();
     partyId.clear();
+    level = 0;
+    tier = 0;
     if (!g_running)
         return;
     for (Slot const& slot : g_slots)
         if (!slot.bots.empty() && slot.bots.front() == tankName)
         {
             campaignId = g_campaignId;
-            scenarioId = "lfg" + std::to_string(slot.lfg) + "-lvl" + std::to_string(TargetLevel(slot.lfg)) + "-" +
-                         DungeonLeadKernel::PartyProfile(slot.party);
+            level = slot.level ? slot.level : TargetLevel(slot.lfg);
+            tier = slot.tier;
+            scenarioId = "lfg" + std::to_string(slot.lfg) + "-lvl" + std::to_string(level) + "-" +
+                         (slot.mixId.empty() ? DungeonLeadKernel::PartyProfile(slot.party) : std::string(kMixProfile));
             partyId = PartyIdOf(slot);
             return;
         }

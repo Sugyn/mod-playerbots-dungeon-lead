@@ -80,7 +80,8 @@ model cover the run exactly once (`start_ms`, `end_ms`, `state`, `category`, `re
 ## Verdict and findings
 
 `verdict.json`: `result` FULL_ROUTE / PARTIAL / FAILED / UNKNOWN (record incomplete or still
-running) with the reason, and `health` clean / warning / unhealthy with the conditions behind it.
+running) / EXCLUDED (the server ended the run, failure reason `instance_reset`: the daily reset of the
+instance; or the party did not fit its level tier and gear band, failure reason `setup_mismatch`) with the reason, and `health` clean / warning / unhealthy with the conditions behind it.
 `failures.json`: findings with `facts`, `classification`, `probable_cause`, `confidence` and
 `evidence` (F = fight, W = wipe, I = interaction ids in the report). Without enough evidence the
 class is OBSERVABILITY and the cause says so.
@@ -105,7 +106,8 @@ seconds, teleports per run (by kind, and runs with each), member teleports per r
 and the fallback reasons, the run back totals (a table of its own in `summary.md`), CC landed ratio (pooled: landed / moons
 placed) with `released_last_enemy`, median and
 max wipe-to-resume, time and waiting shares of the pooled run time, backtrack ratio (pooled).
-"Per run" is per finished run: UNKNOWN runs (a cut record) are counted and left out of the rest.
+"Per run" is per finished run: UNKNOWN runs (a cut record) and EXCLUDED runs (ended by the server)
+are counted (`unknown`, `excluded`) and left out of the rest.
 `summary.json` also lists every run (`runs`) with its context, so a comparison can regroup them.
 
 ### Results table
@@ -121,7 +123,7 @@ python3 tools/results_table.py sum/summary.json [more summary.json files]
 It rewrites the text between `<!-- results:begin -->` and `<!-- results:end -->` in both files and
 prints what it updated. `--check` changes nothing and exits 1 when a file is out of date. One row
 per dungeon over all runs of the given summaries; a run with an unknown result counts as started and
-not full, and minutes, wipes and deaths are over the runs with a known result. The text names the
+not full, an EXCLUDED run is not counted at all (the text says how many), and minutes, wipes and deaths are over the runs with a known result. The text names the
 AzerothCore and mod-playerbots revisions, the module version, the party and the number of parties
 that ran at the same time, from the summary's run context and campaign records; summaries that
 differ in one of them, or in the module build, are refused. A summary that is not in the expected

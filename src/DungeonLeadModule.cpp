@@ -12,9 +12,9 @@
  * mod-playerbots is edited.
  *
  * Also wires the two behavior-OVERRIDE points (DungeonLeadOverrides.h) via subclass +
- * registry-entry-overwrite: "formation" (Value) and "unknown dungeon" (Trigger) already exist in
- * mod-playerbots' own registries, and our registration runs after the stock one, so the same
- * `Add()` call that would add a new key simply replaces those two instead.
+ * registry-entry-overwrite: "formation" (Value), "unknown dungeon" (Trigger) and "attack anything"
+ * (Action) already exist in mod-playerbots' own registries, and our registration runs after the
+ * stock one, so the same `Add()` call that would add a new key simply replaces those instead.
  *
  * GM commands live under the module's own `.dungeonlead` root (DungeonLeadCommandScript.cpp).
  */
@@ -22,13 +22,21 @@
 #include "ChatCommandTrigger.h"
 #include "DKAiObjectContext.h"
 #include "DruidAiObjectContext.h"
+#include "DungeonLead/DungeonCcHold.h"
+#include "DungeonLead/DungeonCcOpen.h"
 #include "DungeonLead/DungeonConeDodge.h"
+#include "DungeonLead/DungeonDrownGuard.h"
 #include "DungeonLead/DungeonEnemyCasts.h"
+#include "DungeonLead/DungeonHoldBreak.h"
+#include "DungeonLead/DungeonInterrupts.h"
+#include "DungeonLead/DungeonPetHold.h"
 #include "DungeonLead/DungeonLeadActions.h"
 #include "DungeonLead/DungeonLeadCanary.h"
 #include "DungeonLead/DungeonLeadStrategy.h"
 #include "DungeonLead/DungeonPartyChat.h"
+#include "DungeonLead/DungeonQueueFillLive.h"
 #include "DungeonLead/DungeonQueueStart.h"
+#include "DungeonLead/DungeonScan.h"
 #include "DungeonLead/DungeonSimPlayer.h"
 #include "DungeonLead/DungeonValidationCampaign.h"
 #include "DungeonLead/DungeonLeadTriggers.h"
@@ -78,16 +86,28 @@ namespace
         DungeonLeadStrategyContext()
         {
             creators["dungeon lead"] = &dungeon_lead;
+            creators["dungeon lead pull"] = &dungeon_lead_pull;
             creators["dungeon lead commands"] = &dungeon_lead_commands;
             creators["dungeon lead run back"] = &dungeon_lead_run_back;
             creators["dungeon lead dodge"] = &dungeon_lead_dodge;
+            creators["dungeon lead fight"] = &dungeon_lead_fight;
+            creators["dungeon lead cc"] = &dungeon_lead_cc;
+            creators["dungeon lead cc hold"] = &dungeon_lead_cc_hold;
+            creators["dungeon lead interrupt"] = &dungeon_lead_interrupt;
+            creators["dungeon lead pet"] = &dungeon_lead_pet;
         }
 
     private:
         static Strategy* dungeon_lead(PlayerbotAI* botAI) { return new DungeonLeadStrategy(botAI); }
+        static Strategy* dungeon_lead_pull(PlayerbotAI* botAI) { return new DungeonLeadPullStrategy(botAI); }
         static Strategy* dungeon_lead_commands(PlayerbotAI* botAI) { return new DungeonLeadCommandsStrategy(botAI); }
         static Strategy* dungeon_lead_run_back(PlayerbotAI* botAI) { return new DungeonLeadRunBackStrategy(botAI); }
+        static Strategy* dungeon_lead_fight(PlayerbotAI* botAI) { return new DungeonLeadFightStrategy(botAI); }
         static Strategy* dungeon_lead_dodge(PlayerbotAI* botAI) { return new DungeonLeadConeDodgeStrategy(botAI); }
+        static Strategy* dungeon_lead_cc(PlayerbotAI* botAI) { return new DungeonLeadCcStrategy(botAI); }
+        static Strategy* dungeon_lead_cc_hold(PlayerbotAI* botAI) { return new DungeonLeadCcHoldStrategy(botAI); }
+        static Strategy* dungeon_lead_interrupt(PlayerbotAI* botAI) { return new DungeonLeadInterruptStrategy(botAI); }
+        static Strategy* dungeon_lead_pet(PlayerbotAI* botAI) { return new DungeonLeadPetStrategy(botAI); }
     };
 
     class DungeonLeadTriggerContext : public NamedObjectContext<Trigger>
@@ -97,6 +117,7 @@ namespace
         {
             creators["dungeon lead idle"] = &idle;
             creators["dungeon lead boss near"] = &boss_near;
+            creators["dungeon lead walks in fight"] = &walks_in_fight;
             creators["dungeon lead left instance"] = &left_instance;
             creators["startdungeon"] = &startdungeon;
             creators["stopdungeon"] = &stopdungeon;
@@ -108,6 +129,7 @@ namespace
 
     private:
         static Trigger* idle(PlayerbotAI* botAI) { return new DungeonLeadIdleTrigger(botAI); }
+        static Trigger* walks_in_fight(PlayerbotAI* botAI) { return new DungeonLeadWalksInFightTrigger(botAI); }
         static Trigger* boss_near(PlayerbotAI* botAI) { return new DungeonLeadBossNearTrigger(botAI); }
         static Trigger* left_instance(PlayerbotAI* botAI) { return new DungeonLeadLeftInstanceTrigger(botAI); }
         static Trigger* startdungeon(PlayerbotAI* botAI) { return new ChatCommandTrigger(botAI, "startdungeon"); }
@@ -137,22 +159,33 @@ namespace
             creators["dungeon lead next"] = &next;
             creators["dungeon lead mark"] = &mark;
             creators["dungeon lead cc watch"] = &cc_watch;
+            creators["dungeon lead cut walk"] = &cut_walk;
             creators["dungeon lead stop"] = &stop;
             creators["dungeon lead cone dodge"] = &cone_dodge;
+            creators["dungeon lead cc cast"] = &cc_cast;
+            creators["dungeon lead interrupt cast"] = &interrupt_cast;
+            creators["dungeon lead pet hold"] = &pet_hold;
             creators["startdungeon chat shortcut"] = &startdungeon;
             creators["stopdungeon chat shortcut"] = &stopdungeon;
             creators["canarytest chat shortcut"] = &canarytest;
+            // Overwrites mod-playerbots' own "attack anything" entry - see DungeonLeadOverrides.h.
+            creators["attack anything"] = &attack_anything;
         }
 
     private:
         static Action* next(PlayerbotAI* botAI) { return new DungeonLeadNextAction(botAI); }
         static Action* mark(PlayerbotAI* botAI) { return new DungeonLeadMarkAction(botAI); }
         static Action* cc_watch(PlayerbotAI* botAI) { return new DungeonLeadCcWatchAction(botAI); }
+        static Action* cut_walk(PlayerbotAI* botAI) { return new DungeonLeadCutWalkAction(botAI); }
         static Action* stop(PlayerbotAI* botAI) { return new DungeonLeadStopAction(botAI); }
         static Action* cone_dodge(PlayerbotAI* botAI) { return new DungeonLeadConeDodgeAction(botAI); }
+        static Action* cc_cast(PlayerbotAI* botAI) { return new DungeonLeadCcAction(botAI); }
+        static Action* interrupt_cast(PlayerbotAI* botAI) { return new DungeonLeadInterruptAction(botAI); }
+        static Action* pet_hold(PlayerbotAI* botAI) { return new DungeonLeadPetAction(botAI); }
         static Action* startdungeon(PlayerbotAI* botAI) { return new StartDungChatShortcutAction(botAI); }
         static Action* stopdungeon(PlayerbotAI* botAI) { return new StopDungChatShortcutAction(botAI); }
         static Action* canarytest(PlayerbotAI* botAI) { return new CanaryTestChatShortcutAction(botAI); }
+        static Action* attack_anything(PlayerbotAI* botAI) { return new DungeonLeadAttackAnythingAction(botAI); }
     };
 
     // Every real bot is built from its class's own AiObjectContext, never the base one (see
@@ -255,6 +288,10 @@ namespace
             if (!ctx)
                 continue;
             probed[cls] = true;
+            // the leader's own pull (DungeonLeadOverrides.h): its own line, as it is no reason to fail the others
+            if (!dynamic_cast<DungeonLeadAttackAnythingAction*>(ctx->GetAction("attack anything")))
+                LOG_ERROR("playerbots", "[DungeonLead] registration probe {} ({}): attack_anything_override=0",
+                          names[cls], p->GetName());
             bool const strategy = ctx->GetStrategy("dungeon lead") != nullptr;
             bool const action = ctx->GetAction("dungeon lead next") != nullptr;
             bool const trigger = dynamic_cast<DungeonLeadAwareUnknownDungeonTrigger*>(ctx->GetTrigger("unknown dungeon"));
@@ -267,14 +304,26 @@ namespace
             bool const dodge = !sDungeonLeadConfig.dungeonLeadConeDodge ||
                                (ctx->GetStrategy("dungeon lead dodge") != nullptr &&
                                 ctx->GetAction("dungeon lead cone dodge") != nullptr);
-            bool const all = strategy && action && trigger && formation && avoidAoe && dodge;
+            // the crowd control, hold and interrupt strategies and the action each of them runs, when their switches are on
+            bool const ccStrategies =
+                (!sDungeonLeadConfig.dungeonLeadCcOpen ||
+                 (ctx->GetStrategy("dungeon lead cc") != nullptr && ctx->GetAction("dungeon lead cc cast") != nullptr)) &&
+                (!sDungeonLeadConfig.dungeonLeadCcHold || ctx->GetStrategy("dungeon lead cc hold") != nullptr) &&
+                (!sDungeonLeadConfig.dungeonLeadInterrupts ||
+                 (ctx->GetStrategy("dungeon lead interrupt") != nullptr && ctx->GetAction("dungeon lead interrupt cast") != nullptr)) &&
+                (!sDungeonLeadConfig.dungeonLeadPetHold ||
+                 (ctx->GetStrategy("dungeon lead pet") != nullptr && ctx->GetAction("dungeon lead pet hold") != nullptr));
+            // the holds of the damage dealers (a name that is not there would be left out of the session's set without a word)
+            bool const fight = (!sDungeonLeadConfig.dungeonLeadThreatHold && !sDungeonLeadConfig.dungeonLeadMeleeStand) ||
+                               ctx->GetStrategy("dungeon lead fight") != nullptr;
+            bool const all = strategy && action && trigger && formation && avoidAoe && dodge && ccStrategies && fight;
             (all ? ok : failed)++;
             if (all)
                 LOG_INFO("playerbots", "[DungeonLead] registration probe {} ({}): ok", names[cls], p->GetName());
             else
                 LOG_ERROR("playerbots", "[DungeonLead] registration probe {} ({}): strategy={} action={} "
-                          "unknown_dungeon_override={} formation_override={} avoid_aoe={} cone_dodge={}",
-                          names[cls], p->GetName(), strategy, action, trigger, formation, avoidAoe, dodge);
+                          "unknown_dungeon_override={} formation_override={} avoid_aoe={} cone_dodge={} cc_strategies={} fight_holds={}",
+                          names[cls], p->GetName(), strategy, action, trigger, formation, avoidAoe, dodge, ccStrategies, fight);
         }
         std::string missing;
         for (uint8 c = 1; c < 12; ++c)
@@ -332,11 +381,15 @@ namespace
             DungeonLead::RunPartyChat();
             // Per-tick session reconciliation from the module's own world hook.
             DungeonLead::GuardActiveSessions();
+            // Bots that are under the water too long are put on dry ground (a flag check while off).
+            DungeonLead::DrownGuardTick();
             DungeonLead::SweepOrphanStrategies();
             DungeonLead::CanaryTick();
             DungeonLead::QueueStartTick();
+            DungeonLead::QueueFillTick();
             DungeonLead::SimPlayersTick();
             DungeonLead::TestBotPoolTick();
+            DungeonLead::ScanTick();
             DungeonLead::ValidationTick();
             DungeonLead::FlushConeDodgeEvents();
             DungeonLead::FlushTelemetry();
@@ -385,8 +438,37 @@ namespace
     {
     public:
         DungeonLeadUnitScript()
-            : UnitScript("DungeonLeadUnitScript", true, {UNITHOOK_ON_UNIT_ENTER_EVADE_MODE, UNITHOOK_ON_UNIT_ENTER_COMBAT})
+            : UnitScript("DungeonLeadUnitScript", true,
+                         {UNITHOOK_ON_UNIT_ENTER_EVADE_MODE, UNITHOOK_ON_UNIT_ENTER_COMBAT, UNITHOOK_ON_DAMAGE,
+                          UNITHOOK_MODIFY_SPELL_DAMAGE_TAKEN, UNITHOOK_MODIFY_PERIODIC_DAMAGE_AURAS_TICK,
+                          UNITHOOK_MODIFY_MELEE_DAMAGE, UNITHOOK_ON_AURA_REMOVE})
         {
+        }
+
+        // Who broke a hold of the crowd control orders (DungeonHoldBreak): each returns at once for a unit that is not watched.
+        void OnDamage(Unit* attacker, Unit* victim, uint32& /*damage*/) override
+        {
+            DungeonLead::HoldBreak::OnDamage(attacker, victim);
+        }
+
+        void ModifySpellDamageTaken(Unit* target, Unit* attacker, int32& /*damage*/, SpellInfo const* spellInfo) override
+        {
+            DungeonLead::HoldBreak::OnSpellDamage(target, attacker, spellInfo ? spellInfo->Id : 0);
+        }
+
+        void ModifyPeriodicDamageAurasTick(Unit* target, Unit* attacker, uint32& /*damage*/, SpellInfo const* spellInfo) override
+        {
+            DungeonLead::HoldBreak::OnSpellDamage(target, attacker, spellInfo ? spellInfo->Id : 0);
+        }
+
+        void ModifyMeleeDamage(Unit* target, Unit* attacker, uint32& /*damage*/) override
+        {
+            DungeonLead::HoldBreak::OnSpellDamage(target, attacker, 0);
+        }
+
+        void OnAuraRemove(Unit* /*unit*/, AuraApplication* aurApp, AuraRemoveMode mode) override
+        {
+            DungeonLead::HoldBreak::OnAuraRemove(aurApp, mode);
         }
 
         void OnUnitEnterCombat(Unit* unit, Unit* victim) override

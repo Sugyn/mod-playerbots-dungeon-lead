@@ -4,3 +4,14 @@ map	600	Drak'Tharon Keep
 boss	26630	Trollgore		The boss is pulled away from the corpses of his invaders, because he explodes them.
 boss	26631	Novos the Summoner	adds_first=26627	Four crystal handlers die before the boss can be hurt.
 boss	27483	King Dred	adds_first=26641,26628	Raptors from the pens and from his roar die first, in melee range.
+# Must-kick list (kick=): the casts of a unit that are worth an interrupt order; kick=none: nothing of the unit is ordered.
+unit	26627	Crystal Handler	kick=49668,59004	Flash of Darkness hits the group and is the cast to stop.
+unit	26636	Risen Drakkari Soulmage	kick=49696,59013	Shadow Blast is a big hit on one member and is the cast to stop.
+unit	26639	Drakkari Shaman	kick=48894	Chain Heal is the cast to stop.
+unit	26830	Risen Drakkari Death Knight	kick=51240	Fear is the cast to stop.
+unit	26631	Novos the Summoner	kick=none	Immune to interrupt, silence and stun: nothing it casts can be stopped.
+unit	26632	The Prophet Tharon'ja	kick=none	Immune to interrupt, silence and stun: nothing it casts can be stopped.
+unit	27483	King Dred	kick=none	Immune to interrupt, silence and stun: nothing it casts can be stopped.
+unit	26625	Darkweb Recluse	kick=none	Its Encasing Webs is stopped by a stun only; there is nothing to interrupt.
+# Crowd control need (min=, holds=): groups that hurt without crowd control; see tools/threat/overrides.py.
+pack	26621,26624,26636,27871	Ghoul Tormentor;Wretched Belcher;Risen Drakkari Soulmage;Flesheating Ghoul	cc=26636:shackle;min=5;holds=1	A group of five or more of this kind hurts the party without crowd control: Risen Drakkari Soulmage is held (one hold).

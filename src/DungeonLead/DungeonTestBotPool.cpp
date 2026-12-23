@@ -7,6 +7,7 @@
  */
 
 #include "DungeonTestBotPool.h"
+#include "DungeonQueueFillLive.h"
 #include "AiFactory.h"
 #include "DBCStores.h"
 #include "DungeonSimPlayer.h"
@@ -14,13 +15,18 @@
 #include "DungeonLeadActions.h"
 #include "DungeonLeadCanary.h"
 #include "DungeonLeadConfig.h"
+#include "DungeonScan.h"
 
+#include "CharacterCache.h"
 #include "DatabaseEnv.h"
+#include "DisableMgr.h"
+#include "DungeonGearBand.h"
 #include "DungeonLeadKernels.h"
 #include "Group.h"
 #include "GroupMgr.h"
 #include "InstanceSaveMgr.h"
 #include "Log.h"
+#include "MapMgr.h"
 #include "ObjectAccessor.h"
 #include "PlayerbotAIConfig.h"
 #include "PlayerbotFactory.h"
@@ -97,6 +103,14 @@ namespace
         // tank is only used with a ranged pull tool.
         bool partySeat = false;
         int specNo = DungeonLeadKernel::kKeepSpec;
+        // The pool made this bot immune to creatures while it waits for a party (CalmIdleBot). Only
+        // a flag the pool set is ever taken off again, and always before the bot goes anywhere.
+        bool calmed = false;
+        // Taken for the solo queue fill (DungeonQueueFillLive.h): no validation party and no canary party may take it.
+        bool reserved = false;
+        // Handed to the dungeon finder by the queue fill (TakeTestBotForQueue): it stays calm and alive in its place
+        // until the finder has put it in a group, as an idle bot does.
+        bool takenForQueue = false;
     };
 
     // Session-scoped, in-memory - resets on restart, same as every other Dungeon Lead session
@@ -257,6 +271,71 @@ namespace
         return out;
     }
 
+    // ValidationGearBands: the gear of a test bot is what a party of its tier level could really have (the band file,
+    // tools/gen_gear_bands.py), not the randomizer's. The randomizer has done its work for the spells, the talents and
+    // the skills; its equipment comes off and the outfit of the bot's class and role at the tier goes on: from the
+    // tier's rows, each item where the core lets the bot equip it. No enchants and no gems: a character of these levels
+    // has none. The ammunition of a ranged weapon is the factory's. A bot with no band for its tier keeps the gear it has
+    // (the fit check says so at the run start).
+    void ApplyGearBand(Player* bot, PlayerbotFactory& factory, TestBotLease const& lease)
+    {
+        DungeonLeadKernel::GearBands const& bands = sDungeonLeadConfig.dungeonLeadGearBands;
+        uint32 const tier = lease.targetLevel;
+        if (!bands.Tier(tier))
+        {
+            LOG_ERROR("playerbots.dungeonlead", "[DungeonLead][TestBotPool] {}: the gear band file has no band for level {} "
+                      "- its gear stays the randomizer's", lease.name, tier);
+            return;
+        }
+        bool const tanking = bot->getClass() == CLASS_DRUID
+                                 ? DungeonLeadKernel::DruidBears(bot->HasSpell(kCatForm), bot->HasAura(kThickHide))
+                                           && AiFactory::GetPlayerSpecTab(bot) == 1
+                                 : PlayerbotAI::IsTank(bot, /*bySpec*/ true);
+        DungeonLeadKernel::BandRole const role = DungeonLeadKernel::BandRoleFor(
+            bot->getClass(), AiFactory::GetPlayerSpecTab(bot), tanking, PlayerbotAI::IsHeal(bot, /*bySpec*/ true));
+        std::vector<DungeonLeadKernel::OutfitPiece> const outfit =
+            DungeonLeadKernel::OutfitFor(bands, bot->getClass(), role, tier, bot->GetLevel());
+        if (outfit.empty())
+        {
+            LOG_ERROR("playerbots.dungeonlead", "[DungeonLead][TestBotPool] {}: no outfit for class {} as {} at level {} - its "
+                      "gear stays the randomizer's", lease.name, bot->getClass(), DungeonLeadKernel::BandRoleName(role), tier);
+            return;
+        }
+        PlayerbotFactory::DestroyEquippedGear(bot);
+        uint32 worn = 0;
+        std::string refused;
+        for (DungeonLeadKernel::OutfitPiece const& piece : outfit)
+        {
+            uint16 dest = 0;
+            InventoryResult const res = bot->CanEquipNewItem(uint8(piece.slot), dest, piece.item, false);
+            if (res != EQUIP_ERR_OK)
+            {
+                refused += " " + std::to_string(piece.item) + "(" + std::to_string(uint32(res)) + ")";
+                continue;
+            }
+            if (bot->EquipNewItem(dest, piece.item, true))
+                ++worn;
+        }
+        // an off hand the main hand rules out (two hands, or a class that cannot dual wield) comes off into the bags: it
+        // is destroyed there, so that the bot's upgrade logic cannot put it back on
+        Item const* const offhand = bot->GetItemByPos(INVENTORY_SLOT_BAG_0, EQUIPMENT_SLOT_OFFHAND);
+        uint32 const offhandEntry = offhand ? offhand->GetEntry() : 0;
+        bot->AutoUnequipOffhandIfNeed();
+        if (offhandEntry && !bot->GetItemByPos(INVENTORY_SLOT_BAG_0, EQUIPMENT_SLOT_OFFHAND))
+        {
+            bot->DestroyItemCount(offhandEntry, 1, true);
+            refused += " " + std::to_string(offhandEntry) + "(off hand removed)";
+            if (worn)
+                --worn;
+        }
+        factory.InitAmmo();
+        if (bot->getClass() == CLASS_SHAMAN)
+            factory.InitReagents();
+        LOG_INFO("playerbots.dungeonlead", "[DungeonLead][TestBotPool] {} geared from the band: class {} as {} at level {}, "
+                 "{} of {} items worn{}", lease.name, bot->getClass(), DungeonLeadKernel::BandRoleName(role), tier, worn,
+                 outfit.size(), refused.empty() ? std::string() : ", refused:" + refused);
+    }
+
     // Deterministic profile prep. Reuses PlayerbotFactory::Randomize() for the proven level/
     // skills/spells/quests/equipment pipeline (see PlayerbotFactory.cpp) rather than
     // re-implementing its dozens of sub-steps. A seat of the party set (DungeonLeadKernel::
@@ -271,6 +350,10 @@ namespace
     {
         DungeonLead::TestBotRole const role = lease.role;
         PlayerbotFactory factory(bot, lease.targetLevel);
+        // The randomizer takes every spell and aura off the bot, those of its talents too, but with
+        // Playerbots.EquipAndSpecPersistence it leaves the talents themselves: a bot that had some from an earlier
+        // lease kept them as spent points that did nothing.
+        bot->resetTalents(true);
         factory.Randomize(false);
 
         if (lease.partySeat)
@@ -316,6 +399,9 @@ namespace
                 FitOutForSpec(factory, bot);
             }
         }
+
+        if (sDungeonLeadConfig.dungeonLeadValidationGearBands)
+            ApplyGearBand(bot, factory, lease);
 
         if (PlayerbotAI* botAI = GET_PLAYERBOT_AI(bot))
         {
@@ -446,6 +532,9 @@ namespace
         uint32 lfgId = 0;
         int difficulty = DungeonLeadKernel::kNoExpectedDifficulty;  // the dungeon difficulty lfgId stands for
         uint32 since = 0;
+        ObjectGuid group;                // the party's group (RestorePartyGroup keeps every member in it)
+        std::set<ObjectGuid> blockedSaid;   // members whose restoring was refused and said so already
+        std::set<ObjectGuid> restoredSaid;  // members that were put back into the group once, and said so
     };
     std::vector<PendingStart> g_pendingStarts;
 
@@ -465,6 +554,224 @@ namespace
     bool IsLeased(ObjectGuid guid)
     {
         return std::any_of(g_leases.begin(), g_leases.end(), [&](TestBotLease const& l) { return l.guid == guid; });
+    }
+
+    // A pool bot that is dead is stood up where it lies: alive with full health, and its corpse, if it
+    // had released, turned to bones. The core refuses a cross-map teleport of a dead character that has
+    // no corpse in the target dungeon without a word (MapMgr::PlayerCannotEnter), so a party member
+    // that died while it waited never arrived, however often the teleport was tried. Takes the lease,
+    // so that only characters of the pool are ever touched.
+    void StandUpLeasedBot(Player* bot, TestBotLease const& lease, char const* when)
+    {
+        LOG_INFO("playerbots.dungeonlead", "[DungeonLead][TestBotPool] {} was dead {} - stood up", lease.name, when);
+        bot->ResurrectPlayer(1.0f, false);
+        bot->SpawnCorpseBones();
+    }
+
+    // A bot that waits for a party is immune to creatures: it stands where its character was left, often
+    // among creatures far above its level, and they killed it before the party came. A player's attack
+    // is not stopped by this, and only leased bots that are Ready and in no group are ever calmed.
+    void CalmIdleBot(Player* bot, TestBotLease& lease)
+    {
+        bot->SetImmuneToNPC(true);
+        lease.calmed = true;
+        LOG_INFO("playerbots.dungeonlead", "[DungeonLead][TestBotPool] {} waits calm (immune to creatures until a party takes it)",
+                 lease.name);
+    }
+
+    void UncalmBot(Player* bot, TestBotLease& lease)
+    {
+        if (!lease.calmed)
+            return;
+        bot->SetImmuneToNPC(false);
+        lease.calmed = false;
+    }
+
+    // Everything a bot needs before the pool teleports it into a dungeon, the first time and at every
+    // retry: alive, and attackable again.
+    void PrepareForEntry(Player* bot, TestBotLease& lease, char const* when)
+    {
+        DungeonLeadKernel::TeleportPrep const prep = DungeonLeadKernel::PrepareForTeleport(bot->IsAlive(), lease.calmed);
+        if (prep.revive)
+            StandUpLeasedBot(bot, lease, when);
+        if (prep.uncalm)
+            UncalmBot(bot, lease);
+    }
+
+    // A bot's group for the log: its id and kind, "none" outside any group.
+    std::string GroupText(Player* bot)
+    {
+        Group* g = bot ? bot->GetGroup() : nullptr;
+        return g ? std::to_string(g->GetGUID().GetCounter()) + (g->isLFGGroup() ? " lfg" : " manual") : std::string("none");
+    }
+
+    // A group that is not the party's own to change: a slot of a player (online or not), of another bot or
+    // of another party, or a battleground group. Leaving it could break a saved group or disband one of two.
+    bool GroupForeign(Group* group, std::vector<ObjectGuid> const& party)
+    {
+        uint32 ours = 0;
+        for (Group::MemberSlot const& slot : group->GetMemberSlots())
+            if (std::find(party.begin(), party.end(), slot.guid) != party.end())
+                ++ours;
+        return DungeonLeadKernel::PartyGroupForeign(group->isBGGroup() || group->isBFGroup(),
+                                                    uint32(group->GetMemberSlots().size()), ours);
+    }
+
+    // Keeps the members of a party that is still gathering in the party's own group. The core lets a
+    // member follow its leader into the leader's instance only from the same group (the entry check of
+    // the instance map: the member inside has to be in the entering member's group), and sends a member
+    // that stands in a dungeon outside any group out of it after a minute. A bot of the pool can be in a
+    // group of its own when the party is formed (the core then keeps it in that one and the party's group
+    // only holds its place) or leave the group afterwards, and a group of two is gone with the next
+    // leaver. Only the pool's own bots of this party are touched, one that stands in a group that is not
+    // the party's own is left alone, and nothing here waits or retries: the member that is back in the group is
+    // sent in by the teleport that is due anyway.
+    void RestorePartyGroup(PendingStart& p)
+    {
+        Player* const tank = ObjectAccessor::FindConnectedPlayer(p.tank);
+        if (!tank || !tank->IsInWorld() || tank->IsBeingTeleported())
+            return;
+
+        std::vector<ObjectGuid> order{p.tank};  // the tank first: it makes the group again if it is gone
+        for (ObjectGuid const& guid : p.members)
+            if (guid != p.tank)
+                order.push_back(guid);
+
+        for (ObjectGuid const& guid : order)
+        {
+            Player* const m = ObjectAccessor::FindConnectedPlayer(guid);
+            if (!m || !m->IsInWorld() || m->IsBeingTeleported() || !IsLeased(guid))
+                continue;
+
+            Group* party = p.group ? sGroupMgr->GetGroupByGUID(p.group.GetCounter()) : nullptr;
+            Group* const current = m->GetGroup();
+            DungeonLeadKernel::PartyGroupFacts facts;
+            facts.groupExists = party != nullptr;
+            facts.inGroup = party && current == party;
+            facts.inOtherGroup = current && current != party;
+            facts.otherForeign = facts.inOtherGroup && GroupForeign(current, p.members);
+            facts.slotInGroup = party && party->IsMember(guid);
+            facts.groupFull = party && party->IsFull();
+            facts.isTank = guid == p.tank;
+            DungeonLeadKernel::PartyGroupStep const step = DungeonLeadKernel::JudgePartyGroup(facts);
+            if (!step.leaveOther && step.after == DungeonLeadKernel::PartyGroupAfter::Nothing)
+                continue;
+
+            if (step.after == DungeonLeadKernel::PartyGroupAfter::Blocked)
+            {
+                if (p.blockedSaid.insert(guid).second)
+                    LOG_WARN("playerbots.dungeonlead",
+                             "[DungeonLead][TestBotPool] {} is not in the group of its party and stays out of it (group {}, party group {}, {})",
+                             m->GetName(), GroupText(m), p.group ? std::to_string(p.group.GetCounter()) : std::string("none"),
+                             facts.otherForeign ? "the group it is in is not the party's own" : "the party's group is full");
+                continue;
+            }
+
+            // a warning the first time for a bot, the later ones (a bot that keeps leaving) are information
+            bool const first = p.restoredSaid.insert(guid).second;
+            std::string const what = step.after == DungeonLeadKernel::PartyGroupAfter::Form ? "the group is made again" :
+                                     step.leaveOther ? "out of its group, back into the party's" : "back into the party's group";
+            std::string const partyGroup = p.group ? std::to_string(p.group.GetCounter()) : std::string("none");
+            if (first)
+                LOG_WARN("playerbots.dungeonlead",
+                         "[DungeonLead][TestBotPool] {} is not in the group of its party (group {}, party group {}) - {}",
+                         m->GetName(), GroupText(m), partyGroup, what);
+            else
+                LOG_INFO("playerbots.dungeonlead",
+                         "[DungeonLead][TestBotPool] {} is not in the group of its party again (group {}, party group {}) - {}",
+                         m->GetName(), GroupText(m), partyGroup, what);
+
+            if (step.leaveOther)
+                m->RemoveFromGroup();
+
+            switch (step.after)
+            {
+                case DungeonLeadKernel::PartyGroupAfter::Relink:
+                    // the party's group counts the bot as a member, the bot's own link to it is what is missing
+                    // (what AddMember does besides: the character cache, and the core's homebind timer of a
+                    // member inside a dungeon, which a member back in the group no longer runs)
+                    m->SetOriginalGroup(nullptr);
+                    m->SetGroup(party, party->GetMemberGroup(guid));
+                    sCharacterCache->UpdateCharacterGroup(guid, party->GetGUID());
+                    if (Map* map = m->FindMap(); map && map->IsDungeon())
+                        if (InstancePlayerBind* bind = sInstanceSaveMgr->PlayerGetBoundInstance(
+                                guid, map->GetId(), m->GetDifficulty(map->IsRaid())))
+                            if (bind->save->GetInstanceId() == m->GetInstanceId())
+                                m->m_InstanceValid = true;
+                    break;
+                case DungeonLeadKernel::PartyGroupAfter::Join:
+                    party->AddMember(m);
+                    break;
+                case DungeonLeadKernel::PartyGroupAfter::Form:
+                {
+                    Group* const made = new Group();
+                    made->Create(m);
+                    sGroupMgr->AddGroup(made);
+                    if (p.difficulty != DungeonLeadKernel::kNoExpectedDifficulty)
+                        made->SetDungeonDifficulty(Difficulty(p.difficulty));
+                    p.group = made->GetGUID();
+                    break;
+                }
+                default:
+                    break;
+            }
+
+            // the instance the others follow into is the leader's: the tank leads the group it is back in
+            if (guid == p.tank)
+                if (Group* const now = p.group ? sGroupMgr->GetGroupByGUID(p.group.GetCounter()) : nullptr)
+                    if (now->IsMember(guid) && !now->IsLeader(guid))
+                        now->ChangeLeader(guid);
+        }
+    }
+
+    // The teleport into the dungeon of a lease with an entry pending.
+    //
+    // The core refuses a far teleport without a word (MapMgr::PlayerCannotEnter, a module's
+    // before-teleport hook), and the bot then simply stays where it is. A refusal is logged with the
+    // facts that decide it, so the next one names its cause.
+    //
+    // Player::TeleportTo has more places to say no than the entry check: invalid coordinates, a
+    // disabled map, a battleground, the expansion level and the death knight check before it, a
+    // module's before-teleport hook after it. The facts those pre-checks read are logged too, and
+    // when the entry check passes the line says that one of them (or a hook) refused. The entry check
+    // is asked only when the bot is not on that map already (it writes an error line of its own then).
+    std::string TeleportFacts(Player* bot, uint32 wantedMap, float x, float y, float z)
+    {
+        std::ostringstream o;
+        o << "alive=" << bot->IsAlive() << " corpse=" << bot->HasCorpse() << " level=" << uint32(bot->GetLevel())
+          << " class=" << uint32(bot->getClass()) << " map=" << bot->GetMapId() << " instance=" << bot->GetInstanceId()
+          << " combat=" << bot->IsInCombat() << " teleporting=" << bot->IsBeingTeleported()
+          << " far=" << bot->IsBeingTeleportedFar() << " dungeonDifficulty=" << uint32(bot->GetDungeonDifficulty())
+          << " group=" << GroupText(bot)
+          << " calmed=" << bot->IsImmuneToNPC();
+
+        // what the pre-checks of TeleportTo read (the destination's coordinates, the bot's own state)
+        MapEntry const* entry = sMapStore.LookupEntry(wantedMap);
+        o << " | pre-checks: coordsValid=" << MapMgr::IsValidMapCoord(wantedMap, x, y, z, 0.0f)
+          << " mapKnown=" << (entry != nullptr)
+          << " battleground=" << (entry && entry->IsBattlegroundOrArena())
+          << " disabled=" << sDisableMgr->IsDisabledFor(DISABLE_TYPE_MAP, wantedMap, bot)
+          << " expansion(session/map)=" << uint32(bot->GetSession()->Expansion()) << "/"
+          << (entry ? uint32(entry->Expansion()) : 0u)
+          << " inTransport=" << (bot->GetTransport() != nullptr);
+
+        if (bot->GetMapId() == wantedMap)
+        {
+            o << " | entry check: not asked, the bot is on that map";
+            return o.str();
+        }
+        uint32 const refusal = uint32(sMapMgr->PlayerCannotEnter(wantedMap, bot, false));
+        o << " | entryCheck=" << refusal << " -> " << DungeonLeadKernel::TeleportRefusalCause(refusal);
+        return o.str();
+    }
+
+    void TeleportToEntry(Player* bot, TestBotLease& lease, char const* when)
+    {
+        PrepareForEntry(bot, lease, when);
+        if (!bot->TeleportTo(lease.entryMapId, lease.entryX, lease.entryY, lease.entryZ, 0.0f))
+            LOG_WARN("playerbots.dungeonlead", "[DungeonLead][TestBotPool] {} was refused the teleport to map {} ({}): {}",
+                     lease.name, lease.entryMapId, when,
+                     TeleportFacts(bot, lease.entryMapId, lease.entryX, lease.entryY, lease.entryZ));
     }
 
     // The offline AddClass characters of `classId` (leased ones included: characters leased in this
@@ -545,7 +852,8 @@ namespace
     // AddClass character of `classId`, trigger its masterless login, start tracking the lease.
     bool AcquireBot(DungeonLead::TestBotRole role, uint8 classId, uint32 targetLevel, std::string& outMessage,
                     std::string* outName, int partyTeamArg, bool partySeat = false,
-                    int specNo = DungeonLeadKernel::kKeepSpec)
+                    int specNo = DungeonLeadKernel::kKeepSpec,
+                    std::map<uint32, uint64> const* accountRank = nullptr)
     {
         std::vector<Candidate> candidates;
         if (!LoadCandidates(classId, candidates, outMessage))
@@ -569,33 +877,52 @@ namespace
         {
             bool const requireFreshAccount = pass == 0;
             bool const requireTeam = strictTeam && pass < 2;
-            for (Candidate const& c : candidates)
+            // with a rank of the accounts (a caller that wants the entries spread over them) the best
+            // ranked candidate is taken, the first one fitting otherwise
+            Candidate const* chosen = nullptr;
+            uint64 chosenRank = 0;
+            for (Candidate const& cand : candidates)
             {
-                if (requireTeam && c.team != partyTeam)
+                if (requireTeam && cand.team != partyTeam)
                     continue;
                 // leased, or online (a cached candidate that has logged in since)
-                if (IsLeased(c.guid) || ObjectAccessor::FindConnectedPlayer(c.guid))
+                if (IsLeased(cand.guid) || ObjectAccessor::FindConnectedPlayer(cand.guid))
                     continue;
-                if (requireFreshAccount && leasedAccounts.count(c.accountId))
+                if (requireFreshAccount && leasedAccounts.count(cand.accountId))
                     continue;
-
-                sRandomPlayerbotMgr.AddPlayerBot(c.guid, 0);
-                g_leases.push_back({c.guid, c.name, role, classId, DungeonLead::TestBotLeaseState::LoggingIn,
-                                     getMSTime(), targetLevel, c.accountId});
-                g_leases.back().team = c.team;
-                g_leases.back().partySeat = partySeat;
-                g_leases.back().specNo = specNo;
-                LOG_INFO("playerbots.dungeonlead",
-                         "[DungeonLead][TestBotPool] acquiring {} as {} (class {}, target level {}, account {}, {}{}{})",
-                         c.name, RoleName(role), classId, targetLevel, c.accountId,
-                         c.team == TEAM_ALLIANCE ? "alliance" : "horde",
-                         requireFreshAccount ? "" : " - REUSED, no fresh account left in this batch",
-                         partyTeam != TEAM_NEUTRAL && c.team != partyTeam ? " - OTHER FACTION, none of the party's left" : "");
-                outMessage = "Acquiring " + c.name + " (" + RoleName(role) + ") - logging in, check status shortly";
-                if (outName)
-                    *outName = c.name;
-                return true;
+                uint64 rank = 0;
+                if (accountRank)
+                {
+                    auto const it = accountRank->find(cand.accountId);
+                    rank = it == accountRank->end() ? 0 : it->second;
+                }
+                if (!chosen || rank < chosenRank)
+                {
+                    chosen = &cand;
+                    chosenRank = rank;
+                }
+                if (!accountRank)
+                    break;
             }
+            if (!chosen)
+                continue;
+            Candidate const& c = *chosen;
+            sRandomPlayerbotMgr.AddPlayerBot(c.guid, 0);
+            g_leases.push_back({c.guid, c.name, role, classId, DungeonLead::TestBotLeaseState::LoggingIn,
+                                 getMSTime(), targetLevel, c.accountId});
+            g_leases.back().team = c.team;
+            g_leases.back().partySeat = partySeat;
+            g_leases.back().specNo = specNo;
+            LOG_INFO("playerbots.dungeonlead",
+                     "[DungeonLead][TestBotPool] acquiring {} as {} (class {}, target level {}, account {}, {}{}{})",
+                     c.name, RoleName(role), classId, targetLevel, c.accountId,
+                     c.team == TEAM_ALLIANCE ? "alliance" : "horde",
+                     requireFreshAccount ? "" : " - REUSED, no fresh account left in this batch",
+                     partyTeam != TEAM_NEUTRAL && c.team != partyTeam ? " - OTHER FACTION, none of the party's left" : "");
+            outMessage = "Acquiring " + c.name + " (" + RoleName(role) + ") - logging in, check status shortly";
+            if (outName)
+                *outName = c.name;
+            return true;
         }
 
         outMessage = "All offline AddClass characters of that class are already leased";
@@ -626,6 +953,7 @@ void DungeonLead::TestBotPoolTick()
         {
             LOG_INFO("playerbots.dungeonlead", "[DungeonLead][TestBotPool] {} logged in, preparing profile ({})",
                      lease.name, RoleName(lease.role));
+            lease.calmed = false;  // a new login is a new unit: nothing of the last one is left
             PrepareProfile(bot, lease);
             ++prepared;
             bool const ok = VerifyReady(bot, lease);
@@ -652,6 +980,47 @@ void DungeonLead::TestBotPoolTick()
         if (uint32 const ms = GetMSTimeDiffToNow(now); ms > 100)
             LOG_INFO("playerbots.dungeonlead", "[DungeonLead][TestBotPool] prepared {} bots in one pass: {} ms on the world thread",
                      prepared, ms);
+
+    // Bots that wait for a party: stood up when dead, kept out of creatures' reach (see CalmIdleBot), and
+    // taken out of that again as soon as a party has them. A bot a party took is not touched otherwise.
+    for (TestBotLease& lease : g_leases)
+    {
+        // the scan keeps its own bot calm and still for the whole scan
+        if (DungeonLead::IsScanBot(lease.guid))
+            continue;
+        Player* bot = ObjectAccessor::FindPlayer(lease.guid);
+        DungeonLeadKernel::IdleBotFacts facts;
+        facts.reachable = bot && bot->IsInWorld() && !bot->IsBeingTeleported();
+        if (!facts.reachable)
+            continue;
+        facts.idle = DungeonLeadKernel::BotWaitsForParty(lease.state == TestBotLeaseState::Ready,
+                                                         lease.state == TestBotLeaseState::Leased && lease.takenForQueue,
+                                                         bot->GetGroup() != nullptr, lease.entryMapId != 0);
+        facts.alive = bot->IsAlive();
+        facts.calmed = lease.calmed && bot->IsImmuneToNPC();
+        if (!facts.calmed)
+            lease.calmed = false;  // the flag is gone (a bot that logged out and in by itself): not ours to take off
+        switch (DungeonLeadKernel::JudgeIdleBot(facts))
+        {
+            case DungeonLeadKernel::IdleCare::Revive:
+                StandUpLeasedBot(bot, lease, "while it waited");
+                if (!lease.calmed)
+                    CalmIdleBot(bot, lease);
+                break;
+            case DungeonLeadKernel::IdleCare::Calm:
+                CalmIdleBot(bot, lease);
+                break;
+            case DungeonLeadKernel::IdleCare::Uncalm:
+                UncalmBot(bot, lease);
+                break;
+            case DungeonLeadKernel::IdleCare::Nothing:
+                break;
+        }
+    }
+
+    // A party that is still gathering keeps all its members in its own group (RestorePartyGroup).
+    for (PendingStart& pending : g_pendingStarts)
+        RestorePartyGroup(pending);
 
     // Straggler check: a party member RunTestParty() teleported into the dungeon but who never
     // actually landed there (see the TestBotLease struct comment). entryMapId is cleared once a
@@ -680,7 +1049,7 @@ void DungeonLead::TestBotPoolTick()
             LOG_INFO("playerbots.dungeonlead", "[DungeonLead][TestBotPool] {} left the dungeon (now map {}) - ready to enter",
                      lease.name, bot->GetMapId());
             if (!lease.entryFollowLeader)  // the leader goes straight back in; followers wait for it
-                bot->TeleportTo(lease.entryMapId, lease.entryX, lease.entryY, lease.entryZ, 0.0f);
+                TeleportToEntry(bot, lease, "before it went back in");
             continue;
         }
 
@@ -717,9 +1086,10 @@ void DungeonLead::TestBotPoolTick()
             lease.entryFollowLeader.Clear();
             lease.stateTs = now;
             LOG_INFO("playerbots.dungeonlead",
-                     "[DungeonLead][TestBotPool] {} following {} into map {} instance {}",
-                     lease.name, entryLeader->GetName(), lease.entryMapId, entryLeader->GetInstanceId());
-            bot->TeleportTo(lease.entryMapId, lease.entryX, lease.entryY, lease.entryZ, 0.0f);
+                     "[DungeonLead][TestBotPool] {} following {} into map {} instance {} (group {}, the leader's {})",
+                     lease.name, entryLeader->GetName(), lease.entryMapId, entryLeader->GetInstanceId(),
+                     GroupText(bot), GroupText(entryLeader));
+            TeleportToEntry(bot, lease, "before it followed its leader");
             continue;
         }
 
@@ -737,7 +1107,7 @@ void DungeonLead::TestBotPoolTick()
                              "[DungeonLead][TestBotPool] {} landed in instance {} but {} is in {} - retry {}/{}",
                              lease.name, bot->GetInstanceId(), entryLeader->GetName(),
                              entryLeader->GetInstanceId(), lease.teleportRetries, TELEPORT_MAX_RETRIES);
-                    bot->TeleportTo(lease.entryMapId, lease.entryX, lease.entryY, lease.entryZ, 0.0f);
+                    TeleportToEntry(bot, lease, "before the retry");
                     continue;
                 }
                 LOG_ERROR("playerbots.dungeonlead",
@@ -753,8 +1123,9 @@ void DungeonLead::TestBotPoolTick()
         if (lease.teleportRetries >= TELEPORT_MAX_RETRIES)
         {
             LOG_INFO("playerbots.dungeonlead",
-                     "[DungeonLead][TestBotPool] {} still on map {} (wanted {}) after {} retries - giving up",
-                     lease.name, bot->GetMapId(), lease.entryMapId, TELEPORT_MAX_RETRIES);
+                     "[DungeonLead][TestBotPool] {} still on map {} (wanted {}) after {} retries - giving up: {}",
+                     lease.name, bot->GetMapId(), lease.entryMapId, TELEPORT_MAX_RETRIES,
+                     TeleportFacts(bot, lease.entryMapId, lease.entryX, lease.entryY, lease.entryZ));
             lease.entryMapId = 0;  // stop retrying; the "left instance" auto-stop will catch this
             continue;
         }
@@ -764,7 +1135,7 @@ void DungeonLead::TestBotPoolTick()
         LOG_INFO("playerbots.dungeonlead",
                  "[DungeonLead][TestBotPool] {} never arrived on map {} (still on {}) - retry {}/{}",
                  lease.name, lease.entryMapId, bot->GetMapId(), lease.teleportRetries, TELEPORT_MAX_RETRIES);
-        bot->TeleportTo(lease.entryMapId, lease.entryX, lease.entryY, lease.entryZ, 0.0f);
+        TeleportToEntry(bot, lease, "before the retry");
     }
 
     // Start each formed party's session once it has genuinely assembled (or give up on it).
@@ -812,25 +1183,59 @@ void DungeonLead::TestBotPoolTick()
                 if (PlayerbotAI* simAI = GET_PLAYERBOT_AI(sim))
                     simAI->SetMaster(tank);
             }
+            // a bot still immune to creatures here would make the run meaningless: counted, and taken off
+            uint32 immune = 0;
+            for (ObjectGuid const& guid : it->members)
+                if (Player* m = ObjectAccessor::FindPlayer(guid))
+                    if (m->IsImmuneToNPC())
+                    {
+                        ++immune;
+                        m->SetImmuneToNPC(false);
+                        for (TestBotLease& l : g_leases)
+                            if (l.guid == guid)
+                                l.calmed = false;
+                    }
             // the session names the entry the party was formed for and checks the instance's difficulty
             bool const ok = tankAI && group &&
                             DungeonLead::StartSession(tankAI, group,
                                                       sim ? DungeonLeadSessionOrigin::Manual : DungeonLeadSessionOrigin::AutoCanary,
                                                       sim, /*testMode*/ true, it->lfgId, it->difficulty);
             LOG_INFO("playerbots.dungeonlead",
-                     "[DungeonLead][TestBotPool] party of {} assembled in map {} instance {} after {} ms - StartSession={}",
-                     tank->GetName(), it->mapId, tank->GetInstanceId(), GetMSTimeDiffToNow(it->since), ok);
+                     "[DungeonLead][TestBotPool] party of {} assembled in map {} instance {} after {} ms - StartSession={}, immune={}",
+                     tank->GetName(), it->mapId, tank->GetInstanceId(), GetMSTimeDiffToNow(it->since), ok, immune);
         }
         else
+        {
             LOG_ERROR("playerbots.dungeonlead",
                       "[DungeonLead][TestBotPool] party of {} never assembled within {} s (missing: {}) - not started",
                       tank ? tank->GetName() : std::to_string(it->tank.GetCounter()), ASSEMBLY_TIMEOUT_MS / 1000,
                       missing);
+            // where each member that is missing stands. The core's entry check is asked only for a
+            // member that is not on the dungeon's map: for one that is already there it writes an
+            // error line of its own ("already in map").
+            for (size_t i = 0; i < it->members.size(); ++i)
+                if (!DungeonLeadKernel::MemberAssembled(facts[i], ASSEMBLY_GATHER_RANGE))
+                    if (Player* m = ObjectAccessor::FindConnectedPlayer(it->members[i]))
+                    {
+                        // the destination the pool last sent this bot to
+                        float x = 0.f, y = 0.f, z = 0.f;
+                        for (TestBotLease const& l : g_leases)
+                            if (l.guid == it->members[i])
+                            {
+                                x = l.entryX;
+                                y = l.entryY;
+                                z = l.entryZ;
+                                break;
+                            }
+                        LOG_ERROR("playerbots.dungeonlead", "[DungeonLead][TestBotPool]   missing {}: {}", m->GetName(),
+                                  TeleportFacts(m, it->mapId, x, y, z));
+                    }
+        }
         it = g_pendingStarts.erase(it);
     }
 }
 
-uint32 DungeonLead::PendingTestPartyCount()
+uint32 DungeonLead::PendingTestPartyCount(bool withQueueFills)
 {
     // a party still in the dungeon finder holds its slot too, until its session runs; one whose
     // tank is no longer leased or that waited too long holds nothing
@@ -850,7 +1255,9 @@ uint32 DungeonLead::PendingTestPartyCount()
             ++queued;
         ++q;
     }
-    return uint32(g_pendingStarts.size()) + queued;
+    // a solo queue fill holds its bots (and a slot) until its run is over
+    return DungeonLeadKernel::CanarySlotsHeld(0, uint32(g_pendingStarts.size()) + queued, DungeonLead::ActiveQueueFillCount(),
+                                              withQueueFills);
 }
 
 bool DungeonLead::AcquireTestBot(TestBotRole role, uint32 targetLevel, std::string& outMessage, std::string* outName,
@@ -861,9 +1268,10 @@ bool DungeonLead::AcquireTestBot(TestBotRole role, uint32 targetLevel, std::stri
 }
 
 bool DungeonLead::AcquireDpsTestBot(uint8 classId, uint32 targetLevel, std::string& outMessage, std::string* outName,
-                                    int partyTeam)
+                                    int partyTeam, std::map<uint32, uint64> const* accountRank)
 {
-    return AcquireBot(TestBotRole::Dps, classId, targetLevel, outMessage, outName, partyTeam);
+    return AcquireBot(TestBotRole::Dps, classId, targetLevel, outMessage, outName, partyTeam, false,
+                      DungeonLeadKernel::kKeepSpec, accountRank);
 }
 
 bool DungeonLead::AcquireTestSeat(TestBotRole role, uint8 classId, int specNo, uint32 targetLevel,
@@ -922,6 +1330,30 @@ int DungeonLead::TestBotTeam(std::string const& name)
     return int(TEAM_NEUTRAL);
 }
 
+uint32 DungeonLead::TestBotAccount(std::string const& name)
+{
+    for (TestBotLease const& l : g_leases)
+        if (l.name == name)
+            return l.accountId;
+    return 0;
+}
+
+ObjectGuid DungeonLead::TestBotGuid(std::string const& name)
+{
+    for (TestBotLease const& l : g_leases)
+        if (l.name == name)
+            return l.guid;
+    return ObjectGuid::Empty;
+}
+
+bool DungeonLead::TestBotReady(std::string const& name)
+{
+    for (TestBotLease const& l : g_leases)
+        if (l.name == name)
+            return l.state == TestBotLeaseState::Ready;
+    return false;
+}
+
 bool DungeonLead::TestBotsPending(std::vector<std::string> const& names)
 {
     for (TestBotLease const& l : g_leases)
@@ -929,6 +1361,94 @@ bool DungeonLead::TestBotsPending(std::vector<std::string> const& names)
             std::find(names.begin(), names.end(), l.name) != names.end())
             return true;
     return false;
+}
+
+DungeonLead::TestBotReadiness DungeonLead::TestBotLeaseReadiness(std::string const& name, ObjectGuid* guid)
+{
+    auto it = std::find_if(g_leases.begin(), g_leases.end(), [&](TestBotLease const& l) { return l.name == name; });
+    if (it == g_leases.end())
+        return TestBotReadiness::Unknown;
+    if (guid)
+        *guid = it->guid;
+    switch (it->state)
+    {
+        case TestBotLeaseState::LoggingIn:
+        case TestBotLeaseState::Preparing:
+            return TestBotReadiness::Pending;
+        case TestBotLeaseState::Failed:
+            return TestBotReadiness::Failed;
+        default:
+            return TestBotReadiness::Ready;
+    }
+}
+
+bool DungeonLead::ReserveTestBot(std::string const& name)
+{
+    auto it = std::find_if(g_leases.begin(), g_leases.end(), [&](TestBotLease const& l) { return l.name == name; });
+    if (it == g_leases.end())
+        return false;
+    it->reserved = true;
+    return true;
+}
+
+bool DungeonLead::IsTestBotReserved(ObjectGuid guid)
+{
+    return std::any_of(g_leases.begin(), g_leases.end(), [&](TestBotLease const& l) { return l.reserved && l.guid == guid; });
+}
+
+bool DungeonLead::TakeTestBotForQueue(std::string const& name)
+{
+    auto it = std::find_if(g_leases.begin(), g_leases.end(), [&](TestBotLease const& l) { return l.name == name; });
+    if (it == g_leases.end() || it->state != TestBotLeaseState::Ready)
+        return false;
+    Player* bot = ObjectAccessor::FindPlayer(it->guid);
+    if (!bot || !bot->IsInWorld())
+        return false;
+    // Not attackable again yet: the bot stands where its character was left, often among creatures far above its
+    // level, and until the finder has put it in a group they would kill it or keep it in combat - a bot that is dead
+    // or in combat declines the finder's proposal. The idle care below takes the calm off once the bot has a group.
+    it->takenForQueue = true;
+    it->state = TestBotLeaseState::Leased;
+    it->stateTs = getMSTime();
+    it->entryMapId = 0;  // the dungeon finder brings it in
+    return true;
+}
+
+std::string DungeonLead::SettleTestBotForQueue(std::string const& name)
+{
+    auto it = std::find_if(g_leases.begin(), g_leases.end(), [&](TestBotLease const& l) { return l.name == name; });
+    Player* bot = it == g_leases.end() ? nullptr : ObjectAccessor::FindPlayer(it->guid);
+    if (!bot || !bot->IsInWorld() || bot->IsBeingTeleported())
+        return "";
+    switch (DungeonLeadKernel::JudgeQueueBot(bot->IsAlive(), bot->IsInCombat()))
+    {
+        case DungeonLeadKernel::QueueBotCare::StandUp:
+            StandUpLeasedBot(bot, *it, "in the finder's queue");
+            if (!it->calmed)
+                CalmIdleBot(bot, *it);
+            return "stood up";
+        case DungeonLeadKernel::QueueBotCare::ClearCombat:
+            bot->CombatStop(true);
+            if (!it->calmed || !bot->IsImmuneToNPC())  // (no creature may start the fight again)
+                CalmIdleBot(bot, *it);
+            return "taken out of combat";
+        case DungeonLeadKernel::QueueBotCare::Nothing:
+            break;
+    }
+    return "";
+}
+
+std::string DungeonLead::TestBotQueueState(std::string const& name)
+{
+    auto it = std::find_if(g_leases.begin(), g_leases.end(), [&](TestBotLease const& l) { return l.name == name; });
+    Player* bot = it == g_leases.end() ? nullptr : ObjectAccessor::FindConnectedPlayer(it->guid);
+    if (!bot)
+        return "not in the world";
+    std::ostringstream out;
+    out << "map " << bot->GetMapId() << " alive=" << bot->IsAlive() << " combat=" << bot->IsInCombat()
+        << " calm=" << (it->calmed && bot->IsImmuneToNPC()) << " group=" << (bot->GetGroup() ? 1 : 0)
+        << " teleporting=" << bot->IsBeingTeleported();
+    return out.str();
 }
 
 bool DungeonLead::TestPartyActive(std::string const& tankName, bool& assembling)
@@ -996,20 +1516,33 @@ std::string DungeonLead::RunTestParty(uint32 lfgId, std::vector<std::string> con
         // sitting in a group (real player, some other test party) is left alone.
         if (lease.state != TestBotLeaseState::Ready && lease.state != TestBotLeaseState::Leased)
             continue;
+        if (lease.reserved)
+            continue;  // waiting in the dungeon finder for a player's party (the solo queue fill)
         if (only && std::find(only->begin(), only->end(), lease.name) == only->end())
             continue;  // another validation slot's bots
+        if (DungeonLead::IsScanBot(lease.guid))
+            continue;  // the dungeon scan's bot walks alone
 
         Player* bot = ObjectAccessor::FindPlayer(lease.guid);
         PlayerbotAI* botAI = bot ? GET_PLAYERBOT_AI(bot) : nullptr;
-        // A dead candidate is skipped: a teleport silently drops a dead character rather than
-        // erroring, so a candidate that died after being leased would look identical to a live
-        // one until the group is short a member mid-dungeon.
         // A validation slot's own bots may still sit in their group from an earlier run (groups are
         // saved): those are ours to take out of it. Anyone else in a group is left alone.
         if (only && bot && bot->GetGroup())
+        {
+            LOG_INFO("playerbots.dungeonlead", "[DungeonLead][TestBotPool] {} left its old group {} before its party was formed",
+                     lease.name, GroupText(bot));
             bot->RemoveFromGroup();
-        if (!bot || !botAI || bot->GetGroup() || !bot->IsAlive())
+        }
+        // A dead candidate is stood up, not skipped: a teleport silently drops a dead character
+        // rather than erroring (MapMgr::PlayerCannotEnter), and a party one member short of the
+        // five it needs was never formed, which cost whole runs. The bot takes this step for a party
+        // member before it goes anywhere, so it is attackable again too.
+        DungeonLeadKernel::PoolCandidate const use = DungeonLeadKernel::JudgePoolCandidate(
+            bot != nullptr, botAI != nullptr, bot && bot->GetGroup(), bot && bot->IsAlive());
+        if (use == DungeonLeadKernel::PoolCandidate::Skip)
             continue;
+        if (use == DungeonLeadKernel::PoolCandidate::UseAfterRevive)
+            StandUpLeasedBot(bot, g_leases[i], "when its party was formed");
 
         Candidate c{i, bot, botAI};
         if (lease.role == TestBotRole::Tank)
@@ -1066,6 +1599,9 @@ std::string DungeonLead::RunTestParty(uint32 lfgId, std::vector<std::string> con
         std::vector<Candidate*> members{&tank, &heal};
         for (uint32 d = 0; d < 3 && dpsCursor < dps.size(); ++d, ++dpsCursor)
             members.push_back(&dps[dpsCursor]);
+        // taken for a party: attackable again before anyone is sent anywhere (see CalmIdleBot)
+        for (Candidate* c : members)
+            UncalmBot(c->bot, g_leases[c->leaseIdx]);
 
         if (sDungeonLeadConfig.dungeonLeadValidationQueue && sDungeonLeadConfig.dungeonLeadQueueAutoStart &&
             sDungeonLeadConfig.dungeonLeadValidationSimPlayer)
@@ -1199,6 +1735,7 @@ std::string DungeonLead::RunTestParty(uint32 lfgId, std::vector<std::string> con
         // a requested teleport is not an arrival (see PendingStart).
         PendingStart pending;
         pending.tank = tank.bot->GetGUID();
+        pending.group = group->GetGUID();
         // ValidationSimPlayer (test tool): the healer (2) or the first dps (1) plays a player.
         uint32 const simRole = sDungeonLeadConfig.dungeonLeadValidationSimPlayer;
         if (simRole && members.size() > 2)
@@ -1262,6 +1799,9 @@ std::string DungeonLead::ReleaseTestBot(std::string const& botName)
     if (it == g_leases.end())
         return "No lease tracked for '" + botName + "'";
 
+    // no calmed bot is left behind in the world; FindConnectedPlayer also finds one between two maps
+    if (Player* connected = ObjectAccessor::FindConnectedPlayer(it->guid))
+        UncalmBot(connected, *it);
     if (Player* bot = ObjectAccessor::FindPlayer(it->guid))
     {
         PlayerbotAI* botAI = GET_PLAYERBOT_AI(bot);

@@ -9,7 +9,9 @@ they are there, so artifacts written by an older version of these tools get toda
 without raw events its derived/run_model.json is read, and metrics it does not have stay None.
 
 "Per run" figures are over finished runs (result FULL_ROUTE, PARTIAL or FAILED): an UNKNOWN run
-(record cut or started mid-run) is counted in `runs` / `unknown` and left out of everything else.
+(record cut or started mid-run) is counted in `runs` / `unknown` and left out of everything else, and
+so is an EXCLUDED run (ended by the server, e.g. the daily instance reset), counted in `runs` /
+`excluded`.
 """
 import glob
 import json
@@ -49,9 +51,12 @@ PARTY_SET_PROFILE = "bot5-party-set-lfg-target-level"  # the profile a campaign 
 
 
 def _party(scenario_id):
-    # "lfg8-lvl20-p2-bot5-lfg-target-level" -> "P2" (a party of the validation party set); None for the
+    # "lfg8-lvl20-p2-bot5-lfg-target-level" -> "P2" (a party of the validation party set), "MIX" for a generated
+    # composition; None for the
     # single party every campaign had before the set
     parts = (scenario_id or "").split("-", 2)
+    if len(parts) == 3 and parts[0].startswith("lfg") and parts[1].startswith("lvl") and parts[2].startswith("mix-"):
+        return "MIX"  # a generated composition (ValidationPartyMix); its seats are in the party_roster event
     if len(parts) == 3 and parts[0].startswith("lfg") and parts[1].startswith("lvl") \
             and len(parts[2]) > 2 and parts[2][0] == "p" and parts[2][1] in "12345" and parts[2][2] == "-":
         return "P" + parts[2][1]
@@ -171,8 +176,11 @@ def _minutes(ms_values, f):
     return round(f(ms_values) / 60000, 1) if ms_values else None
 
 
+LEFT_OUT = ("UNKNOWN", "EXCLUDED")  # results that no per-run figure is made of
+
+
 def finished(rows):
-    return [r for r in rows if r["result"] != "UNKNOWN"]
+    return [r for r in rows if r["result"] not in LEFT_OUT]
 
 
 def aggregate(rows):
@@ -182,7 +190,9 @@ def aggregate(rows):
     dur = [r["duration_ms"] for r in done]
     full_dur = [r["duration_ms"] for r in full]
     out = {
-        "runs": len(rows), "finished": len(done), "unknown": len(rows) - len(done),
+        "runs": len(rows), "finished": len(done),
+        "unknown": sum(1 for r in rows if r["result"] == "UNKNOWN"),
+        "excluded": sum(1 for r in rows if r["result"] == "EXCLUDED"),
         "full_route": len(full),
         "full_route_rate": round(len(full) / len(done), 3) if done else None,
         "duration_min": {"median": _minutes(dur, statistics.median), "p90": _minutes(dur, _p90)},
@@ -318,12 +328,18 @@ def _pct(v):
     return "-" if v is None else f"{v:.0%}"
 
 
+def _runs(g):
+    """The run count of a row: "(N unknown)", and "(M excluded)" only where there are such runs."""
+    excluded = f", {g['excluded']} excluded" if g.get("excluded") else ""
+    return f"{g['runs']} ({g['unknown']} unknown{excluded})"
+
+
 def _line(g):
     dw, tp, cc, wr, ts, bt = (g["dead_target_waits"], g["teleports"], g["cc"], g["wipe_to_resume_s"],
                               g["time_share"], g["backtrack_ratio"])
     time = "-" if not ts else (f"walk {_pct(ts['walking'])} / fight {_pct(ts['combat'])} / "
                                f"wait {_pct(ts['waiting'])} / recovery {_pct(ts['recovery'])}")
-    return (f"| {g['runs']} ({g['unknown']} unknown) | {g['full_route']} | "
+    return (f"| {_runs(g)} | {g['full_route']} | "
             f"{_f(g['duration_min']['median'])} / {_f(g['duration_min']['p90'])} | "
             f"{_f(g['wipes_per_run'])} | {_f(g['deaths_per_run'])} | "
             f"{'-' if not dw else _f(dw['per_run']) + ' (' + _f(dw['seconds_per_run']) + ' s)'} | "
@@ -340,7 +356,7 @@ HEADER = ("| Runs | Full route | Minutes median / p90 | Wipes / run | Deaths / r
 def summary_md(s):
     out = ["# Campaign summary", "",
            "Inputs: " + ", ".join(c["campaign_id"] for c in s["campaigns"]) if s["campaigns"] else "Inputs: run directories",
-           "", "Per run = per finished run (UNKNOWN runs left out). Minutes over finished runs.", "",
+           "", "Per run = per finished run (UNKNOWN and EXCLUDED runs left out). Minutes over finished runs.", "",
            "| Dungeon | Context | " + HEADER[2:], "|---|---|" + "---|" * 12]
     for g in s["groups"]:
         ctx = (g["context_id"] or "unknown") + (" (incomplete)" if (g["context"] or {}).get("incomplete") else "")
@@ -359,7 +375,7 @@ def summary_md(s):
                 "|---|---|---|---|---|---|---|---|"]
         for g in s["parties"]:
             cc = g["cc"]
-            out.append(f"| {g['party']} | {g['runs']} ({g['unknown']} unknown) | {g['full_route']} | "
+            out.append(f"| {g['party']} | {_runs(g)} | {g['full_route']} | "
                        f"{_pct(g['full_route_rate'])} | {_f(g['duration_min']['median'])} | {_f(g['wipes_per_run'])} | "
                        f"{_f(g['deaths_per_run'])} | {'-' if not cc else _f(cc['landed_ratio']) + ' of ' + str(cc['moons'])} |")
         names = [g["party"] for g in s["parties"]]

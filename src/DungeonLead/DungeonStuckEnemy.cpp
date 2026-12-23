@@ -9,6 +9,7 @@
 #include "DungeonStuckEnemy.h"
 
 #include "Creature.h"
+#include "DungeonConeDodge.h"
 #include "DungeonLeadActions.h"
 #include "DungeonPartyState.h"
 #include "DungeonRouteMgr.h"
@@ -73,16 +74,52 @@ namespace
     // or a cast or a shot in progress at it - both in sight, the cast within its range.
     bool SwingsAt(Player* m, Creature* c)
     {
-        if (!m->IsWithinLOSInMap(c))
-            return false;
+        // the cheap tests first, the sight ray (a map query) only for a member that passes one of them: the answer is the
+        // same, the ray is not made for the many members that do not swing at it
         float const d = m->GetDistance(c);
-        if (m->GetVictim() == c && d <= kStuckMeleeYd)
+        bool swings = m->GetVictim() == c && d <= kStuckMeleeYd;
+        if (!swings)
+            for (CurrentSpellTypes type : {CURRENT_GENERIC_SPELL, CURRENT_AUTOREPEAT_SPELL})
+                if (Spell const* spell = m->GetCurrentSpell(type))
+                    if (spell->m_targets.GetUnitTargetGUID() == c->GetGUID() && d <= kStuckCastYd)
+                    {
+                        swings = true;
+                        break;
+                    }
+        return swings && m->IsWithinLOSInMap(c);
+    }
+
+    // Nobody of the party has a way to it: every living bot that could hit it (its victim and the healers aside) has had no
+    // enemy in sight and found no whole path to this one (DungeonTargetManager::GoToFarFight). The core does not always call
+    // such a unit cut off: one on a dock above a swimming party has a path, only an incomplete one.
+    bool NoWayTo(DungeonLeadState const& st, Group* group, Creature* c)
+    {
+        uint32 const now = getMSTime();
+        bool any = false;
+        for (GroupReference* ref = group->GetFirstMember(); ref; ref = ref->next())
+        {
+            Player* m = ref->GetSource();
+            if (!m || !m->IsInWorld() || !m->IsAlive() || m->GetMap() != c->GetMap() || m == c->GetVictim() ||
+                !DungeonLead::IsBotActor(m) || PlayerbotAI::IsHeal(m, /*bySpec*/ true))
+                continue;
+            auto const it = st.farFight.find(m->GetGUID().GetCounter());
+            if (it == st.farFight.end() || !DungeonLeadKernel::FarFightNoWay(it->second, now, c->GetGUID().GetRawValue()))
+                return false;
+            any = true;
+        }
+        return any;
+    }
+
+    // The core's own flag, or the unit stands over (or under) the member it fights, out of its reach.
+    bool CutOffFromVictim(Creature* c)
+    {
+        if (c->CanNotReachTarget())
             return true;
-        for (CurrentSpellTypes type : {CURRENT_GENERIC_SPELL, CURRENT_AUTOREPEAT_SPELL})
-            if (Spell const* spell = m->GetCurrentSpell(type))
-                if (spell->m_targets.GetUnitTargetGUID() == c->GetGUID() && d <= kStuckCastYd)
-                    return true;
-        return false;
+        Unit* victim = c->GetVictim();
+        Player* p = victim ? victim->ToPlayer() : nullptr;
+        return p && p->IsInWorld() && p->GetMap() == c->GetMap() &&
+               DungeonLeadKernel::StandsOverVictim(c->GetExactDist2d(p->GetPositionX(), p->GetPositionY()), c->GetPositionZ() - p->GetPositionZ(),
+                                                   c->IsWithinMeleeRange(p));
     }
 
     StuckEnemySample SampleOf(Player* bot, Group* group, Creature* c)
@@ -92,7 +129,7 @@ namespace
         s.maxHealth = c->GetMaxHealth();
         s.attackable = bot->IsValidAttackTarget(c);
         s.evading = c->IsInEvadeMode();
-        s.unreachable = c->CanNotReachTarget();
+        s.unreachable = CutOffFromVictim(c) || NoWayTo(sDungeonRouteMgr.State(bot->GetGUID()), group, c);
         s.crowdControlled = CrowdControlled(c);
         s.immuneFlag = c->HasUnitFlag(UNIT_FLAG_IMMUNE_TO_PC) || c->HasUnitFlag(UNIT_FLAG_NON_ATTACKABLE);
         s.fleeing = RunningAway(c);
@@ -257,6 +294,22 @@ namespace
                                  payload);
     }
 
+    // The bot a unit fights can walk to it now: it is free to move, near, and a whole path leads there.
+    constexpr float kStepToMaxYd = 12.0f;
+    constexpr float kStepToMaxPathYd = 25.0f;
+    bool CanStepTo(Player* victim, Creature* c)
+    {
+        if (!victim || !victim->IsAlive() || victim->GetMap() != c->GetMap() || victim->GetVehicle() || victim->isMoving() ||
+            victim->HasUnitState(UNIT_STATE_ROOT | UNIT_STATE_STUNNED | UNIT_STATE_CONFUSED | UNIT_STATE_FLEEING) ||
+            victim->IsNonMeleeSpellCast(false, false, true) || DungeonLead::InJumpFlight(victim) ||
+            DungeonLead::AvoidingArea(victim) || !victim->IsWithinDistInMap(c, kStepToMaxYd) ||
+            victim->GetExactDist(c->GetPositionX(), c->GetPositionY(), c->GetPositionZ()) < 0.8f)
+            return false;
+        PathGenerator path(victim);
+        return path.CalculatePath(c->GetPositionX(), c->GetPositionY(), c->GetPositionZ()) &&
+               path.GetPathType() == PATHFIND_NORMAL && path.getPathLength() <= kStepToMaxPathYd;
+    }
+
     // The skull on it again (and as the plan's primary, so the next plan keeps it), our moon off it,
     // and the attack order the pull uses.
     void Retarget(PlayerbotAI* botAI, DungeonLeadState& st, Group* group, Creature* c)
@@ -269,6 +322,8 @@ namespace
                 group->SetTargetIcon(RtiTargetValue::moonIndex, bot->GetGUID(), ObjectGuid::Empty);
             st.ccGuid.Clear();
         }
+        if (st.targetThird == c->GetGUID())
+            st.targetThird.Clear();
         if (st.targetCc == c->GetGUID())
             st.targetCc.Clear();
         if (st.targetSecondary == c->GetGUID())
@@ -330,7 +385,7 @@ namespace
         e->x = c->GetPositionX();
         e->y = c->GetPositionY();
         e->z = c->GetPositionZ();
-        e->unreachableSeenTs = c->CanNotReachTarget() ? now : 0;
+        e->unreachableSeenTs = CutOffFromVictim(c) ? now : 0;
         e->lastHealth = c->GetHealth();
         Unit* victim = c->GetVictim();
         e->victimId = victim ? victim->GetGUID().GetRawValue() : 0;
@@ -344,6 +399,7 @@ namespace
         };
         release(RtiTargetValue::skullIndex, st.skullGuid);
         release(RtiTargetValue::crossIndex, st.crossGuid);
+        release(RtiTargetValue::squareIndex, st.squareGuid);
         release(RtiTargetValue::moonIndex, st.ccGuid);
         if (st.targetPrimary == c->GetGUID())
             st.targetPrimary.Clear();
@@ -429,7 +485,7 @@ namespace
             }
             if (!e.active)
                 continue;
-            if (c->CanNotReachTarget())
+            if (CutOffFromVictim(c))
                 e.unreachableSeenTs = now;
             StuckIgnoreFacts f;
             f.msIgnored = now - e.sinceTs;
@@ -499,6 +555,9 @@ bool DungeonStuckEnemy::Update(PlayerbotAI* botAI, DungeonLeadState& st, std::ve
                     unit.belongsToStep = req.belongsToStep;
                     Player* victimPlayer = c->GetVictim() ? c->GetVictim()->ToPlayer() : nullptr;
                     unit.victimIsRealPlayer = victimPlayer && !DungeonLead::IsBotActor(victimPlayer);
+                    // the path is asked for only when the unit is cut off from the bot it fights
+                    unit.victimCanStep = unit.sample.unreachable && victimPlayer && IsPartyMember(bot, victimPlayer) &&
+                                         !unit.victimIsRealPlayer && CanStepTo(victimPlayer, c);
                     StuckIgnoreEntry* e = FindStuckIgnore(st.stuckIgnored, unit.id);
                     unit.restores = e ? e->restores : 0;
                     in.units.push_back(unit);
@@ -544,6 +603,24 @@ bool DungeonStuckEnemy::Update(PlayerbotAI* botAI, DungeonLeadState& st, std::ve
                            .Num("ms_no_damage", d.msNoDamage)
                            .Done());
                 break;
+            case StuckAction::StepTo:
+            {
+                Player* victim = c->GetVictim() ? c->GetVictim()->ToPlayer() : nullptr;
+                if (!victim)
+                    break;
+                Report(botAI, c, "step_to", "attempt=" + std::to_string(d.attempt) + " victim=" + victim->GetName(),
+                       JsonLine()
+                           .Str("phase", "step_to")
+                           .Raw("unit", UnitJson(c))
+                           .Raw("from", UnitJson(victim))
+                           .Num("attempt", uint32_t(d.attempt))
+                           .Num("ms_no_damage", d.msNoDamage)
+                           .Num("ms_unreachable", d.msUnreachable)
+                           .Done());
+                victim->GetMotionMaster()->MovePoint(0, c->GetPositionX(), c->GetPositionY(), c->GetPositionZ(),
+                                                     FORCED_MOVEMENT_NONE, 0.0f, 0.0f, true, false);
+                break;
+            }
             case StuckAction::Quarantine:
             {
                 std::string const released = Quarantine(botAI, st, group, c, now);

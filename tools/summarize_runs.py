@@ -12,6 +12,9 @@ import csv
 import sys
 from collections import Counter, OrderedDict
 
+# failure reasons of a run the server ended (tools/run_replay/analyze_run.py: EXCLUDED_FAILURE_REASONS)
+EXCLUDED_REASONS = ("instance_reset", "setup_mismatch")
+
 
 def read(path):
     with open(path, newline="", encoding="utf-8", errors="replace") as f:
@@ -56,7 +59,8 @@ def main():
         print(f"run {run_id}  {dungeon}  {rows[0][0]} .. {rows[-1][0]}")
         if s:
             print(f"  result: {s[6]} {s[7]}/{s[8]}  skipped={s[9]} wipes={s[10]} "
-                  f"duration={int(s[11]) // 60000}m terminal={s[12]}")
+                  f"duration={int(s[11]) // 60000}m terminal={s[12]}"
+                  + ("  (ended by the server: not counted)" if s[8] in EXCLUDED_REASONS else ""))
         else:
             print(f"  result: (no run row) last state {last_state}")
         print(f"  cleared ({len(cleared)}): {', '.join(cleared)}")

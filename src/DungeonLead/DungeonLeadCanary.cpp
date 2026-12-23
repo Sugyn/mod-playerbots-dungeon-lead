@@ -11,6 +11,7 @@
 #include "DungeonLeadConfig.h"
 #include "DungeonLeadActions.h"
 #include "DungeonRouteMgr.h"
+#include "DungeonScan.h"
 #include "DungeonTestBotPool.h"
 
 #include "DBCStores.h"
@@ -255,7 +256,7 @@ void DungeonLead::QueueBotForLfg(PlayerbotAI* botAI, Player* bot, uint32 lfgId, 
 // enough to call once per TriggerTargetedTest()/RunTestParty() invocation, never per-tick. Exposed
 // (not file-local) so DungeonTestBotPool's RunTestParty() can respect the same
 // CanaryMaxConcurrent budget instead of keeping a second, divergent count.
-uint32 DungeonLead::ActiveCanaryCount()
+uint32 DungeonLead::ActiveCanaryCount(bool withQueueFills)
 {
     uint32 n = 0;
     for (ObjectGuid const& guid : sDungeonRouteMgr.GetActiveSessionGuids())
@@ -273,7 +274,7 @@ uint32 DungeonLead::ActiveCanaryCount()
                     ++n;
             }
     }
-    return n + DungeonLead::PendingTestPartyCount();  // a party still assembling holds its slot too
+    return n + DungeonLead::PendingTestPartyCount(withQueueFills);  // a party still assembling holds its slot too
 }
 
 std::string DungeonLead::TriggerTargetedTest(Player* master, uint32 lfgId, uint32 groups)
@@ -303,6 +304,8 @@ std::string DungeonLead::TriggerTargetedTest(Player* master, uint32 lfgId, uint3
     {
         if (!bot || !bot->IsInWorld() || !bot->IsAlive() || bot->GetGroup())
             continue;
+        if (DungeonLead::IsTestBotReserved(bot->GetGUID()) || DungeonLead::IsScanBot(bot->GetGUID()))
+            continue;  // a test pool bot that waits for a player's party (the solo queue fill), or the dungeon scan's bot
         if (DungeonLead::InFiveMan(bot))
             continue;  // already inside some dungeon - not idle
         if (sLFGMgr->GetState(bot->GetGUID()) != lfg::LFG_STATE_NONE)

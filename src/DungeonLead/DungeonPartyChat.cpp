@@ -13,6 +13,7 @@
 #include "DungeonLeadKernels.h"
 #include "DungeonPartyState.h"
 #include "DungeonRouteMgr.h"
+#include "DungeonRunBack.h"
 #include "DungeonSimPlayer.h"
 #include "DungeonTelemetryV2.h"
 #include "Group.h"
@@ -154,6 +155,17 @@ void DungeonLead::RunPartyChat()
             f.senderIsSessionPlayer = f.sessionHasPlayer && st.masterGuid == h.sender;
             f.senderAlive = sender->IsAlive();
             f.holdOn = st.playerRest.on;
+            f.buffHoldOn = st.buffUp.armed;
+            f.rezHoldOn = DungeonLead::RunBackAnyHeld(st);
+            // the party waits for a real player's mana (a healer's or a damage dealer's): `ready` ends that wait
+            bool manaWait = false;
+            if (h.word.kind == ChatWord::Ready)
+            {
+                Readiness const wait = EvaluateReadiness(DungeonPartyState::Evaluate(botAI).facts, DungeonPartyState::Policy(),
+                                                         ReadyPurpose::Walk);
+                manaWait = wait.byPlayer && (wait.status == ReadyStatus::LowHealerMana || wait.status == ReadyStatus::LowDpsMana);
+            }
+            f.manaWaitOn = manaWait;
             PlayerRestFacts own;
             own.usesMana = sender->GetMaxPower(POWER_MANA) > 0;
             own.manaPct = sender->GetPowerPct(POWER_MANA);
@@ -189,10 +201,31 @@ void DungeonLead::RunPartyChat()
             if (!accepted || why == ChatWhy::Recovered)
                 continue;  // nothing to wait for: no hold, no line
 
+            if (h.word.kind == ChatWord::Release)
+            {
+                // the dead bots that are held for a resurrection release (RunBackMembers reads the time of the word)
+                st.rezReleaseTs = now ? now : 1;
+                JsonLine rel;
+                rel.Str("phase", "release").Str("who", sender->GetName()).Str("state", ToString(st.state));
+                RecordChat(botAI, rel);
+                continue;
+            }
             if (h.word.kind == ChatWord::Ready)
             {
-                PlayerRestEnd const end = ReleasePlayerRest(st.playerRest);
-                EndRest(botAI, st, end, mana, own.sitting);
+                // "ready" ends the player's rest hold and the start hold for the party's buffs, whichever is on
+                BuffUpPlayerReady(st.buffUp);
+                if (manaWait)
+                {
+                    st.playerManaReady = true;
+                    JsonLine ok;
+                    ok.Str("phase", "mana_ready").Str("who", sender->GetName()).Num("mana_pct", mana).Str("state", ToString(st.state));
+                    RecordChat(botAI, ok);
+                }
+                if (st.playerRest.on)
+                {
+                    PlayerRestEnd const end = ReleasePlayerRest(st.playerRest);
+                    EndRest(botAI, st, end, mana, own.sitting);
+                }
                 continue;
             }
             StartPlayerRest(st.playerRest);
@@ -282,6 +315,66 @@ void DungeonLead::StepPartyChat(PlayerbotAI* botAI, DungeonLeadState& st, Dungeo
         .Num("mana_pct", party.facts.members[speaker].manaPct)
         .Str("state", ToString(st.state));
     RecordChat(botAI, line);
+}
+
+namespace
+{
+    // A bot in the water cannot sit down to drink, and the forms in which a druid cannot drink (the
+    // same ones the bots' own drink action refuses).
+    bool FormBlocksDrinking(Player* p)
+    {
+        if (p->IsInWater())
+            return true;
+        if (p->getClass() != CLASS_DRUID)
+            return false;
+        switch (p->GetShapeshiftForm())
+        {
+            case FORM_TRAVEL:
+            case FORM_AQUA:
+            case FORM_FLIGHT:
+            case FORM_FLIGHT_EPIC:
+            case FORM_BEAR:
+            case FORM_DIREBEAR:
+            case FORM_CAT:
+                return true;
+            default:
+                return false;
+        }
+    }
+}
+
+void DungeonLead::StepDrinkOrder(PlayerbotAI* botAI, DungeonLeadState& st, DungeonPartySnapshot const& party)
+{
+    using namespace DungeonLeadKernel;
+    Readiness const ready = EvaluateReadiness(party.facts, DungeonPartyState::Policy(), ReadyPurpose::Walk);
+    // a damage dealer bot that is held for its mana is told to drink (its wait ends by itself if it cannot)
+    if (ready.status != ReadyStatus::LowDpsMana)
+        return;
+    uint32 const clock = getMSTime();
+    uint32 const now = clock ? clock : 1;
+    float const dpsPct = DungeonPartyState::Policy().dpsManaPct;
+    for (size_t i = 0; i < party.facts.members.size() && i < party.members.size(); ++i)
+    {
+        Player* member = party.members[i];
+        if (!member)
+            continue;
+        auto const last = st.drinkOrderTs.find(member->GetGUID().GetRawValue());
+        bool const ever = last != st.drinkOrderTs.end();
+        uint32 const since = ever ? getMSTimeDiff(last->second, now) : 0;
+        if (!DpsDrinkOrderDue(ready.status, party.facts.members[i], FormBlocksDrinking(member), dpsPct, ever, since))
+            continue;
+        PlayerbotAI* memberAI = GET_PLAYERBOT_AI(member);
+        if (!memberAI || !memberAI->GetAiObjectContext())
+            continue;
+        st.drinkOrderTs[member->GetGUID().GetRawValue()] = now;
+        bool const accepted = memberAI->DoSpecificAction("drink", Event(), /*silent*/ true);
+        JsonLine line;
+        line.Str("who", member->GetName())
+            .Num("mana_pct", party.facts.members[i].manaPct)
+            .Bool("accepted", accepted)
+            .Str("state", ToString(st.state));
+        RecordEventV2(botAI, "drink_order", line.Done());
+    }
 }
 
 bool DungeonLead::SayInPartyChat(Player* speaker, std::string const& text)

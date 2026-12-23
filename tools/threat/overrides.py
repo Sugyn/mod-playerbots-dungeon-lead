@@ -12,9 +12,25 @@ planned around, the casts worth an interrupt, the units that go for the healer. 
 Entries are normal entries (a heroic entry shares the facts of its normal entry); the name column is checked
 against the database so a mistyped entry is an error. Keys:
 
-  unit:  prio=0..5  cc=<kind>[,<kind>]|none  interrupt=<spell id>[,...]  goes_for_healer=1  non_combat=1  weak=1
-  pack:  kill=<entry>[,<entry>...]  (first dies first)   cc=<entry>:<kind>[,<entry>:<kind>...]
+  unit:  prio=0..5  cc=<kind>[,<kind>]|none  interrupt=<spell id>[,...]  damage=<spell id>[,...]  goes_for_healer=1
+         non_combat=1  weak=1  kick=<spell id>[,...]|none
+  pack:  kill=<entry>[,<entry>...]  (first dies first)   cc=<entry>:<kind>[,<entry>:<kind>...]   min=<units>   holds=0..2
   boss:  interrupt=<spell id>[,...]   adds_first=<entry>[,...]   cc_adds=<entry>:<kind>[,...]
+
+`kick=` is the must-kick list of the unit: the casts that are worth an interrupt order, normally one spell per unit
+(a heal of others, a crowd control or mana burn cast on the party, a big area or single hit, a summon), the ids of either
+mode. `kick=none` says that nothing of the unit is ordered; a unit with no `kick` fact has no list (the module's own judgement
+of danger 3 casts decides for it). On a boss line the `interrupt=` list is the boss's kick list.
+
+`min=` and `holds=` on a pack line are the crowd control need of the pack: the plan applies to a group of at least `min`
+living units (the entries of a pack plan are a set, a count is not part of it), and the group gets at most `holds`
+crowd control holds (0 = none needed; without `holds` the number of units of the `cc=` list, at most 2). A group that no
+plan names a count for is judged by size alone: five or more strong units get two holds, fewer none.
+
+`damage=` names the casts of the unit that hit hard in play whatever their numbers say (measured: the completed casts of
+the spell are often shortly before a member's death): the spell is listed with the letter D, so that the interrupts judge
+it as a hit (damage) and not as a minor cast that is left alone while only one interrupt is ready. It changes no flag and
+no class of the unit; an `interrupt=` fact (dangerous) is the stronger one.
 
 WHEN AN OVERRIDE FACT AND THE DATABASE DISAGREE THE DATABASE WINS: a crowd control kind that does not work on the unit
 (creature type, immunity, boss) is dropped, prio 1 (healer) without a heal spell in the data is dropped, an
@@ -27,8 +43,8 @@ from pathlib import Path
 from .classify import CC_KINDS, CLASS_NAMES, WEAK_RANKS
 
 KIND_NAMES = [k for k, _ in CC_KINDS]
-UNIT_KEYS = {"prio", "cc", "interrupt", "goes_for_healer", "non_combat", "weak"}
-PACK_KEYS = {"kill", "cc"}
+UNIT_KEYS = {"prio", "cc", "interrupt", "damage", "goes_for_healer", "non_combat", "weak", "kick"}
+PACK_KEYS = {"kill", "cc", "min", "holds"}
 BOSS_KEYS = {"interrupt", "adds_first", "cc_adds"}
 
 
@@ -111,6 +127,15 @@ def parse_file(path):
                 item["cc"] = kinds(kv["cc"], where)
             if "interrupt" in kv:
                 item["interrupt"] = ints(kv["interrupt"], where)
+            if "damage" in kv:
+                item["damage"] = ints(kv["damage"], where)
+            if "kick" in kv:
+                if kv["kick"] == "none":
+                    item["kick"] = "none"
+                else:
+                    item["kick"] = ints(kv["kick"], where)
+                    if not item["kick"]:
+                        raise OverrideError(f"{where}: kick needs spell ids or 'none'")
             if "goes_for_healer" in kv:
                 item["goes_for_healer"] = kv["goes_for_healer"] == "1"
             if "non_combat" in kv:
@@ -122,6 +147,14 @@ def parse_file(path):
             kv = parse_kv(f[3], PACK_KEYS, where)
             item["kill"] = ints(kv.get("kill", ""), where)
             item["cc"] = entry_kinds(kv.get("cc", ""), where)
+            if "min" in kv and not kv["min"].isdigit():
+                raise OverrideError(f"{where}: min must be a number of units")
+            item["min"] = int(kv["min"]) if "min" in kv else 0
+            item["holds"] = -1
+            if "holds" in kv:
+                if kv["holds"] not in ("0", "1", "2"):
+                    raise OverrideError(f"{where}: holds must be 0, 1 or 2")
+                item["holds"] = int(kv["holds"])
             out["packs"].append(item)
         else:
             kv = parse_kv(f[3], BOSS_KEYS, where)
@@ -218,6 +251,18 @@ def apply(parsed_files, rows, sd=None):
                 ov["interrupt"] = item["interrupt"]
                 for sid in missing(e, item["interrupt"]):
                     conflicts.append(f"{item['where']}: interrupt spell {sid} is not a spell the data has for '{item['names'][0]}'")
+            if "kick" in item:
+                ov["kick"] = item["kick"]
+                if item["kick"] != "none":
+                    # a heroic id that the client data does not link to its normal id is in no row (the core patches
+                    # the link in its database): the id only has to be a spell
+                    for sid in missing(e, item["kick"]):
+                        if sd is None or sd.analyse(sid, 70) is None:
+                            conflicts.append(f"{item['where']}: kick spell {sid} is not a spell the data has for '{item['names'][0]}'")
+            if "damage" in item:
+                ov["damage"] = item["damage"]
+                for sid in missing(e, item["damage"]):
+                    conflicts.append(f"{item['where']}: damage spell {sid} is not a spell the data has for '{item['names'][0]}'")
         for item in pf["packs"]:
             cc = []
             for e, k in item["cc"]:
@@ -227,8 +272,10 @@ def apply(parsed_files, rows, sd=None):
                     cc.append((e, k))
                 else:
                     conflicts.append(f"{item['where']}: pack plan wants {k} on entry {e}, it does not work on this unit in the data: dropped")
+            holds = item["holds"] if item["holds"] >= 0 else (min(len(cc), 2) if cc else -1)
             packs.append({"kind": "pack", "map": pf["map"][0], "entries": sorted(item["entries"]), "kill": item["kill"],
-                          "cc": cc, "interrupt": [], "note": item["note"], "where": item["where"]})
+                          "cc": cc, "interrupt": [], "min_units": item["min"], "holds": holds, "note": item["note"],
+                          "where": item["where"]})
             for k in item["kill"]:
                 if k not in item["entries"]:
                     conflicts.append(f"{item['where']}: kill order names {k}, which is not in the pack")
@@ -249,5 +296,5 @@ def apply(parsed_files, rows, sd=None):
             # a plan serves both modes: it names the id of each
             both = sorted({v for sid in item["interrupt"] for v in variants(sid)})
             packs.append({"kind": "boss", "map": pf["map"][0], "entries": [e], "kill": item["adds_first"], "cc": cc,
-                          "interrupt": both, "note": item["note"], "where": item["where"]})
+                          "interrupt": both, "min_units": 0, "holds": -1, "note": item["note"], "where": item["where"]})
     return unit_ov, packs, conflicts

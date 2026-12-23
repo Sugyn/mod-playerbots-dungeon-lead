@@ -17,6 +17,8 @@
   --extra-entries FILE   entries that get a row though no spawn names them (script summons, swapped-in entries), and
                          entries that stay without one on purpose (default data/threat_extra_entries.tsv)
   --check                parse the override files and compare their names with the data, write nothing
+  --verify               build the three files in a temporary folder and compare them byte for byte with the
+                         committed ones (exit 1 on a difference), write nothing to the repository
   --conflicts FILE       where the override-versus-database conflicts are written
   --report               print the rows per priority class for every dungeon
 
@@ -26,6 +28,7 @@ import argparse
 import csv
 import json
 import sys
+import tempfile
 from collections import Counter, defaultdict
 from pathlib import Path
 
@@ -72,26 +75,29 @@ def read_encounter_bosses(path):
 
 def read_extra_entries(path):
     """({entry: {map ids}} of the entries that get a row although no spawn names them, {entry} that stay without a row
-    on purpose, {entry: name}, {entry} that are bosses) from the extra entries file; its fourth field is `row`, `boss`
-    (a row for a boss) or `none` (no row, on purpose: a pet of the player)."""
-    rows, none, names, bosses = {}, set(), {}, set()
+    on purpose, {entry: name}, {entry} that are bosses, {entry} that are not) from the extra entries file; its fourth
+    field is `row`, `boss` (a row for a boss), `none` (no row, on purpose: a pet of the player) or `notboss` (the
+    entry has a row anyway; a route row of the kind `event` names it, but it is no boss)."""
+    rows, none, names, bosses, notbosses = {}, set(), {}, set(), set()
     if not Path(path).exists():
-        return rows, none, names, bosses
+        return rows, none, names, bosses, notbosses
     for n, line in enumerate(Path(path).read_text(encoding="utf-8").splitlines(), 1):
         if not line.strip() or line.startswith("#") or line.startswith("map\t"):
             continue
         f = line.split("\t")
-        if len(f) < 5 or f[3] not in ("row", "boss", "none"):
-            raise SystemExit(f"{Path(path).name}:{n}: expected map, entry, name, row|boss|none, note")
+        if len(f) < 5 or f[3] not in ("row", "boss", "none", "notboss"):
+            raise SystemExit(f"{Path(path).name}:{n}: expected map, entry, name, row|boss|none|notboss, note")
         entry = int(f[1])
         names[entry] = f[2]
         if f[3] == "none":
             none.add(entry)
+        elif f[3] == "notboss":
+            notbosses.add(entry)
         else:
             rows.setdefault(entry, set()).add(int(f[0]))
             if f[3] == "boss":
                 bosses.add(entry)
-    return rows, none, names, bosses
+    return rows, none, names, bosses, notbosses
 
 
 def load_telemetry(args, heroic_lfgs):
@@ -108,7 +114,7 @@ def load_telemetry(args, heroic_lfgs):
 def build(args):
     maps, route_entries, heroic_lfgs, map_names, route_bosses = read_routes(args.routes)
     runner = Runner(args.mysql, args.cache)
-    extra_rows, extra_none, extra_names, extra_bosses = read_extra_entries(args.extra_entries)
+    extra_rows, extra_none, extra_names, extra_bosses, extra_notbosses = read_extra_entries(args.extra_entries)
     world = World(runner, maps, set(route_entries) | set(extra_rows), extra_rows)
     db_names = {int(e): n for e, n in runner.rows(
         "SELECT entry, name FROM creature_template WHERE entry IN (%s)" % ",".join(map(str, sorted(extra_names or [0]))))}
@@ -124,7 +130,7 @@ def build(args):
         print("warning: SpellRange.dbc is not in the dbc folder: a silence is then never counted as control from range",
               file=sys.stderr)
     tree = ScriptTree(args.core_scripts) if args.core_scripts else None
-    bosses = read_encounter_bosses(args.encounters) | route_bosses | extra_bosses
+    bosses = (read_encounter_bosses(args.encounters) | route_bosses | extra_bosses) - extra_notbosses
     tele = load_telemetry(args, heroic_lfgs)
     rows = table.build_table(world, sd, tree, bosses, tele)
     for _ in range(3):
@@ -159,6 +165,11 @@ def report(records, map_names):
         print(f"{map_names.get(m, m):32s} {mode:7s} " + ", ".join(f"{k}={v}" for k, v in sorted(c.items())))
 
 
+def differing(pairs):
+    """The names of the files of `pairs` (built path, committed path) whose bytes differ or that are missing."""
+    return [Path(b).name for b, c in pairs if not Path(c).exists() or Path(b).read_bytes() != Path(c).read_bytes()]
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--mysql")
@@ -176,6 +187,7 @@ def main():
     ap.add_argument("--extra-entries", default=str(ROOT / "data" / "threat_extra_entries.tsv"))
     ap.add_argument("--conflicts")
     ap.add_argument("--check", action="store_true")
+    ap.add_argument("--verify", action="store_true")
     ap.add_argument("--report", action="store_true")
     args = ap.parse_args()
     records, packs, conflicts, map_names = build(args)
@@ -190,6 +202,18 @@ def main():
         report(records, map_names)
     if args.check:
         print(f"{len(records)} rows, {len(packs)} packs, {len(conflicts)} conflicts; nothing written")
+        return
+    if args.verify:
+        with tempfile.TemporaryDirectory() as tmp:
+            built = [Path(tmp) / Path(p).name for p in (args.out_tsv, args.out_packs, args.out_sql)]
+            emit.write_tsv(built[0], records)
+            emit.write_packs_tsv(built[1], packs)
+            emit.write_sql(built[2], records, packs)
+            bad = differing(zip(built, (args.out_tsv, args.out_packs, args.out_sql)))
+        print(f"{len(records)} rows, {len(packs)} packs, {len(conflicts)} conflicts; "
+              + ("the committed files are what the generator writes" if not bad else "differ: " + ", ".join(bad)))
+        if bad:
+            sys.exit(1)
         return
     emit.write_tsv(args.out_tsv, records)
     emit.write_packs_tsv(args.out_packs, packs)

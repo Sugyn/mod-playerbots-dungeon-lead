@@ -18,6 +18,9 @@
 #include "Map.h"
 #include "Player.h"
 #include "Playerbots.h"
+#include "Spell.h"
+#include "SpellAuras.h"
+#include "SpellInfo.h"
 #include "Timer.h"
 
 #include <algorithm>
@@ -109,13 +112,97 @@ void DungeonLeadBrain::TransitionTo(PlayerbotAI* botAI, DungeonLeadState& st, Le
                                  .Done());
 }
 
+namespace
+{
+    // Whether a member of the party cast a friendly buff since the last pass (the hold at the start of a run):
+    //  - a member casts a beneficial spell that is no heal, or
+    //  - the set of beneficial auras that a party member put on a party member changed (a buff landed or ran out), or
+    //  - one of them is fresh (applied or renewed within kFreshMs).
+    // Food and drink, auras without an end and passives are no buffs. The first pass only learns the set.
+    constexpr int32 kFreshMs = 1500;
+
+    bool BuffActivity(DungeonLeadState& st, DungeonPartySnapshot const& party)
+    {
+        std::vector<ObjectGuid> guids;
+        for (size_t i = 0; i < party.members.size(); ++i)
+            if (party.members[i])
+                guids.push_back(party.members[i]->GetGUID());
+
+        bool activity = false;
+        uint32 sig = 0;
+        for (size_t i = 0; i < party.members.size(); ++i)
+        {
+            Player* member = party.members[i];
+            if (!member || i >= party.facts.members.size() || !party.facts.members[i].alive ||
+                !party.facts.members[i].sameMap || !member->IsInWorld())
+                continue;
+            if (Spell* cast = member->GetCurrentSpell(CURRENT_GENERIC_SPELL))
+            {
+                SpellInfo const* info = cast->GetSpellInfo();
+                if (info && info->IsPositive() && !info->HasEffect(SPELL_EFFECT_HEAL) &&
+                    !info->HasEffect(SPELL_EFFECT_HEAL_MAX_HEALTH))
+                    activity = true;
+            }
+            for (auto const& entry : member->GetAppliedAuras())
+            {
+                AuraApplication const* app = entry.second;
+                Aura const* aura = app ? app->GetBase() : nullptr;
+                if (!aura || !app->IsPositive() || aura->IsPermanent() || aura->GetCasterGUID().IsEmpty())
+                    continue;
+                SpellInfo const* info = aura->GetSpellInfo();
+                if (!info || info->IsPassive() || info->HasAura(SPELL_AURA_MOD_REGEN) ||
+                    info->HasAura(SPELL_AURA_MOD_POWER_REGEN))
+                    continue;
+                if (std::find(guids.begin(), guids.end(), aura->GetCasterGUID()) == guids.end())
+                    continue;
+                sig += (entry.first * 2654435761u) ^ uint32(aura->GetCasterGUID().GetCounter() * 40503u) ^
+                       uint32(member->GetGUID().GetCounter() * 9973u);
+                if (aura->GetMaxDuration() > 0 && aura->GetMaxDuration() - aura->GetDuration() < kFreshMs)
+                    activity = true;
+            }
+        }
+        if (st.buffUpAuraSigSeen && sig != st.buffUpAuraSig)
+            activity = true;
+        st.buffUpAuraSig = sig;
+        st.buffUpAuraSigSeen = true;
+        return activity;
+    }
+
+    // The hold for a member that bleeds out, under the configured bounds (DungeonLeadKernel::BleedHoldEnabled).
+    bool BleedHoldOn(DungeonLeadState const& st, DungeonPartySnapshot const& party)
+    {
+        return DungeonLeadKernel::BleedHoldEnabled(sDungeonLeadConfig.dungeonLeadHeroicRestSeconds * IN_MILLISECONDS,
+                                                   sDungeonLeadConfig.dungeonLeadHeroicRestBleedSeconds * IN_MILLISECONDS,
+                                                   float(sDungeonLeadConfig.dungeonLeadHeroicRestHealthPct)) &&
+               DungeonLeadKernel::BleedRestHold(party.facts, st.restBleed);
+    }
+}
+
+void DungeonLeadBrain::ArmBuffUp(PlayerbotAI* botAI, DungeonLeadState& st)
+{
+    st.buffUp = DungeonLeadKernel::BuffUpHold{};
+    st.buffUpStepTs = 0;
+    st.buffUpAuraSig = 0;
+    st.buffUpAuraSigSeen = false;
+    // Bots alone (a test run, a validation campaign, an unattended canary) have no one to wait for: no hold, the
+    // same timing as without the setting.
+    Player* master = botAI->GetMaster();
+    bool const masterIsPlayer = master && master != botAI->GetBot() && !DungeonLead::IsBotActor(master);
+    if (DungeonLeadKernel::BuffUpApplies(sDungeonLeadConfig.dungeonLeadStartBuffSeconds, st.testMode,
+                                         !st.campaignId.empty(), st.origin == DungeonLeadSessionOrigin::AutoCanary,
+                                         masterIsPlayer))
+        DungeonLeadKernel::ArmBuffUp(st.buffUp);
+}
+
 uint32_t DungeonLeadBrain::PostCombatPause(Player* bot, DungeonLeadState const& st, DungeonPartySnapshot const& party)
 {
     bool const heroicMap = bot->GetMap() && bot->GetMap()->IsHeroic();
     bool const needsRest = heroicMap && st.state == LeadState::PostCombat &&
                            DungeonLeadKernel::NeedsRest(party.facts, float(sDungeonLeadConfig.dungeonLeadHeroicRestHealthPct));
     return DungeonLeadKernel::PostCombatPauseMs(sDungeonLeadConfig.dungeonLeadPostCombatMinSeconds * IN_MILLISECONDS, heroicMap,
-                                                needsRest, sDungeonLeadConfig.dungeonLeadHeroicRestSeconds * IN_MILLISECONDS);
+                                                needsRest, sDungeonLeadConfig.dungeonLeadHeroicRestSeconds * IN_MILLISECONDS,
+                                                BleedHoldOn(st, party),
+                                                sDungeonLeadConfig.dungeonLeadHeroicRestBleedSeconds * IN_MILLISECONDS);
 }
 
 bool DungeonLeadBrain::Update(PlayerbotAI* botAI, DungeonPartySnapshot const& party)
@@ -138,9 +225,17 @@ bool DungeonLeadBrain::Update(PlayerbotAI* botAI, DungeonPartySnapshot const& pa
     // healed stands below the rest health (DungeonLeadKernel::PostCombatPauseMs).
     uint32 const baseMs = sDungeonLeadConfig.dungeonLeadPostCombatMinSeconds * IN_MILLISECONDS;
     f.postCombatMinMs = PostCombatPause(bot, st, party);
+    bool const heroicMapNow = bot->GetMap() && bot->GetMap()->IsHeroic();
     bool const resting = DungeonLeadKernel::PartyRests(st.state == LeadState::PostCombat, f.msInState, baseMs, f.postCombatMinMs);
+    st.restBleed = heroicMapNow && st.state == LeadState::PostCombat &&
+                   BleedHoldOn(st, party);
+    if (st.restBleed)
+        st.restBleedSeen = true;
     if (st.state != LeadState::PostCombat)
+    {
         st.restHeldSince = 0;
+        st.restBleedSeen = false;
+    }
     else if (resting && f.msInState >= baseMs && !st.restHeldSince)
     {
         // the pause goes beyond the one every fight gets: how hurt the party was when that began
@@ -154,6 +249,55 @@ bool DungeonLeadBrain::Update(PlayerbotAI* botAI, DungeonPartySnapshot const& pa
     f.bossEngaged = st.bossEngaged;
     f.pulling = st.pullState == DungeonLeadKernel::PullState::Initiating ||
                 st.pullState == DungeonLeadKernel::PullState::Establishing;
+
+    // The hold for the party's buffs (DungeonLeadKernel::BuffUpHold): it runs while the party is ready for the walk
+    // and ends on quiet, on its bound, on the player's "ready" or when something else takes the party.
+    std::string buffUpDetail;
+    if (st.buffUp.armed)
+    {
+        uint32 const clock = getMSTime();
+        uint32 const now = clock ? clock : 1;
+        uint32 const dt = st.buffUpStepTs ? getMSTimeDiff(st.buffUpStepTs, now) : 0;
+        st.buffUpStepTs = now;
+        bool const wasRunning = st.buffUp.running;
+        bool const buffSeen = BuffActivity(st, party);
+        bool const interrupted = f.anyInCombat || !f.leaderAlive || f.pulling || f.preparingPull || f.recovering ||
+                                 f.routeComplete;
+        uint32 const maxMs = sDungeonLeadConfig.dungeonLeadStartBuffSeconds * IN_MILLISECONDS;
+        DungeonLeadKernel::BuffUpEnd const end =
+            DungeonLeadKernel::StepBuffUp(st.buffUp, f.walkReady, buffSeen, interrupted, dt, maxMs);
+        if (!wasRunning && st.buffUp.running)
+        {
+            LOG_INFO("playerbots.dungeonlead", "[DungeonLead] {} buff-up hold begins (run={}, at most {} s)", bot->GetName(),
+                     st.runId, sDungeonLeadConfig.dungeonLeadStartBuffSeconds);
+            DungeonLead::RecordEventV2(botAI, "buff_up",
+                                       DungeonLeadKernel::JsonLine()
+                                           .Str("phase", "start")
+                                           .Num("max_ms", maxMs)
+                                           .Num("wipes", uint32_t(st.wipeCount))
+                                           .Done());
+            if (st.origin != DungeonLeadSessionOrigin::AutoCanary)
+                botAI->TellMaster(sDungeonLeadConfig.dungeonLeadPartyChat ? "Dungeon lead: buffing up first - say ready to go on"
+                                                                       : "Dungeon lead: buffing up first");
+        }
+        if (end != DungeonLeadKernel::BuffUpEnd::None)
+        {
+            DungeonLead::RecordEventV2(botAI, "buff_up",
+                                       DungeonLeadKernel::JsonLine()
+                                           .Str("phase", "end")
+                                           .Str("why", DungeonLeadKernel::ToString(end))
+                                           .Num("held_ms", st.buffUp.heldMs)
+                                           .Num("quiet_ms", st.buffUp.quietMs)
+                                           .Num("buff_passes", st.buffUp.buffs)
+                                           .Num("max_ms", maxMs)
+                                           .Num("wipes", uint32_t(st.wipeCount))
+                                           .Done());
+            buffUpDetail = std::string("buff_up=") + DungeonLeadKernel::ToString(end) +
+                           " held_ms=" + std::to_string(st.buffUp.heldMs);
+            f.buffHoldEnded = true;
+        }
+        f.buffHold = st.buffUp.armed;
+    }
 
     // An approach hold (a member cut off from the leader near an enemy, DungeonLeadKernel::
     // ApproachOffender) is reported once, from whatever state it began in: who, and how far.
@@ -196,8 +340,10 @@ bool DungeonLeadBrain::Update(PlayerbotAI* botAI, DungeonPartySnapshot const& pa
                 .Num("lowest_health_pct", uint32_t(DungeonLeadKernel::LowestRestHealthPct(party.facts)))
                 .Num("start_health_pct", uint32_t(st.restStartHealthPct))
                 .Num("limit_pct", uint32_t(limit))
+                .Bool("bleed", st.restBleedSeen)
                 .Done());
         st.restHeldSince = 0;
+        st.restBleedSeen = false;
     }
     if (t.next != st.state)
     {
@@ -221,6 +367,7 @@ bool DungeonLeadBrain::Update(PlayerbotAI* botAI, DungeonPartySnapshot const& pa
             DungeonLead::RecordEvent(botAI, "wipe_recovered", "wipe #" + std::to_string(st.wipeCount),
                                      DungeonLeadKernel::JsonLine().Num("wipe", uint32_t(st.wipeCount)).Done());
             DungeonLead::RestoreCheckpoint(botAI, st);
+            ArmBuffUp(botAI, st);  // all are up again: the same short hold for the buffs before walking on
         }
         // every fight gets its own anchor, and keeps it: leaving and re-entering Combat inside one
         // fight (a tick without a combat flag) does not move it
@@ -354,6 +501,8 @@ bool DungeonLeadBrain::Update(PlayerbotAI* botAI, DungeonPartySnapshot const& pa
             DungeonLead::RecordEvent(botAI, "post_combat_decision",
                                      std::string(DungeonLeadKernel::ToString(t.next)) + " " + detail);
         }
+        if (!buffUpDetail.empty())
+            detail += (detail.empty() ? "" : " ") + buffUpDetail;
         if (st.state == LeadState::Travelling)
             st.walkLeftTs = getMSTime();  // the walk's stuck clock stops here
         TransitionTo(botAI, st, t.next, t.reason, detail);

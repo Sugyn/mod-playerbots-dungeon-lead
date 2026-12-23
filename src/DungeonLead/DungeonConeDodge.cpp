@@ -9,6 +9,8 @@
 // A named boss cast's frontal cone (DungeonLeadKernels.h, "A boss's cast frontal cone"). The cast is read
 // from the creature in the bot's own AI tick (a map thread, the map the boss is on); what leaves the tick
 // is a record per member and cast under a lock, written to the telemetry by the world thread.
+// A ground hazard (DungeonLeadKernels.h, "A hazard on the ground") is read in the same tick, from a short list
+// of the hazard creatures a creature hook keeps; its record is one per creature, under its own lock.
 
 #include "DungeonConeDodge.h"
 
@@ -16,6 +18,7 @@
 #include "DungeonLeadActions.h"
 #include "DungeonLeadConfig.h"
 #include "DungeonRouteMgr.h"
+#include "DungeonSpotCheck.h"
 #include "DungeonTelemetryV2.h"
 #include "GenericSpellActions.h"
 #include "Group.h"
@@ -30,6 +33,7 @@
 #include "Spell.h"
 #include "SpellInfo.h"
 #include "SpellMgr.h"
+#include "TemporarySummon.h"
 #include "Timer.h"
 
 #include <algorithm>
@@ -47,6 +51,8 @@ namespace
     constexpr uint32 kReadTtlMs = 100;
     // The point id of the dodge's walk (MotionMaster::MovePoint).
     constexpr uint32 kDodgePointId = 0xD0D6E;
+    // A walk out of an area counts as pending for this long after it was ordered (AvoidingArea).
+    constexpr uint32 kAvoidWalkLiveMs = 3000;
     // A cast no bot has been seen in for this long is closed out by the world thread.
     constexpr uint32 kStaleMs = 12000;
     constexpr size_t kMaxPending = 512;
@@ -115,6 +121,66 @@ namespace
     // One reader per bot (see ConeReaderFor); the map's nodes do not move.
     std::mutex g_readersMtx;
     std::unordered_map<uint64, DungeonLead::ConeCastReader> g_readers;
+
+    // One hazard creature on the ground: from its entering the world to its leaving it. The telemetry
+    // fields are filled by the members' ticks, from the first sight of a bot of a session.
+    struct HazardRec
+    {
+        struct Slot
+        {
+            uint64 guid = 0;
+            uint32 lastMs = 0;       // the last sight of the member inside the damage radius
+            bool wasInside = false;
+            bool counted = false;
+        };
+        uint64 guid = 0;
+        uint32 entry = 0;
+        uint32 mapId = 0;
+        uint32 instanceId = 0;
+        uint32 spawnMs = 0;
+        float spawnX = 0.0f, spawnY = 0.0f;   // where it entered the world
+        uint32 lifeMs = 0;           // set when it leaves the world
+        bool seen = false;           // a bot of a session has read it
+        uint32 firstMs = 0;
+        uint64 leaderGuid = 0;
+        uint32 fightId = 0;
+        std::string name, bossName;
+        float damageYd = 0.0f;
+        bool arrived = false;        // it has been seen standing: any move after that is its way back
+        int32 arrivedMs = -1;        // from the first sight to the first sight standing
+        bool destKnown = false;
+        float destX = 0.0f, destY = 0.0f;
+        bool targetChosen = false;
+        uint64 targetGuid = 0;
+        std::string target, targetRole;
+        bool targetInStart = false;
+        int32 targetLeftMs = -1;     // from the first sight to the first sight of the target outside the zone
+        uint8 insideAtFirst = 0;
+        uint8 touched = 0;           // members seen inside the damage radius while it stood
+        uint32 insideMs = 0;         // member-time seen inside the damage radius while it stood
+        uint8 walks = 0;
+        uint8 noSpot = 0;
+        Slot slots[6];
+    };
+
+    // A member's walks for the hazard it is leaving (ConeGivenUp's counts).
+    struct HazardWalk
+    {
+        uint64 hazardGuid = 0;
+        uint8 moves = 0;
+        uint8 failedSearches = 0;
+        uint32 lastMoveMs = 0;
+    };
+
+    std::mutex g_hazMtx;
+    std::unordered_map<uint64, HazardRec> g_hazards;        // by creature guid
+    std::unordered_map<uint64, HazardWalk> g_hazardWalks;   // by member guid
+    std::vector<HazardRec> g_hazardPending;
+    std::atomic<uint32> g_hazOpen{0};                       // g_hazards.size(), readable without the lock
+    std::atomic<uint32> g_walksOpen{0};                     // g_hazardWalks.size(), readable without the lock
+    std::atomic<bool> g_hazardsFullLogged{false};
+    constexpr size_t kMaxHazards = 8;
+    constexpr uint32 kHazardOutboundMaxMs = 6000;   // the way out is 70 yd at most, at about 20 yd/s
 
     void ClosePending(Dodge const& d)
     {
@@ -225,6 +291,217 @@ namespace
         g_open.store(uint32(g_dodges.size()), std::memory_order_relaxed);
     }
 
+    HazardRec::Slot& SlotFor(HazardRec& r, uint64 member)
+    {
+        for (HazardRec::Slot& s : r.slots)
+            if (s.guid == member)
+                return s;
+        for (HazardRec::Slot& s : r.slots)
+            if (!s.guid)
+            {
+                s.guid = member;
+                return s;
+            }
+        return r.slots[5];   // a party has five members: never reached
+    }
+
+    // The first sight of a hazard creature by a bot of a session: whose fight it belongs to, and who it is
+    // thrown at, which is the member nearest to the place it runs to (the group's members are read once).
+    void OpenHazardRec(HazardRec& r, Player* bot, Creature* c, Creature* boss, float damageYd, bool outbound,
+                       DungeonLeadKernel::HazardCircle const& zone, uint32 now)
+    {
+        r.seen = true;
+        r.firstMs = now;
+        r.damageYd = damageYd;
+        r.name = c->GetName();
+        r.bossName = boss ? boss->GetName() : "";
+        Group* group = bot->GetGroup();
+        r.leaderGuid = group ? group->GetLeaderGUID().GetRawValue() : 0;
+        r.fightId = group ? FightIdOf(group->GetLeaderGUID()) : 0;
+        r.targetChosen = true;
+        if (!group)
+            return;
+        float best = 3.0f;
+        Player* target = nullptr;
+        for (Group::MemberSlot const& slot : group->GetMemberSlots())
+        {
+            Player* member = ObjectAccessor::FindPlayer(slot.guid);
+            if (!member || !member->IsInWorld() || member->GetMap() != bot->GetMap() || !member->IsAlive())
+                continue;
+            float const d = std::hypot(member->GetPositionX() - zone.x, member->GetPositionY() - zone.y);
+            if (d < zone.r && r.insideAtFirst < 255)
+                ++r.insideAtFirst;
+            if (outbound && d < best)   // seen already standing: the member it was thrown at is not known
+            {
+                best = d;
+                target = member;
+            }
+        }
+        if (!target)
+            return;
+        r.targetGuid = target->GetGUID().GetRawValue();
+        r.target = target->GetName();
+        r.targetRole = RoleOf(target);
+        r.targetInStart = best < zone.r;
+        if (!r.targetInStart)
+            r.targetLeftMs = 0;
+    }
+
+    // The hazards on the bot's map, as the zones to leave this tick (see DungeonLeadKernel::HazardField): the place
+    // a creature runs to while it is on its way, its own place once it stands, and the boss it came from.
+    void ReadHazards(Player* bot, Map* map, DungeonLead::ConeCast& out)
+    {
+        if (!g_hazOpen.load(std::memory_order_relaxed))
+            return;
+        uint32 const now = getMSTime();
+        std::lock_guard<std::mutex> lock(g_hazMtx);
+        for (auto& entry : g_hazards)
+        {
+            HazardRec& r = entry.second;
+            if (r.mapId != map->GetId() || r.instanceId != map->GetInstanceId() ||
+                getMSTimeDiff(r.spawnMs, now) > DungeonLeadKernel::kHazardMaxLifeMs)
+                continue;
+            Creature* c = ObjectAccessor::GetCreature(*bot, ObjectGuid(entry.first));
+            DungeonLeadKernel::HazardCreature const* def = DungeonLeadKernel::FindHazardCreature(r.mapId, r.entry);
+            if (!c || !def || !c->IsInWorld() || !c->IsAlive())
+                continue;
+            float const radiusYd = def->RadiusYd(map->IsHeroic());
+            TempSummon* summon = c->ToTempSummon();
+            Creature* boss = summon && summon->GetSummonerGUID() ? ObjectAccessor::GetCreature(*c, summon->GetSummonerGUID()) : nullptr;
+            bool const moving = !c->movespline->Finalized();
+            // it has stood and moves again: its way back to the boss, which is no zone (the boss's own area would
+            // become one, and the party would be pulled off the boss for it)
+            if (moving && r.arrived)
+                continue;
+            // never seen standing, and moving for longer than its way out takes: it is on its way back
+            if (moving && !r.arrived && getMSTimeDiff(r.spawnMs, now) > kHazardOutboundMaxMs)
+                continue;
+            if (!moving && !r.arrived)
+            {
+                r.arrived = true;
+                r.arrivedMs = r.seen ? int32(getMSTimeDiff(r.firstMs, now)) : 0;
+            }
+            bool const outbound = moving && !r.arrived;
+            float cx = c->GetPositionX(), cy = c->GetPositionY();
+            if (outbound)
+            {
+                if (!r.destKnown)
+                {
+                    G3D::Vector3 const dest = c->movespline->FinalDestination();
+                    r.destX = dest.x;
+                    r.destY = dest.y;
+                    r.destKnown = true;
+                }
+                cx = r.destX;
+                cy = r.destY;
+            }
+            DungeonLeadKernel::HazardCircle const zone = DungeonLeadKernel::MakeHazardCircle(cx, cy, radiusYd);
+            if (!r.seen)
+                OpenHazardRec(r, bot, c, boss, radiusYd, outbound, zone, now);
+            if (!out.hazardOn)
+            {
+                out.hazardOn = true;
+                out.hazardGuid = entry.first;
+                out.hazardOutbound = outbound;
+                out.hazardX = cx;
+                out.hazardY = cy;
+                out.hazardDamageYd = radiusYd;
+            }
+            DungeonLeadKernel::AddHazardCircle(out.hazard, zone);
+            if (outbound && !out.hazard.hasPath)
+            {
+                // its way out: the spots on it are tried last
+                out.hazard.hasPath = true;
+                out.hazard.pathX0 = r.spawnX;
+                out.hazard.pathY0 = r.spawnY;
+                out.hazard.pathX1 = cx;
+                out.hazard.pathY1 = cy;
+                out.hazard.pathR = zone.r;
+            }
+            if (boss && !out.hazard.bossKnown)
+            {
+                out.hazard.bossKnown = true;
+                out.hazard.bossX = boss->GetPositionX();
+                out.hazard.bossY = boss->GetPositionY();
+                out.bossMeleeYd = boss->GetMeleeRange(bot);
+            }
+        }
+    }
+
+    // The member's sight of the hazard it reads: whether the member the creature was thrown at has left the zone, and
+    // how long members stood inside the damage radius while the creature stood.
+    void ObserveHazard(Player* bot, DungeonLead::ConeCast const& c)
+    {
+        uint32 const now = getMSTime();
+        uint64 const key = bot->GetGUID().GetRawValue();
+        float const px = bot->GetPositionX(), py = bot->GetPositionY();
+        std::lock_guard<std::mutex> lock(g_hazMtx);
+        auto const it = g_hazards.find(c.hazardGuid);
+        if (it == g_hazards.end())
+            return;
+        HazardRec& r = it->second;
+        if (r.targetGuid == key && r.targetLeftMs < 0 && !DungeonLeadKernel::InHazardField(c.hazard, px, py))
+            r.targetLeftMs = int32(getMSTimeDiff(r.firstMs, now));
+        if (c.hazardOutbound)
+            return;
+        HazardRec::Slot& slot = SlotFor(r, key);
+        if (DungeonLeadKernel::InHazardDamage(c.hazardX, c.hazardY, c.hazardDamageYd, px, py))
+        {
+            if (slot.wasInside)
+                r.insideMs += DungeonLeadKernel::HazardExposureMs(getMSTimeDiff(slot.lastMs, now));
+            if (!slot.counted)
+            {
+                slot.counted = true;
+                if (r.touched < 255)
+                    ++r.touched;
+            }
+            slot.wasInside = true;
+            slot.lastMs = now;
+        }
+        else
+            slot.wasInside = false;
+    }
+
+    // The member's walk record for this hazard (a new one when the hazard is another). Caller holds g_hazMtx.
+    HazardWalk& WalkFor(uint64 member, uint64 hazardGuid)
+    {
+        HazardWalk& w = g_hazardWalks[member];
+        g_walksOpen.store(uint32(g_hazardWalks.size()), std::memory_order_relaxed);
+        if (w.hazardGuid != hazardGuid)
+        {
+            w = HazardWalk();
+            w.hazardGuid = hazardGuid;
+        }
+        return w;
+    }
+
+    // No hazard on the ground any more: the member's walk records go.
+    void ClearHazardWalk(Player* bot)
+    {
+        if (!g_walksOpen.load(std::memory_order_relaxed))
+            return;
+        std::lock_guard<std::mutex> lock(g_hazMtx);
+        g_hazardWalks.erase(bot->GetGUID().GetRawValue());
+        g_walksOpen.store(uint32(g_hazardWalks.size()), std::memory_order_relaxed);
+    }
+
+    DungeonLeadKernel::HazardFacts HazardFactsFor(Player* bot, DungeonLead::ConeCast const& c)
+    {
+        DungeonLeadKernel::HazardFacts f;
+        f.applies = c.hazardOn;
+        f.alive = bot->IsAlive();
+        f.canMove = CanWalk(bot);
+        f.edgeDist = DungeonLeadKernel::HazardEdgeDistance(c.hazard, bot->GetPositionX(), bot->GetPositionY());
+        f.inside = f.edgeDist < 0.0f;
+        std::lock_guard<std::mutex> lock(g_hazMtx);
+        auto const it = g_hazardWalks.find(bot->GetGUID().GetRawValue());
+        f.givenUp = it != g_hazardWalks.end() && it->second.hazardGuid == c.hazardGuid &&
+                    DungeonLeadKernel::ConeGivenUp(it->second.moves,
+                                                   it->second.moves ? getMSTimeDiff(it->second.lastMoveMs, getMSTime()) : 0,
+                                                   it->second.failedSearches, bot->isMoving());
+        return f;
+    }
+
     // The ground under a spot, or INVALID_HEIGHT.
     float GroundAt(Player* bot, float x, float y)
     {
@@ -326,11 +603,14 @@ DungeonLead::ConeCast const& DungeonLead::ConeCastReader::Get(PlayerbotAI* botAI
     if (mode == DungeonLeadKernel::kConeDodgeOff || !bot || !bot->IsAlive() || !bot->IsInCombat())
         return m_cast;
     Map* map = bot->GetMap();
-    if (!map || !DungeonLeadKernel::ConeMapHasNamedCast(map->GetId()))
+    if (!map || !(DungeonLeadKernel::ConeMapHasNamedCast(map->GetId()) || DungeonLeadKernel::HazardMapHas(map->GetId())))
         return m_cast;
     // never for a real player's character or a simulated player
     if (!DungeonLead::IsBotActor(bot) || !InSession(bot))
         return m_cast;
+
+    // the ground hazards of the map (none, and no lock taken, unless one is on the ground)
+    ReadHazards(bot, map, m_cast);
 
     // the caster is among the units the bot, or else someone of its group, is in combat with
     Spell* spell = nullptr;
@@ -384,42 +664,100 @@ bool DungeonLeadConeDodgeAction::isUseful()
     Player* bot = botAI->GetBot();
     DungeonLead::ConeCast const& cast = Reader().Get(botAI);
     if (!cast.applies)
-    {
         CloseIfOpen(bot);
+    if (!cast.hazardOn)
+        ClearHazardWalk(bot);
+    if (!cast.applies && !cast.hazardOn)
         return false;
+    DungeonLeadKernel::ConeAct coneAct = DungeonLeadKernel::ConeAct::None;
+    if (cast.applies)
+    {
+        DungeonLeadKernel::ConeFacts facts = FactsFor(bot, cast);
+        Observe(bot, cast, facts);
+        facts.givenUp = FactsFor(bot, cast).givenUp;
+        bool const channelling = bot->GetCurrentSpell(CURRENT_CHANNELED_SPELL) != nullptr;
+        coneAct = DungeonLeadKernel::DecideConeAct(facts, channelling);
     }
-    DungeonLeadKernel::ConeFacts facts = FactsFor(bot, cast);
-    Observe(bot, cast, facts);
-    facts.givenUp = FactsFor(bot, cast).givenUp;
-    bool const channelling = bot->GetCurrentSpell(CURRENT_CHANNELED_SPELL) != nullptr;
-    if (DungeonLeadKernel::DecideConeAct(facts, channelling) == DungeonLeadKernel::ConeAct::None)
+    DungeonLeadKernel::HazardStep hazardStep = DungeonLeadKernel::HazardStep::Nothing;
+    if (cast.hazardOn)
+    {
+        ObserveHazard(bot, cast);
+        hazardStep = DungeonLeadKernel::DecideHazardStep(HazardFactsFor(bot, cast));
+    }
+    bool const coneLeave = coneAct != DungeonLeadKernel::ConeAct::None;
+    bool const hazardLeave = hazardStep == DungeonLeadKernel::HazardStep::Leave;
+    if (!coneLeave && !hazardLeave)
         return false;
     // a walk that was ordered a moment ago is on its way
     uint32 const now = getMSTime();
-    std::lock_guard<std::mutex> lock(g_dodgeMtx);
-    auto const it = g_dodges.find(bot->GetGUID().GetRawValue());
-    if (it == g_dodges.end())
-        return true;
-    Dodge const& d = it->second;
-    return !d.moves || getMSTimeDiff(d.lastMoveMs, now) >= DungeonLeadKernel::kConeMoveRepeatMs;
+    uint64 const key = bot->GetGUID().GetRawValue();
+    if (coneLeave)
+    {
+        std::lock_guard<std::mutex> lock(g_dodgeMtx);
+        auto const it = g_dodges.find(key);
+        if (it == g_dodges.end() || !it->second.moves ||
+            getMSTimeDiff(it->second.lastMoveMs, now) >= DungeonLeadKernel::kConeMoveRepeatMs)
+            return true;
+    }
+    if (hazardLeave)
+    {
+        std::lock_guard<std::mutex> lock(g_hazMtx);
+        auto const it = g_hazardWalks.find(key);
+        if (it == g_hazardWalks.end() || it->second.hazardGuid != cast.hazardGuid || !it->second.moves ||
+            getMSTimeDiff(it->second.lastMoveMs, now) >= DungeonLeadKernel::kConeMoveRepeatMs)
+            return true;
+    }
+    return false;
+}
+
+bool DungeonLead::AvoidingArea(Player* bot)
+{
+    uint64 const key = bot->GetGUID().GetRawValue();
+    uint32 const now = getMSTime();
+    if (g_open.load(std::memory_order_relaxed))
+    {
+        std::lock_guard<std::mutex> lock(g_dodgeMtx);
+        auto const it = g_dodges.find(key);
+        if (it != g_dodges.end() && it->second.tried && getMSTimeDiff(it->second.lastMoveMs, now) < kAvoidWalkLiveMs)
+            return true;
+    }
+    if (g_walksOpen.load(std::memory_order_relaxed))
+    {
+        std::lock_guard<std::mutex> lock(g_hazMtx);
+        auto const it = g_hazardWalks.find(key);
+        if (it != g_hazardWalks.end() && it->second.moves && getMSTimeDiff(it->second.lastMoveMs, now) < kAvoidWalkLiveMs)
+            return true;
+    }
+    return false;
 }
 
 bool DungeonLeadConeDodgeAction::Execute(Event /*event*/)
 {
     Player* bot = botAI->GetBot();
     DungeonLead::ConeCast const& cast = Reader().Get(botAI);
-    if (!cast.applies)
+    if (!cast.applies && !cast.hazardOn)
         return false;
-    DungeonLeadKernel::ConeFacts const facts = FactsFor(bot, cast);
     bool const channelling = bot->GetCurrentSpell(CURRENT_CHANNELED_SPELL) != nullptr;
-    DungeonLeadKernel::ConeAct const act = DungeonLeadKernel::DecideConeAct(facts, channelling);
-    if (act == DungeonLeadKernel::ConeAct::None)
+    DungeonLeadKernel::ConeAct const act =
+        cast.applies ? DungeonLeadKernel::DecideConeAct(FactsFor(bot, cast), channelling) : DungeonLeadKernel::ConeAct::None;
+    bool const coneLeave = act != DungeonLeadKernel::ConeAct::None;
+    bool const hazardLeave =
+        cast.hazardOn && DungeonLeadKernel::DecideHazardStep(HazardFactsFor(bot, cast)) == DungeonLeadKernel::HazardStep::Leave;
+    if (!coneLeave && !hazardLeave)
         return false;
     float const px = bot->GetPositionX(), py = bot->GetPositionY();
-    for (DungeonLeadKernel::ConePoint const& spot : DungeonLeadKernel::ConeDodgeCandidates(cast.zone, px, py))
+    // a tank keeps the boss on it: only a spot the boss still reaches is one it moves to out of a hazard
+    float const maxBossDist = hazardLeave && PlayerbotAI::IsTank(bot) ? DungeonLeadKernel::HazardTankReachYd(cast.bossMeleeYd) : 0.0f;
+    uint64 const key = bot->GetGUID().GetRawValue();
+    float const floorZ = DungeonLead::SpotCheck::FloorZ(bot);
+    for (DungeonLeadKernel::ConePoint const& spot :
+         DungeonLeadKernel::DodgeCandidates(cast.applies ? &cast.zone : nullptr, coneLeave, cast.hazard, hazardLeave, px, py, maxBossDist))
     {
         float const z = GroundAt(bot, spot.x, spot.y);
         if (z <= INVALID_HEIGHT)
+            continue;
+        // not on a rail's top or a ledge too thin to stand on: the next place
+        if (!DungeonLead::SpotCheck::Ok(bot, spot.x, spot.y, z, floorZ))
             continue;
         PathGenerator path(bot);
         path.CalculatePath(spot.x, spot.y, z);
@@ -430,26 +768,52 @@ bool DungeonLeadConeDodgeAction::Execute(Event /*event*/)
         if (path.getPathLength() > straight * kPathSlackFactor + kPathSlackYd)
             continue;
         // a channel holds up a walk order that would still count as sent: the channel ends first
-        if (act == DungeonLeadKernel::ConeAct::InterruptAndWalk)
+        if (bot->GetCurrentSpell(CURRENT_CHANNELED_SPELL))
             bot->InterruptSpell(CURRENT_CHANNELED_SPELL);
         if (bot->IsSitState())
             bot->SetStandState(UNIT_STAND_STATE_STAND);
         bot->GetMotionMaster()->MovePoint(kDodgePointId, spot.x, spot.y, z, FORCED_MOVEMENT_NONE, 0.0f, 0.0f, true, true);
-        std::lock_guard<std::mutex> lock(g_dodgeMtx);
-        auto const it = g_dodges.find(bot->GetGUID().GetRawValue());
-        if (it != g_dodges.end())
+        if (coneLeave)
         {
-            it->second.tried = true;
-            ++it->second.moves;
-            it->second.lastMoveMs = getMSTime();
+            std::lock_guard<std::mutex> lock(g_dodgeMtx);
+            auto const it = g_dodges.find(key);
+            if (it != g_dodges.end())
+            {
+                it->second.tried = true;
+                ++it->second.moves;
+                it->second.lastMoveMs = getMSTime();
+            }
+        }
+        if (hazardLeave)
+        {
+            std::lock_guard<std::mutex> lock(g_hazMtx);
+            HazardWalk& w = WalkFor(key, cast.hazardGuid);
+            ++w.moves;
+            w.lastMoveMs = getMSTime();
+            auto const it = g_hazards.find(cast.hazardGuid);
+            if (it != g_hazards.end() && it->second.walks < 255)
+                ++it->second.walks;
         }
         return true;
     }
     // no open way out: counted, and after kConeMaxSearches the member is the class AI's again
-    std::lock_guard<std::mutex> lock(g_dodgeMtx);
-    auto const it = g_dodges.find(bot->GetGUID().GetRawValue());
-    if (it != g_dodges.end() && it->second.failedSearches < 255)
-        ++it->second.failedSearches;
+    if (coneLeave)
+    {
+        std::lock_guard<std::mutex> lock(g_dodgeMtx);
+        auto const it = g_dodges.find(key);
+        if (it != g_dodges.end() && it->second.failedSearches < 255)
+            ++it->second.failedSearches;
+    }
+    if (hazardLeave)
+    {
+        std::lock_guard<std::mutex> lock(g_hazMtx);
+        HazardWalk& w = WalkFor(key, cast.hazardGuid);
+        if (w.failedSearches < 255)
+            ++w.failedSearches;
+        auto const it = g_hazards.find(cast.hazardGuid);
+        if (w.failedSearches == DungeonLeadKernel::kConeMaxSearches && it != g_hazards.end() && it->second.noSpot < 255)
+            ++it->second.noSpot;   // the member is given up on: no open spot for it
+    }
     return false;
 }
 
@@ -460,7 +824,7 @@ float DungeonLeadConeDodgeMultiplier::GetValue(Action* action)
     if (!m_reader)
         m_reader = &DungeonLead::ConeReaderFor(botAI->GetBot());
     DungeonLead::ConeCast const& cast = m_reader->Get(botAI);
-    if (!cast.applies)
+    if (!cast.applies && !cast.hazardOn)
         return 1.0f;
     Player* bot = botAI->GetBot();
     std::string const name = action->getName();
@@ -468,12 +832,64 @@ float DungeonLeadConeDodgeMultiplier::GetValue(Action* action)
     kind.upstreamDodge = DungeonLeadKernel::IsUpstreamConeDodge(name);
     kind.movement = dynamic_cast<MovementAction*>(action) != nullptr;
     kind.gapCloser = DungeonLeadKernel::IsGapCloserAction(name);
-    kind.timedCast = TakesCastTime(botAI, action);
-    return DungeonLeadKernel::ConeBlocksAction(FactsFor(bot, cast), kind, bot->isMoving()) ? 0.0f : 1.0f;
+    if (cast.applies)
+    {
+        kind.timedCast = TakesCastTime(botAI, action);
+        if (DungeonLeadKernel::ConeBlocksAction(FactsFor(bot, cast), kind, bot->isMoving()))
+            return 0.0f;
+    }
+    // the hazard keeps movement from a member, never a cast: the upstream tank dodge is the cone's alone
+    kind.upstreamDodge = false;
+    if (cast.hazardOn && DungeonLeadKernel::HazardBlocksAction(HazardFactsFor(bot, cast), kind))
+        return 0.0f;
+    return 1.0f;
+}
+
+namespace
+{
+    void FlushHazardEvents()
+    {
+        std::vector<HazardRec> out;
+        {
+            std::lock_guard<std::mutex> lock(g_hazMtx);
+            if (g_hazardPending.empty())
+                return;
+            out.swap(g_hazardPending);
+        }
+        for (HazardRec const& r : out)
+        {
+            Player* leader = ObjectAccessor::FindPlayer(ObjectGuid(r.leaderGuid));
+            PlayerbotAI* leaderAI = leader ? GET_PLAYERBOT_AI(leader) : nullptr;
+            if (!leaderAI)
+                continue;
+            bool const inTime = r.targetGuid && r.targetLeftMs >= 0 && (r.arrivedMs < 0 || r.targetLeftMs <= r.arrivedMs);
+            DungeonLead::RecordEventV2(
+                leaderAI, "ground_hazard",
+                DungeonLeadKernel::JsonLine()
+                    .Num("fight_id", r.fightId)
+                    .Str("name", r.name)
+                    .Str("boss", r.bossName)
+                    .Num("entry", r.entry)
+                    .Num("life_ms", r.lifeMs)
+                    .Num("arrived_ms", r.arrivedMs)
+                    .Str("target", r.target)
+                    .Str("target_role", r.targetRole)
+                    .Bool("target_in_start", r.targetInStart)
+                    .Num("target_left_ms", r.targetLeftMs)
+                    .Bool("target_in_time", inTime)
+                    .Num("inside_at_first", uint32_t(r.insideAtFirst))
+                    .Num("members_inside", uint32_t(r.touched))
+                    .Num("inside_ms", r.insideMs)
+                    .Num("walks", uint32_t(r.walks))
+                    .Num("no_spot", uint32_t(r.noSpot))
+                    .Done());
+        }
+    }
 }
 
 void DungeonLead::FlushConeDodgeEvents()
 {
+    FlushHazardEvents();
     std::vector<Pending> out;
     {
         std::lock_guard<std::mutex> lock(g_dodgeMtx);
@@ -583,7 +999,67 @@ namespace
     };
 }
 
+namespace
+{
+    // The hazard creatures of the maps that have any, while they are in the world: the ticks of the bots find them
+    // here, without a search of the grid. The hook is called for every creature that enters or leaves the world, so
+    // the first question is the cheapest one.
+    class DungeonLeadHazardCreatureScript : public AllCreatureScript
+    {
+    public:
+        DungeonLeadHazardCreatureScript() : AllCreatureScript("DungeonLeadHazardCreatureScript") {}
+
+        void OnCreatureAddWorld(Creature* creature) override
+        {
+            if (!creature || sDungeonLeadConfig.dungeonLeadConeDodge == DungeonLeadKernel::kConeDodgeOff ||
+                !DungeonLeadKernel::FindHazardCreature(creature->GetMapId(), creature->GetEntry()))
+                return;
+            std::lock_guard<std::mutex> lock(g_hazMtx);
+            if (g_hazards.size() >= kMaxHazards)
+            {
+                if (!g_hazardsFullLogged.exchange(true))
+                    LOG_WARN("playerbots", "[DungeonLead] ground hazard list full ({}): further hazard creatures are not tracked",
+                             uint32(kMaxHazards));
+                return;
+            }
+            HazardRec r;
+            r.guid = creature->GetGUID().GetRawValue();
+            r.entry = creature->GetEntry();
+            r.mapId = creature->GetMapId();
+            r.instanceId = creature->GetInstanceId();
+            r.spawnMs = getMSTime();
+            r.spawnX = creature->GetPositionX();
+            r.spawnY = creature->GetPositionY();
+            g_hazards[r.guid] = std::move(r);
+            g_hazOpen.store(uint32(g_hazards.size()), std::memory_order_relaxed);
+        }
+
+        void OnCreatureRemoveWorld(Creature* creature) override
+        {
+            if (!g_hazOpen.load(std::memory_order_relaxed) || !creature)
+                return;
+            std::lock_guard<std::mutex> lock(g_hazMtx);
+            auto const it = g_hazards.find(creature->GetGUID().GetRawValue());
+            if (it == g_hazards.end())
+                return;
+            HazardRec& r = it->second;
+            uint64 const gone = r.guid;
+            r.lifeMs = getMSTimeDiff(r.spawnMs, getMSTime());
+            if (r.seen && r.leaderGuid && g_hazardPending.size() < kMaxPending)
+                g_hazardPending.push_back(std::move(r));
+            g_hazards.erase(it);
+            // Walks for this hazard end with it, also for members that never tick again.
+            for (auto w = g_hazardWalks.begin(); w != g_hazardWalks.end();)
+                w = w->second.hazardGuid == gone ? g_hazardWalks.erase(w) : std::next(w);
+            g_walksOpen.store(uint32(g_hazardWalks.size()), std::memory_order_relaxed);
+            g_hazardsFullLogged.store(false, std::memory_order_relaxed);
+            g_hazOpen.store(uint32(g_hazards.size()), std::memory_order_relaxed);
+        }
+    };
+}
+
 void DungeonLead::AddConeDodgeScripts()
 {
     new DungeonLeadConeSpellScript();
+    new DungeonLeadHazardCreatureScript();
 }

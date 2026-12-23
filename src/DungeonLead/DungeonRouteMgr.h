@@ -54,7 +54,7 @@ struct DungeonRouteStep
     // load: whether one of them is alive tells a done boss from a boss that came back. Empty for a
     // boss that is summoned.
     std::vector<uint32> bossSpawnIds;
-    // Boss, required, event and heroic_only rows: the spot named by `stand=<x>/<y>/<z>` in the note, where the party
+    // Boss, required, optional (not path anchors), event and heroic_only rows: the spot named by `stand=<x>/<y>/<z>` in the note, where the party
     // holds this step's fight (DungeonLeadKernel::ParseStandNote). Parsed once at load.
     bool hasStand = false;
     float standX = 0.f, standY = 0.f, standZ = 0.f;
@@ -167,7 +167,16 @@ enum class DungeonFailureReason : uint8
     RecoveryTimeout,
     // A directly formed validation party was asked to run a dungeon on one difficulty and its
     // instance came up on another: the run ends at once (DungeonLeadKernel::VerifyDungeonDifficulty).
-    DifficultyMismatch
+    DifficultyMismatch,
+    // The core reset the instance under a running party (the daily reset of heroic dungeons) and took
+    // everyone out: nothing the party did or failed to do. The run is left out of the figures.
+    InstanceReset,
+    // A teleport out of the dungeon came again and again after it was cancelled
+    // (DungeonLeadKernel::kTeleportCancelLimit) and was let through.
+    TeleportRepeated,
+    // A validation run whose members did not fit the tier it was sent in for (their level, or their gear outside the
+    // gear band): the run ends at once and is left out of the figures (DungeonLeadKernel::FitReasons).
+    SetupMismatch
 };
 
 char const* ToString(DungeonRunOutcome v);
@@ -284,6 +293,7 @@ struct DungeonRunBackEntry
     uint32 rezOrderTs = 0;    // last order to the party's resurrecter (0 = none)
     bool rezOrdered = false;  // an order was given (and recorded)
     bool rezNoted = false;    // the `rez_order` event of this death was written
+    bool rezTold = false;     // the bot said in party chat that it waits for a resurrection
     DungeonLeadKernel::RezOrderWhy rezWhy = DungeonLeadKernel::RezOrderWhy::PartyInCombat;  // last answer
     uint32 lastPathType = 0;  // PathGenerator type of the last leg searched (diagnostics)
     uint32 legs = 0;          // legs walked
@@ -369,6 +379,8 @@ struct DungeonLeadState
     // the last gossip attempt.
     uint32 eventWaitMs = 0;
     uint32 eventWaitLastTs = 0;
+    DungeonLeadKernel::EventHoldClock eventHold;  // the event of an event step that someone else started (StepEventHold)
+    bool eventHoldEndTold = false;                 // the end of the hold was said
     uint32 talkTriedTs = 0;
     // where the talk step's NPC was last seen and since when it hasn't moved
     float talkNpcX = 0.f, talkNpcY = 0.f;
@@ -409,15 +421,39 @@ struct DungeonLeadState
     uint32 partyChatStepTs = 0;
     uint32 playerRestTellTs = 0;
     DungeonLeadKernel::HealerDrinkWait healerDrink;
+    // The hold at the start of a run (and after a wipe recovery) for the party's buffs (DungeonLeadKernel::BuffUpHold,
+    // DungeonLeadBrain::ArmBuffUp): the clock, the time of its last pass, and what the last pass saw of the
+    // members' auras (the hash of the friendly buffs from party members and since when it is known).
+    DungeonLeadKernel::BuffUpHold buffUp;
+    uint32 buffUpStepTs = 0;
+    uint32 buffUpAuraSig = 0;
+    bool buffUpAuraSigSeen = false;
     std::vector<std::pair<std::string, uint32>> chatRejectTs;  // "word/reason" -> when a refused word was last recorded
     uint32 healerDrinkTellTs = 0;
+    // Damage dealer bots held for their mana (DungeonLeadKernel::DpsManaLow): bot -> how long the party waited for it (an entry ends
+    // when the bot sits, has its mana or is in a fight, and its clock runs only while the wait is its mana); the player's `ready` for his own mana wait, until his mana is back or a fight begins.
+    std::map<uint64, std::pair<uint32, uint32>> dpsGateWaited;  // bot -> (ms the party waited for it, time of the last look)
+    bool playerManaReady = false;
+    std::map<uint64, uint32> drinkOrderTs;  // bot -> when it was last told to drink (the hold for a damage dealer's mana)
+    uint32 rezReleaseTs = 0;  // the session's player said "release" (0 = never): the dead bots held for a resurrection let go
+    uint32 playerResourceSince = 0;  // since when the party waits for a real player's drink, health or mana (0 = it does not)
+    DungeonLeadKernel::StillClock masterStill;  // how long the player we wait for has stood still
+    bool masterWait = false;         // waiting for a real player who is too far (DungeonLeadKernel::MasterWaitNext)
     bool farFromMasterTold = false;  // one-shot "We're waiting for you!" until the player catches up
+    // The water hold (DungeonLeadKernel::WaterHoldNext): on while the real player is in the water out of reach, since when, when the
+    // leader was last sent out of the water, and the hold's last event (so that the record is made once per hold).
+    bool waterHold = false;
+    uint32 waterHoldSinceTs = 0;     // the last change of the hold (on or off), 0 = none yet
+    uint32 waterHoldExitTs = 0;
+    uint32 waterHoldNoGroundTs = 0;  // the last no_ground record
+    uint32 farFromMasterTellTs = 0;  // the last "waiting for you" in party chat
     std::string spreadOffenderTold;  // name of the last bot we pinged about for a too-spread group, "" if none
     int32 announcedStep = -1;        // one-shot "heading to X" per step, not spammed every tick
     uint8 spotIndex = 0;             // which of the step's spawnSpots the walk is on (0 = the row's)
     bool arrivedTold = false;        // one-shot "reached X" - doesn't by itself advance the route
     uint32 arrivedTs = 0;            // when arrivedTold was set; used to give up if nothing is ever found there
     uint32 packId = 0;               // DungeonPack::id of the pack being worked on (0 = none)
+    uint32 packFallenTold = 0;       // pack whose unit that dropped off its floor was reported (pack_unit_fallen)
     uint32 packFarTold = 0;          // pack whose ignored far group was reported (pack_far_unit_ignored)
     DungeonLeadKernel::PackState packState = DungeonLeadKernel::PackState::Unknown;
     std::vector<ObjectGuid> packLocked;  // the pack's members, locked when it first engaged
@@ -427,9 +463,16 @@ struct DungeonLeadState
     uint8 pullAttempts = 0;          // pulls initiated on the current pack
     bool pullOrderRefused = false;   // upstream's Attack() refused the current attempt's order
     bool pullOrderGiven = false;     // the order of the current Initiating try has been given (a bear tank's waits for its form)
+    DungeonLeadKernel::OpenerWait openerWait;  // the wait in Marking for a Sap or a trap (pull_start tells it)
+    uint32 openerWaitMs = 0;         // how long that wait took, once it has ended
+    bool openerWaitRanOut = false;   // that wait ended with the opener still live (the bound ended it)
     uint32 pullFormSince = 0;        // since when a bear tank has been asked into its form for this try
+    uint32 walkFormTs = 0;           // last shift of a bear tank back into its form on the walk (TankFormOnWalk)
+    uint32 walkFormShifts = 0;       // such shifts since the last fight began (fight_started tells them)
+    uint32 idleForm = 0;             // the leader's form as of the last pass without a fight (fight_started tells it)
     uint32 pullNoSightSince = 0;     // leader standing still in pull range without sight of the target
     uint32 pullPatrolSince = 0;      // first wait for a patrol on the current pack (bounds the waits)
+    DungeonLeadKernel::ScriptHold scriptHold;  // the bound of the hold on a scripted boss that feigns death (ScriptHoldPass)
     uint32 pullStopSince = 0;        // walk stopped in pull range, waiting for the controller (StopForPull)
     uint8 pullFights = 0;            // fights in which the pack itself engaged and survived (resets)
     bool pullPackFought = false;     // the pack itself engaged during the current fight
@@ -439,10 +482,37 @@ struct DungeonLeadState
     uint32 bossOpenOrderTs = 0;
     uint32 bossOpenLeaderSince = 0;
     uint32 bossOpenHeldSince = 0;
+    // The leader waits for the controller's pull (DungeonLeadKernel::DecideLeaderHold): since when its own
+    // opening actions have been set aside (0 = no hold) and for which row, since when the party has been
+    // ready with the target in range and no order, and whether the hold was released for good for this
+    // pull (a row with no stand spot).
+    uint32 leaderHoldSince = 0;
+    std::vector<uint64> holdPack;  // the pack the holds of the row cover (DungeonLeadKernel::HoldPackLooksUp) ...
+    uint32 holdPackId = 0;         // ... and which row it is for
+    bool pullMemberFights = false;  // a member fights something where the leader is held: our marks are off
+    uint32 leaderHoldPackId = 0;  // the row the hold of leaderHoldSince is for
+    uint32 leaderHoldReadySince = 0;
+    bool leaderHoldReleased = false;
+    bool leaderHoldStand = false;
+    bool leaderHoldBoss = false;
+    std::string leaderHoldName;
+    // The look at where the leader stands after the controller's pull order (pull_stay): when the order
+    // was given (0 = none to look at), where, the farthest the leader was seen from there since, and what
+    // the order was.
+    uint32 openerTs = 0;
+    float openerX = 0.f, openerY = 0.f, openerZ = 0.f;
+    float openerMaxDist = 0.f;
+    bool openerAccepted = false;
+    std::string openerHow;
+    std::string openerName;
     // The pause after a fight held for a hurt member (a heroic dungeon, DungeonLeadKernel::
     // PostCombatPauseMs): since when (0 = no hold), and the lowest health % the party began it with.
     uint32 restHeldSince = 0;
     float restStartHealthPct = 100.f;
+    // ... and whether it was held for a member that bleeds out (DungeonLeadKernel::BleedRestHold): now, and at any
+    // time of this rest.
+    bool restBleed = false;
+    bool restBleedSeen = false;
     // Combat anchor: where the current fight began (set by DungeonLeadBrain at the start of every
     // fight, cleared once the session walks on). The tank does not chase a target beyond the leash
     // radius of it, nor a mob beating a party member beyond PickupRadius (DungeonLeadKernel::ChaseAllowed).
@@ -463,6 +533,8 @@ struct DungeonLeadState
     // The leader's hold at the spot is bounded (DungeonLeadKernel::AdvanceStandIdle): time at the spot
     // with nothing under way, when it was last counted, and whether the hold's start was recorded.
     uint32 standIdleMs = 0;
+    // since when only another unit of the row than the plan's first is in reach of the spot (StandOpensOther); 0 = not
+    uint32 standOtherSince = 0;
     uint32 standIdleLastTs = 0;
     bool standHoldTold = false;
     // The step's first_hit record was written (once per step and round, DungeonLead::ObserveFirstHits).
@@ -483,11 +555,50 @@ struct DungeonLeadState
     uint32 interactionActiveMs = 0;  // time actually spent holding at it (AdvanceInteractionClock)
     uint32 interactionLastTs = 0;
     uint32 lastLeashLogTs = 0;
+    uint32 lastWalkCutTs = 0;  // the last walk_cut record (a walk that is ordered again at once is told once in 2 s)
+    uint32 walkCuts = 0;       // walks cut in this run
+    // the enemy the walk stopped for (DungeonPullController::WayStopHolds)
+    uint64 wayUnit = 0;        // its guid, 0 = none
+    uint32 waySeenTs = 0;      // the last look that found it in the way
+    uint32 wayHoldTs = 0;      // since when the leader stands at the stop (0 = still walking there)
+    uint32 wayOrderTs = 0;     // the last attack order
+    uint64 waySpent = 0;       // the enemy that was given up, and when
+    uint32 waySpentTs = 0;
+    // the ranged pull the leader stands for (DungeonPullController::PullStandHolds): when it was ordered (0 = none),
+    // and how many of its moves were set aside since
+    uint32 pullStandTs = 0;
+    uint32 pullStandBlocked = 0;
+    bool pullOrderRanged = false;  // the last pull order was a ranged one
+    // the leader's charge in a fight (DungeonLeadKernel::DecideLeaderCharge): the last search for an idle enemy at the target,
+    // and the last `charge_hold` record
+    ObjectGuid chargeLookGuid;
+    uint32 chargeLookTs = 0;
+    bool chargeLookIdle = false;
+    uint32 chargeToldTs = 0;
+    // the standing enemy beside an idle group that the leader does not walk to (DungeonLeadKernel::DecideTankStand): the unit,
+    // since when, the last time it was asked for, and whether the wait is on
+    ObjectGuid tankStandGuid;
+    uint32 tankStandTs = 0;
+    uint32 tankStandAskedTs = 0;
+    bool tankStandOn = false;
+    uint32 pullEndHeld = 0;     // times the pull's early end was set aside since the order (DungeonPullController::PullEndHolds)
+    uint32 pullStandEndTs = 0;  // when the last such wait ended (0 = none has)
+    bool shotRangeGiven = false;  // the leader's "shoot" range is ours (GiveShotRange), Stop() takes it back
+    uint32 followHoldTs = 0;       // the last time the follow was set aside for a pull (follow_hold)
     uint32 lastOwnPullHoldTs = 0;  // the last time a gate on the leader's own pull was reported
     // wipeCount is how many times the leader has died this run, reported in the run summary so a
     // "completed" result can never hide that it took several wipes to get there.
     uint32 wipeCount = 0;
     uint32 lastWipeTs = 0;  // getMSTime() of the last wipe (valid when wipeCount > 0)
+    // The heal probe (DungeonLeadKernel::HealProbeDue, DungeonHealProbe.cpp): since when a member has been below the
+    // probe's line (0 = none), the last probe of this spell and its health reading per member, and how many of the run.
+    uint32 healProbeLowSince = 0;
+    uint32 healProbeLastTs = 0;
+    uint32 healProbeSpellWritten = 0;
+    uint32 healProbeWrittenBleed = 0;  // probes of this run about a member that bleeds (kHealProbeCapBleed)
+    uint32 healProbeWrittenPlain = 0;  // ... and about any other (kHealProbeCapPlain)
+    std::vector<std::pair<ObjectGuid, float>> healProbeHealth;
+    std::vector<std::pair<ObjectGuid, uint32>> healProbeTapBase;  // per bot: the engine's action count at its first note of this run
     std::vector<uint8> visited;
     std::vector<uint8> wipesAtStep;  // per route step: wipes with it as the current step (DungeonLeadKernel::SkipAfterWipe)
     // Per route row, the last boss-state verdict written to the telemetry plus one (0 = none yet);
@@ -510,6 +621,8 @@ struct DungeonLeadState
     std::string campaignId;
     std::string scenarioId;
     std::string partyId;  // "P1".."P5": the party of the validation party set the run is for, else empty
+    uint32 tierLevel = 0;      // the level tier the validation run was sent in for (0 = none)
+    std::string fitJson;       // the party fit check of the run start (members, their level and gear), empty when not made
     // last position_sample, for the sampling policy (DungeonTelemetryV2.h)
     bool sampleHave = false;
     float sampleX = 0.f, sampleY = 0.f, sampleZ = 0.f;
@@ -567,6 +680,12 @@ struct DungeonLeadState
                                                                 // guid never seen online defaults to
                                                                 // false (unknown = not a healer, not
                                                                 // a guess) - see DungeonPartyState.cpp
+    // The answer "healer by its talents" per member, with the signature of the talents it was worked out for
+    // (DungeonLeadKernel::TalentSignatureFinish): the talent walk is done again only when the signature differs.
+    std::vector<DungeonLeadKernel::HealerSpecMemo> healerSpecMemo;
+    // The owned strategy sets of ApplyLeaderFollowerStrategies by DungeonLeadKernel::StrategySetKey (a std::map: the
+    // entries stay where they are while others are added).
+    std::map<uint32_t, DungeonLeadKernel::StrategySetMemo> strategySets;
     // Party togetherness near enemies (DungeonPartyState::Evaluate): the last look for an enemy near
     // the leader, the approach hold's own clock (and the hold already reported), and what was
     // measured of members that may be cut off (guid, getMSTime() of the measurement, the way along
@@ -574,6 +693,8 @@ struct DungeonLeadState
     uint32 approachScanTs = 0;
     float approachEnemyYd = DungeonLeadKernel::kNoEnemyNear;
     DungeonLeadKernel::ApproachHoldClock approachHold;
+    DungeonLeadKernel::EnemyOnPartyClock displacedClock;  // the same for the displaced enemy that keeps a pack from being cleared
+    DungeonLeadKernel::EnemyOnPartyClock enemyOnPartyClock;  // how long the enemies on the party have been the same
     uint32 approachHoldTold = 0;  // approachHold.since of the hold that was reported
     struct ApproachPath
     {
@@ -594,6 +715,11 @@ struct DungeonLeadState
     };
     std::vector<ApproachTrack> approachTracks;
     uint32 routeWaypointTs = 0;             // last search for a route stop to walk to (MoveRouteTo)
+    // the end of the last cut (INCOMPLETE) path that search walked, and the step it was for: the same end is
+    // not walked twice for one step (DungeonLeadKernel::PartialWaypointRepeats)
+    bool partialWpSet = false;
+    uint32 partialWpStep = 0;
+    float partialWpX = 0.f, partialWpY = 0.f, partialWpZ = 0.f;
     uint32 lastPathDecisionTs = 0;          // path_decision throttle (MoveRouteTo)
     char const* lastPathDecisionKind = "";
     uint32 fightId = 0;
@@ -604,6 +730,7 @@ struct DungeonLeadState
     std::vector<ObjectGuid> fightUnits;
     std::vector<ObjectGuid> fightDead;
     std::vector<ObjectGuid> fleeReported;  // mob_fleeing written once per unit and fight
+    std::vector<ObjectGuid> fleeGuardReported;  // flee_guard (target) written once per unit and fight
     // Which of the fight's units came with the pull and which joined from another pack (telemetry only).
     DungeonExtraPack::Tracker extraPack;
     // Units that went into evade mode (DungeonLeadKernel::NoteEvade): when, how often, and the fight
@@ -620,8 +747,19 @@ struct DungeonLeadState
         uint32 sampleTs = 0;
         DungeonLeadKernel::BossPhaseView view;
         uint8 phaseEvents = 0;
+        // A scripted boss pair that stops half way (DungeonLeadKernel::DecideScriptStall): since when
+        // the unit has been unattackable / attackable at its floor, since when its helper has been
+        // idle, what was done about it, and the act whose result is still to be written
+        uint32 unattackableSince = 0;
+        uint32 floorSince = 0;
+        uint32 helperIdleSince = 0;
+        uint8 stallActs = 0;
+        uint32 stallActTs = 0;
+        DungeonLeadKernel::ScriptStallKind stallPending = DungeonLeadKernel::ScriptStallKind::None;
     };
     std::vector<FightBoss> fightBosses;
+    FightBoss scriptPair;  // the scripted boss pair watched while no fight record holds its boss (DungeonLead::ObserveCombatEvidence)
+    uint8 stallActsRun = 0;  // acts of DecideScriptStall in this run
     std::vector<std::pair<ObjectGuid, bool>> memberAlive;
     // Evidence for the telemetry of a death (DungeonLead::ObserveCombatEvidence, one sample per guard
     // pass): each member's health over the last seconds and the units that held it, and what the
@@ -706,6 +844,17 @@ struct DungeonLeadState
     // marked for CC again - re-marking would keep the party off a mob that may be beating the
     // healer. Route progress: cleared per step.
     std::vector<ObjectGuid> ccFailed;
+    // The last unit the leader opened on because every enemy left was under crowd control (DungeonLeadKernel::ControlledOpening).
+    ObjectGuid ccdOpenGuid;
+    uint32 ccdOpenTs = 0;
+    // The unit the tank was last turned to because it stood on a healer (DungeonLeadKernel::PickPeel), when, and the unit and the
+    // time of the last `healer_peel` record (one per unit and 10 seconds).
+    ObjectGuid peelGuid;
+    uint32 peelTs = 0;
+    ObjectGuid peelToldGuid;
+    uint32 peelToldTs = 0;
+    // Bots of the party with no enemy of the fight in sight (DungeonLeadKernel::AdvanceFarFight), by guid counter.
+    std::map<uint32, DungeonLeadKernel::FarFightClock> farFight;
     uint32 ccMarkedTs = 0;  // when it was marked; if no CC lands within CcTimeoutSeconds, unmark it
     bool ccLandedTold = false;  // whether "cc_landed" has already fired for the current ccGuid -
                                  // logged once per landing, not every tick it stays crowd
@@ -719,8 +868,9 @@ struct DungeonLeadState
                                      // CcAbsoluteTimeoutSeconds and CheckCcMark().
     ObjectGuid skullGuid;   // unit currently skull-marked by us, if any (so Stop() only clears our own)
     ObjectGuid crossGuid;   // same for the cross (secondary target)
+    ObjectGuid squareGuid;  // same for the square (third kill target, KillOrder)
     // DungeonTargetManager's current plan (kept between updates so it stays stable)
-    ObjectGuid targetPrimary, targetSecondary, targetCc;
+    ObjectGuid targetPrimary, targetSecondary, targetCc, targetThird;
     bool paused = false;    // "startdungeon pause" / "startdungeon continue"
     bool debugMode = false; // "startdungeon debug": verbose per-wait diagnostics to DungeonLeadDebug.log
     std::vector<DungeonLeadMemberSnapshot> memberSnapshots;  // pre-"startdungeon" state, for exact restore
@@ -770,6 +920,15 @@ struct DungeonLeadState
         routeEnd = DungeonLeadKernel::RouteEndClock();
         lastWaitLogTs = 0;
         farFromMasterTold = false;
+        masterWait = false;
+        rezReleaseTs = 0;
+        masterStill = DungeonLeadKernel::StillClock();
+        playerResourceSince = 0;
+        waterHold = false;
+        waterHoldSinceTs = 0;
+        waterHoldExitTs = 0;
+        waterHoldNoGroundTs = 0;
+        farFromMasterTellTs = 0;
         spreadOffenderTold.clear();
         announcedStep = -1;
         arrivedTold = false;
@@ -777,6 +936,8 @@ struct DungeonLeadState
         spotIndex = 0;
         // per-step waits and flags (ResetStepState clears the same on a retry)
         eventWaitMs = eventWaitLastTs = talkTriedTs = 0;
+        eventHold = DungeonLeadKernel::EventHoldClock();
+        eventHoldEndTold = false;
         talkNpcStillSince = 0;
         talkGoneTold = false;
         talkGoneAtSpotMs = talkGoneLastTs = 0;
@@ -786,11 +947,23 @@ struct DungeonLeadState
         interactionIssued = false;
         interactionAskedPlayer = false;
         pullNoSightSince = pullPatrolSince = pullStopSince = 0;
+        scriptHold = DungeonLeadKernel::ScriptHold();
         packResolutionKey = 0;
         ccFailed.clear();
+        ccdOpenGuid.Clear();
+        ccdOpenTs = 0;
+        dpsGateWaited.clear();
+        displacedClock = DungeonLeadKernel::EnemyOnPartyClock();
+        playerManaReady = false;
+        peelGuid.Clear();
+        peelTs = 0;
+        peelToldGuid.Clear();
+        peelToldTs = 0;
+        farFight.clear();
         ForgetStuckEnemies();
         packId = 0;
         packFarTold = 0;
+        packFallenTold = 0;
         packState = DungeonLeadKernel::PackState::Unknown;
         packLocked.clear();
         pullState = DungeonLeadKernel::PullState::None;
@@ -798,24 +971,30 @@ struct DungeonLeadState
         pullAttempts = 0;
         pullOrderRefused = false;
         pullOrderGiven = false;
+        openerWait.Clear();
+        openerWaitMs = 0;
+        openerWaitRanOut = false;
         pullFormSince = 0;
         pullFights = 0;
         pullPackFought = false;
         bossOpenOrderTs = bossOpenLeaderSince = bossOpenHeldSince = 0;
+        leaderHoldSince = leaderHoldReadySince = leaderHoldPackId = openerTs = 0;
+        leaderHoldReleased = false;
         restHeldSince = 0;
+        restBleed = restBleedSeen = false;
         checkpointStep = -1;
         objectiveFailures = 0;
         interactionType = DungeonLeadKernel::InteractionType::None;
         interactionState = DungeonLeadKernel::InteractionState::None;
         bossPackCurrent = bossEngaged = false;
         standCurrent = standHold = false;
-        standIdleMs = standIdleLastTs = 0;
+        standIdleMs = standIdleLastTs = standOtherSince = 0;
         standHoldTold = false;
         firstHitTold = false;
         markHoldTold = false;
         anchorSet = false;
         anchorFightId = 0;
-        targetPrimary = targetSecondary = targetCc = ObjectGuid::Empty;
+        targetPrimary = targetSecondary = targetCc = targetThird = ObjectGuid::Empty;
         visited.clear();
         wipesAtStep.clear();
         bossStateTold.clear();

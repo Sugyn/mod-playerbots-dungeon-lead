@@ -1,7 +1,13 @@
 // Unit tests for src/DungeonLead/DungeonLeadKernels.h - no worldserver needed.
 // Run: tools/run_tests.sh
 
+#include "DungeonCapability.h"
+#include "DungeonDryGround.h"
 #include "DungeonExtraPack.h"
+#include "DungeonGearBand.h"
+#include "DungeonGearSummary.h"
+#include "DungeonQueueFill.h"
+#include "DungeonPrePull.h"
 #include "DungeonLeadKernels.h"
 #include "DungeonRouteTypes.h"
 #include "DungeonThreat.h"
@@ -9,10 +15,17 @@
 #include "DungeonTelemetryV2.h"
 
 #include <algorithm>
+#include <array>
 #include <cstdio>
+#include <cstring>
+#include <fstream>
+#include <sstream>
+#include <set>
 #include <string>
 
 using namespace DungeonLeadKernel;
+
+void RunScanTests(int& checks, int& failures);  // tests/test_scan.cpp
 
 namespace
 {
@@ -538,6 +551,133 @@ namespace
         f.members[2].gameMaster = true;
         Check(Walk(f) == ReadyStatus::Ready, "GM healer's mana ignored (as upstream)");
 
+        // waiting for a real player who is too far: no release until he is within the soft range
+        {
+            ReadinessPolicy const p = kReady;  // leash 60, soft range 40
+            Check(!MasterWaitNext(false, true, 59.0f, p) && MasterWaitNext(false, true, 61.0f, p), "not waiting: the leash starts it");
+            Check(MasterWaitNext(true, true, 55.0f, p) && MasterWaitNext(true, true, 41.0f, p),
+                  "waiting: back inside the leash is no release");
+            Check(!MasterWaitNext(true, true, 40.0f, p) && !MasterWaitNext(true, true, 10.0f, p), "waiting: within the soft range releases");
+            Check(MasterWaitNext(false, false, 0.0f, p) && MasterWaitNext(true, false, 5.0f, p), "another map: waiting");
+            Check(MasterWaitNext(true, true, 50.0f, p) && !MasterWaitNext(false, true, 50.0f, p),
+                  "the same distance, two answers: the state is what makes it a hysteresis");
+            ReadinessPolicy tight = p;
+            tight.softRange = 80.0f;  // a soft range above the leash: the leash is the line
+            Check(MasterWaitRelease(tight) == 60.0f && !MasterWaitNext(true, true, 60.0f, tight), "never a release above the leash");
+            // inside the leash and standing still: the wait ends
+            Check(MasterWaitNext(true, true, 50.0f, p, kMasterStillMs - 1), "standing still for a moment less: still waiting");
+            Check(!MasterWaitNext(true, true, 50.0f, p, kMasterStillMs), "standing still inside the leash: released");
+            Check(MasterWaitNext(true, true, 61.0f, p, kMasterStillMs), "standing still beyond the leash: waiting");
+            Check(!MasterWaitNext(false, true, 50.0f, p, kMasterStillMs), "(not waiting: the leash is the line)");
+            Check(MasterWaitNext(true, false, 0.0f, p, kMasterStillMs), "another map: waiting");
+            StillClock sc;
+            Check(StepStill(sc, true, 10.0f, 10.0f, 0.0f, 1000) == 0, "the clock starts where he stands");
+            Check(StepStill(sc, true, 11.0f, 11.0f, 0.0f, 6000) == 5000, "a yard or two is still standing");
+            Check(StepStill(sc, true, 10.5f, 10.0f, 0.0f, 11000) == 10000, "and the time adds up");
+            Check(StepStill(sc, true, 14.0f, 10.0f, 0.0f, 12000) == 0, "a move of 4 yards starts it again");
+            Check(StepStill(sc, false, 14.0f, 10.0f, 0.0f, 20000) == 0 && sc.since == 0, "not watched: no clock");
+            // the sequence the player produced: far, then 50 yd (the tank walked toward him), then 45, then close
+            PartyFacts far = Party();
+            far.master.distance = 70.0f;
+            Check(Walk(far) == ReadyStatus::MasterTooFar, "70 yd: too far");
+            bool waiting = MasterWaitNext(false, true, 70.0f, p);
+            far.masterWaiting = waiting;
+            for (float d : {55.0f, 50.0f, 45.0f, 41.0f})
+            {
+                far.master.distance = d;
+                waiting = MasterWaitNext(waiting, true, d, p);
+                far.masterWaiting = waiting;
+                Check(Walk(far) == ReadyStatus::MasterTooFar && Pull(far) == ReadyStatus::MasterTooFar, "inside the leash, outside the soft range: still waiting");
+            }
+            far.master.distance = 39.0f;
+            far.masterWaiting = waiting = MasterWaitNext(waiting, true, 39.0f, p);
+            Check(Walk(far) == ReadyStatus::Ready && !waiting, "within the soft range: on");
+            far.master.distance = 50.0f;
+            far.masterWaiting = waiting = MasterWaitNext(waiting, true, 50.0f, p);
+            Check(Walk(far) == ReadyStatus::Ready && !waiting, "released: 50 yd is no wait again (inside the leash)");
+            // the flag alone does not make a master too far who is near, and a dead or absent one has his own status
+            PartyFacts near = Party();
+            near.masterWaiting = true;
+            Check(Walk(near) == ReadyStatus::Ready, "a flag with the player beside the party: ready");
+            near.master.distance = 45.0f;
+            Check(MasterTooFar(near, p), "45 yd with the flag: too far");
+            near.master.alive = false;
+            Check(Walk(near) == ReadyStatus::MasterUnavailable, "dead: his own status");
+        }
+
+        // a healer who is a real player: his own, higher line, and no recovery window for a wait of his
+        f = Party();
+        f.members[2].manaPct = 25.0f;
+        Check(Walk(f) == ReadyStatus::Ready, "a healer bot at 25 % mana: the party goes on");
+        f.members[2].isBot = false;
+        Readiness const lowPlayer = EvaluateReadiness(f, kReady, ReadyPurpose::Walk);
+        Check(lowPlayer.status == ReadyStatus::LowHealerMana && lowPlayer.byPlayer, "a healer player at 25 % mana: the party waits, for the player");
+        f.members[2].manaPct = 50.0f;
+        Check(Walk(f) == ReadyStatus::Ready, "a healer player at the line: the party goes on");
+        f.members[2].manaPct = 49.0f;
+        Check(Walk(f) == ReadyStatus::LowHealerMana && Pull(f) == ReadyStatus::LowHealerMana, "just under the line: the walk and the pull wait");
+        f.members[2].gameMaster = true;
+        Check(Walk(f) == ReadyStatus::Ready, "a game master healer is not waited for");
+        f.members[2].gameMaster = false;
+        ReadinessPolicy playerOff = kReady;
+        playerOff.playerHealerManaPct = 0.0f;
+        Check(EvaluateReadiness(f, playerOff, ReadyPurpose::Walk).status == ReadyStatus::Ready, "line 0: no wait for a player's mana");
+        f.members[2].manaPct = 10.0f;
+        f.members[3].manaPct = 10.0f;
+        f.members[3].isHealerRole = true;  // a second healer, a bot, also under its own line
+        Readiness const both = EvaluateReadiness(f, kReady, ReadyPurpose::Walk);
+        Check(both.status == ReadyStatus::LowHealerMana && !both.byPlayer, "a bot healer under its line as well: not only the player's wait");
+        f.members[3].isHealerRole = false;
+        // a drink: the party waits while he sits, whatever his mana, and the wait is his
+        f = Party();
+        f.members[2].isBot = false;
+        f.members[2].sitting = true;
+        f.members[2].manaPct = 80.0f;
+        Readiness const drinks = EvaluateReadiness(f, kReady, ReadyPurpose::Walk);
+        Check(drinks.status == ReadyStatus::Drinking && drinks.byPlayer, "a healer player who sits with a drink: waited for, his wait");
+        f.members[3].sitting = true;
+        Check(!EvaluateReadiness(f, kReady, ReadyPurpose::Walk).byPlayer, "with a bot drinking as well: not only the player's wait");
+        f = Party();
+        f.members[3].sitting = true;
+        Check(!EvaluateReadiness(f, kReady, ReadyPurpose::Walk).byPlayer, "a bot that drinks: no player's wait");
+        f.members[2].isBot = false;
+        f.members[2].manaPct = 30.0f;
+        f.members[3].sitting = false;
+        f.members[2].sitting = false;
+        // a hurt player: his wait too
+        f = Party();
+        f.members[1].isBot = false;
+        f.members[1].healthPct = 30.0f;
+        Readiness const hurt = EvaluateReadiness(f, kReady, ReadyPurpose::Walk);
+        Check(hurt.status == ReadyStatus::LowHealth && hurt.byPlayer && hurt.offender == 1, "a player below the health line: his wait");
+        f.members[3].healthPct = 30.0f;
+        Check(!EvaluateReadiness(f, kReady, ReadyPurpose::Walk).byPlayer, "a bot hurt as well: not only the player's wait");
+        f = Party();
+        f.members[3].healthPct = 30.0f;
+        Check(!EvaluateReadiness(f, kReady, ReadyPurpose::Walk).byPlayer, "a bot below the line: no player's wait");
+        // the stall watch leaves a player's resource wait alone, up to the bound of every wait for a player
+        {
+            PartyFacts g = Party();
+            Check(!LivenessWaitsForPlayer(true, g, kReady), "nothing waited for: watched");
+            Check(LivenessWaitsForPlayer(true, g, kReady, 0, 0, true, 6 * 60 * 1000), "a player's drink for six minutes: not a stall");
+            Check(!LivenessWaitsForPlayer(true, g, kReady, 0, 0, true, kPlayerWaitMaxMs), "and watched again at the bound");
+            Check(!LivenessWaitsForPlayer(false, g, kReady, 0, 0, true, 1000), "a session nobody asked for has no player to wait for");
+            uint32_t since = 0;
+            Check(PlayerResourceWaitMs(since, true, 1000) == 0 && PlayerResourceWaitMs(since, true, 7000) == 6000, "the wait's clock runs");
+            Check(PlayerResourceWaitMs(since, false, 9000) == 0 && since == 0, "and starts again after a pass without the wait");
+        }
+        // the recovery of such a wait is bounded as a wait for the player, never by the windows
+        Check(PlayerResourceWait(RecoveryReason::PersistentWait, true, true), "a player's drink or mana is a wait for the player");
+        Check(!PlayerResourceWait(RecoveryReason::PersistentWait, false, true), "a bot's is not");
+        Check(!PlayerResourceWait(RecoveryReason::PersistentWait, true, false), "nor in a session nobody asked for");
+        Check(!PlayerResourceWait(RecoveryReason::PartyFragmented, true, true), "nor another reason");
+        RecoveryPolicy const windows;
+        Check(DecideRecovery(RecoveryReason::PersistentWait, windows.actMs + windows.escalateMs, 0, windows) == RecoveryStep::Abort,
+              "(a bot's wait ends the run at the end of the windows)");
+        Check(DecidePlayerWait(windows.actMs + windows.escalateMs + 60000) == RecoveryStep::Act,
+              "a player's wait goes on past the windows");
+        Check(DecidePlayerWait(kPlayerWaitMaxMs) == RecoveryStep::Abort, "and ends only at the bound of every wait for a player");
+
         f = Party();
         f.members[3].alive = false;
         Readiness r = EvaluateReadiness(f, kReady, ReadyPurpose::Walk);
@@ -1051,6 +1191,17 @@ namespace
         f.patrolNear = false;
         Check(DecidePull(f, kPull) == PullState::Marking, "patrol gone -> Marking");
         f.current = PullState::Approaching;
+        f.prePullBack = true;
+        Check(DecidePull(f, kPull) == PullState::Approaching, "on the way to another spot to pull from: no order yet");
+        f.patrolNear = true;
+        Check(DecidePull(f, kPull) == PullState::WaitingPatrol, "a patrol wait comes first");
+        f.patrolNear = false;
+        f.leaderInCombat = true;
+        f.packEngaged = true;
+        Check(DecidePull(f, kPull) == PullState::Established, "a fight that started on the way is the fight");
+        f.leaderInCombat = f.packEngaged = false;
+        f.prePullBack = false;
+        Check(DecidePull(f, kPull) == PullState::Marking, "the walk over: the order is given");
         Check(PullHoldsLeader(PullState::WaitingParty, 0), "waiting for the party holds the leader in place");
         Check(PullHoldsLeader(PullState::WaitingPatrol, 0), "waiting for a patrol holds the leader in place");
         // A party wait never releases the leader toward the unready pack; past the
@@ -1162,6 +1313,75 @@ namespace
         Check(DecideActive(a).next == LeadState::Pulling, "pull in flight is not aborted by a readiness blip");
         a.anyInCombat = true;
         Check(DecideActive(a).next == LeadState::Combat, "fight started -> Combat");
+    }
+}
+
+namespace
+{
+    void TestStaleWalk()
+    {
+        // the tank fights a unit 3 yd away and its old walk ends 60 yd down the hall
+        StaleWalkFacts f;
+        f.fights = true;
+        f.walking = true;
+        f.restYd = 60.0f;
+        f.destAnchorYd = 58.0f;
+        f.victim.known = true;
+        f.victim.leaderYd = 3.0f;
+        f.victim.destYd = 61.0f;
+        f.chosen = f.victim;
+        Check(DecideStaleWalk(f) == StaleWalk::PastTarget, "a walk away from the unit the leader fights is cut");
+        StaleWalkFacts g = f;
+        g.fights = false;
+        Check(DecideStaleWalk(g) == StaleWalk::Keep, "no fight: the route walk goes on");
+        g = f;
+        g.walking = false;
+        Check(DecideStaleWalk(g) == StaleWalk::Keep, "a chase, a follow or a knockback is no order's walk");
+        g = f;
+        g.deliberate = true;
+        Check(DecideStaleWalk(g) == StaleWalk::Keep, "a dodge, an order or a jump is left alone");
+        g = f;
+        g.bossFight = true;
+        Check(DecideStaleWalk(g) == StaleWalk::Keep, "a boss fight's positioning is left alone");
+        g = f;
+        g.restYd = kStaleWalkRestYd;
+        Check(DecideStaleWalk(g) == StaleWalk::Keep, "a walk that is nearly over ends by itself");
+        g = f;
+        g.destAnchorYd = kStaleWalkReachYd;
+        Check(DecideStaleWalk(g) == StaleWalk::Keep, "the way back to the fight's place is kept");
+        // the walk to a unit that is far away: straight to it, or half of the way
+        g = f;
+        g.victim.leaderYd = 28.0f;
+        g.victim.destYd = 2.0f;
+        Check(DecideStaleWalk(g) == StaleWalk::Keep, "a walk to the unit it fights is kept");
+        g.victim.destYd = 16.0f;
+        Check(DecideStaleWalk(g) == StaleWalk::Keep, "... and one that ends half of the way to it");
+        g.victim.destYd = 26.0f;
+        Check(DecideStaleWalk(g) == StaleWalk::PastTarget, "... but not one that brings it no nearer");
+        // the unit it hits and the unit it has chosen are two: the walk to either is kept
+        g = f;
+        g.chosen.leaderYd = 35.0f;
+        g.chosen.destYd = 2.0f;
+        Check(DecideStaleWalk(g) == StaleWalk::Keep, "a walk to the unit it has chosen (off a healer) is kept");
+        g.chosen.chaseAllowed = false;
+        Check(DecideStaleWalk(g) == StaleWalk::Leash, "... unless the leash keeps it from that unit");
+        // nothing but the marked boss down the hall, beyond the leash
+        g = f;
+        g.victim.leaderYd = 83.0f;
+        g.victim.destYd = 14.0f;
+        g.victim.chaseAllowed = false;
+        g.chosen = g.victim;
+        Check(DecideStaleWalk(g) == StaleWalk::Leash, "the walk to a unit beyond the leash is cut");
+        g.victim = WalkTarget{};
+        g.chosen = WalkTarget{};
+        Check(DecideStaleWalk(g) == StaleWalk::NoTarget, "a fight without a unit of its own: the old walk is cut");
+        StaleWalkFacts unknownAnchor = f;
+        unknownAnchor.destAnchorYd = kUnknownDist;
+        Check(DecideStaleWalk(unknownAnchor) == StaleWalk::PastTarget, "before the fight has an anchor the rule holds too");
+        Check(std::string(ToString(StaleWalk::PastTarget)) == "past_target" && std::string(ToString(StaleWalk::Leash)) == "leash" &&
+                  std::string(ToString(StaleWalk::NoTarget)) == "no_target" && std::string(ToString(StaleWalk::Keep)) == "keep",
+              "stale walk names");
+        Check(!LivenessCountsEvent("walk_cut"), "a cut walk is no progress for the stall watch");
     }
 }
 
@@ -1371,6 +1591,171 @@ namespace
         Check(p.cc == 1 && p.primary != 1 && p.secondary != 1, "kept CC target stays CC");
 
         Check(PickTargetPlan({}, TargetPlan(), true) == TargetPlan(), "no candidates -> empty plan");
+
+        // what a rogue's Sap can do
+        {
+            SapFacts f;
+            f.rank = 3; f.rogueLevel = 70; f.unitType = 7; f.unitLevel = 71;
+            Check(JudgeSap(f) == SapVerdict::Possible, "sap: rank 3 on a humanoid");
+            f.unitType = 1;
+            Check(JudgeSap(f) == SapVerdict::RankTooLowForType, "sap: rank 3 does not hit a beast");
+            f.rank = 4;
+            Check(JudgeSap(f) == SapVerdict::RankTooLowForType, "sap: rank 4 below level 71 does not hit a beast either");
+            f.rogueLevel = 71; f.unitLevel = 72;
+            Check(JudgeSap(f) == SapVerdict::Possible, "sap: rank 4 from level 71 hits a beast");
+            f.unitType = 3;
+            Check(JudgeSap(f) == SapVerdict::Possible, "sap: ... and a demon");
+            f.unitType = 6;
+            Check(JudgeSap(f) == SapVerdict::TypeNotHit, "sap: never an undead");
+            f.unitType = 7; f.unitLevel = 80;
+            Check(JudgeSap(f) == SapVerdict::LevelTooHigh, "sap: a unit far above the rogue is not tried");
+            f.unitLevel = 72; f.spellMaxLevel = 70;
+            Check(JudgeSap(f) == SapVerdict::LevelTooHigh, "sap: the spell's own highest level counts");
+            f.spellMaxLevel = 0; f.spellTypeMask = 1u << 0;
+            Check(JudgeSap(f) == SapVerdict::TypeNotHit, "sap: the spell's own creature types must name the unit's");
+            f = SapFacts();
+            Check(JudgeSap(f) == SapVerdict::NoRank, "sap: a rogue without the spell");
+        }
+        // follower spacing
+        {
+            SpacingSpot s = ComputeSpacingSpot(0.f, 0.f, 20.f, 0.f, 8.f, 0);
+            Check(s.ok && std::fabs(s.x + 8.f) < 0.01f && std::fabs(s.y) < 0.01f, "spacing: behind the tank, away from the pack");
+            s = ComputeSpacingSpot(0.f, 0.f, 20.f, 0.f, 8.f, 2);
+            Check(s.ok && std::fabs(s.x + 8.f) < 0.01f && std::fabs(std::fabs(s.y) - 4.f) < 0.01f, "spacing: sideways by 2 yards a slot");
+            Check(!ComputeSpacingSpot(0.f, 0.f, 3.f, 0.f, 8.f, 0).ok, "spacing: a pack that is at the tank is too late");
+            Check(!ComputeSpacingSpot(0.f, 0.f, 200.f, 0.f, 8.f, 0).ok, "spacing: a pack far away is no case");
+            float const pd = std::sqrt(9.f * 9.f + 12.f * 12.f);
+            s = ComputeSpacingSpot(0.f, 0.f, 12.f, 9.f, 10.f, 0);
+            Check(s.ok && std::fabs(std::sqrt((s.x - 12.f) * (s.x - 12.f) + (s.y - 9.f) * (s.y - 9.f)) - (pd + 10.f)) < 0.01f,
+                  "spacing: the spot is yards farther from the pack than the tank");
+            Check(SpacingKeepsSpot(0.f, 0.f, 2.f, 2.f) && !SpacingKeepsSpot(0.f, 0.f, 4.f, 0.f), "spacing: a spot is kept while the new one is near");
+            Check(SpacingOtherEnemyBlocks(18.f, 24.f), "spacing: no place toward another pack");
+            Check(!SpacingOtherEnemyBlocks(18.f, 14.f), "spacing: a place farther from the other enemy than the tank is fine");
+            Check(!SpacingOtherEnemyBlocks(61.f, 64.f), "spacing: an enemy on another floor is not near");
+            Check(HoldPackLooksUp(PullState::Approaching) && HoldPackLooksUp(PullState::Marking) && !HoldPackLooksUp(PullState::Initiating) &&
+                      HoldPackKept(PullState::Initiating) && HoldPackKept(PullState::Establishing) && !HoldPackKept(PullState::Established) &&
+                      !HoldPackKept(PullState::None), "the pack of the holds is looked up before the order and kept until the fight");
+            Check(SpacingKeepsOldSpot(false, true, true) && !SpacingKeepsOldSpot(true, true, true) &&
+                      !SpacingKeepsOldSpot(false, false, true) && !SpacingKeepsOldSpot(false, true, false),
+                  "spacing: the old spot stays while the hold is live and the pack is too near the tank for a new one");
+            Check(SpacingSlot(5) == -2 && SpacingSlot(9) == 2 && SpacingSlot(7) == 0, "spacing: five slots from the guid");
+        }
+        // the standing spot: no rail top, no plank
+        {
+            SpotRingSample deck[kSpotRingPoints], rail[kSpotRingPoints], dais[kSpotRingPoints], ledge[kSpotRingPoints];
+            for (size_t i = 0; i < kSpotRingPoints; ++i)
+            {
+                deck[i] = {true, 10.f};
+                dais[i] = {true, 11.f};
+                rail[i] = {false, 0.f};
+                ledge[i] = {false, 0.f};
+            }
+            // a rail along x: level at two points of the ring, the deck below it at the points on one side, nothing on the other
+            rail[0] = {true, 11.2f};
+            rail[4] = {true, 11.2f};
+            for (size_t i : {1, 2, 3})
+                rail[i] = {true, 10.f};
+            // a ledge as wide as a plank, walkable at its own height at three points
+            for (size_t i : {0, 1, 4})
+                ledge[i] = {true, 10.f};
+            Check(JudgeStandingSpot(10.f, 10.f, deck, kSpotRingPoints) == SpotVerdict::Ok, "spot: open deck at the floor is fine");
+            Check(JudgeStandingSpot(11.2f, 10.f, rail, kSpotRingPoints) == SpotVerdict::Raised, "spot: a rail top above the deck is out");
+            Check(JudgeStandingSpot(10.4f, 10.f, rail, kSpotRingPoints) == SpotVerdict::Thin,
+                  "spot: a small rise is not raised, but the ring is still thin");
+            Check(JudgeStandingSpot(11.f, 10.f, dais, kSpotRingPoints) == SpotVerdict::Ok, "spot: a broad raised ground is no rail");
+            Check(JudgeStandingSpot(10.f, 10.f, ledge, kSpotRingPoints) == SpotVerdict::Thin, "spot: a plank-wide ledge at the floor is thin");
+            Check(JudgeStandingSpot(11.2f, 10.f, nullptr, 0) == SpotVerdict::Ok, "spot: nothing sampled gives no verdict");
+            SpotRingSample half[kSpotRingPoints];
+            for (size_t i = 0; i < kSpotRingPoints; ++i)
+                half[i] = {i < 4, 10.f};
+            Check(JudgeStandingSpot(10.f, 10.f, half, kSpotRingPoints) == SpotVerdict::Ok, "spot: half of the ring level is enough");
+            half[3].walkable = false;
+            Check(JudgeStandingSpot(10.f, 10.f, half, kSpotRingPoints) == SpotVerdict::Thin, "spot: under half of the ring level is thin");
+            SpotRingSample steep[kSpotRingPoints];
+            for (size_t i = 0; i < kSpotRingPoints; ++i)
+                steep[i] = {true, 10.f + 2.f * (i % 2)};
+            Check(JudgeStandingSpot(10.f, 10.f, steep, kSpotRingPoints) == SpotVerdict::Ok, "spot: ground that falls away on every second point holds exactly half");
+            // the ring
+            float dx = 0.f, dy = 0.f;
+            SpotRingOffset(0, kSpotRingPoints, dx, dy);
+            Check(std::fabs(dx - kSpotRingRadiusYd) < 0.001f && std::fabs(dy) < 0.001f, "spot: ring point 0 lies on the x axis");
+            SpotRingOffset(2, kSpotRingPoints, dx, dy);
+            Check(std::fabs(dx) < 0.001f && std::fabs(dy - kSpotRingRadiusYd) < 0.001f, "spot: ring point 2 of 8 is a quarter turn on");
+            // the fall back toward the anchor
+            SpacingSpot f0 = SpotFallbackPoint(0.f, 0.f, -8.f, 4.f, 0);
+            Check(f0.ok && std::fabs(f0.x + 8.f) < 0.001f && std::fabs(f0.y - 4.f) < 0.001f, "spot: the first try is the spot");
+            SpacingSpot f2 = SpotFallbackPoint(0.f, 0.f, -8.f, 4.f, 2);
+            Check(f2.ok && std::fabs(f2.x + 4.f) < 0.001f && std::fabs(f2.y - 2.f) < 0.001f, "spot: the third try is half way to the anchor");
+            SpacingSpot f3 = SpotFallbackPoint(10.f, 10.f, 2.f, 10.f, 3);
+            Check(f3.ok && std::fabs(f3.x - 8.f) < 0.001f && std::fabs(f3.y - 10.f) < 0.001f, "spot: the last try is a quarter of the way out");
+            Check(!SpotFallbackPoint(0.f, 0.f, -8.f, 4.f, kSpotFallbackTries).ok, "spot: no more tries after the last");
+        }
+        // the pet hold
+        {
+            PetHoldFacts f;
+            Check(DecidePetHold(f) == PetHoldStep::Hold, "pet hold: no fight, a pet that is not passive is held");
+            f.petPassive = true; f.weHold = true;
+            Check(DecidePetHold(f) == PetHoldStep::None, "pet hold: held and quiet, nothing to do");
+            f.petHasVictim = true;
+            Check(DecidePetHold(f) == PetHoldStep::Hold, "pet hold: a held pet that got a victim is called off");
+            f.weHold = false; f.petHasVictim = false;
+            Check(DecidePetHold(f) == PetHoldStep::None, "pet hold: a pet the player set to passive is left alone");
+            f = PetHoldFacts(); f.fighting = true; f.petPassive = true; f.weHold = true;
+            Check(DecidePetHold(f) == PetHoldStep::Restore, "pet hold: the stance is put back when a fight is on");
+            f = PetHoldFacts(); f.fighting = true; f.petHasVictim = true;
+            Check(DecidePetHold(f) == PetHoldStep::None, "pet hold: in a fight a pet on a normal target is left alone");
+            f.victimHeld = true;
+            Check(DecidePetHold(f) == PetHoldStep::Release, "pet hold: a pet on a held unit is called off");
+            f = PetHoldFacts(); f.petPassive = true; f.petRecreated = true;
+            Check(DecidePetHold(f) == PetHoldStep::Default, "pet hold: a called pet that is passive with no record of ours gets the default stance");
+            f.fighting = true;
+            Check(DecidePetHold(f) == PetHoldStep::Default, "pet hold: ... in a fight as well");
+            f.weHold = true;
+            Check(DecidePetHold(f) == PetHoldStep::Restore, "pet hold: a called pet with a record of ours gets the kept stance back in a fight");
+            f = PetHoldFacts(); f.petPassive = true; f.weHold = true; f.petRecreated = false;
+            Check(DecidePetHold(f) == PetHoldStep::None, "pet hold: a called pet that is held already is left");
+            f = PetHoldFacts(); f.orderLive = true; f.fighting = true; f.petHasVictim = true;
+            Check(DecidePetHold(f) == PetHoldStep::Hold, "pet hold: while a trap order is live the pet is called off, fight or not");
+            f.petPassive = true; f.petHasVictim = false; f.weHold = true;
+            Check(DecidePetHold(f) == PetHoldStep::None, "pet hold: ... and left passive while the order lasts");
+            f.orderLive = false;
+            Check(DecidePetHold(f) == PetHoldStep::Restore, "pet hold: the stance comes back once the order is over and the fight is on");
+            Check(PetHoldClass(3) && PetHoldClass(9) && !PetHoldClass(5), "pet hold: hunters and warlocks only");
+            auto const keep = WithPetHold({}, true);
+            Check(keep.size() == 1 && std::string(keep[0].name) == "dungeon lead pet" && keep[0].on, "pet hold strategy is owned when covered");
+        }
+
+        // the kill order skull, cross, square: the marked move up when the one before them is gone
+        {
+            std::vector<TargetCandidate> five{T(1, false, false, true, 5), T(2, false, false, true, 6), T(3, false, false, true, 7),
+                                              T(4, false, false, false, 8), T(5, false, false, false, 9)};
+            TargetPlan first = PickKillOrder(five, TargetPlan(), false, true);
+            Check(first.primary == 1 && first.secondary == 2 && first.third == 3, "kill order: three marks by rank");
+            std::vector<TargetCandidate> skullDead(five.begin() + 1, five.end());
+            TargetPlan const next = PickKillOrder(skullDead, first, false, true);
+            Check(next.primary == 2 && next.secondary == 3 && next.third == 4,
+                  "kill order: the cross becomes the skull, the square the cross, a new square is picked");
+            std::vector<TargetCandidate> crossDead{five[0], five[2], five[3], five[4]};
+            TargetPlan const mid = PickKillOrder(crossDead, first, false, true);
+            Check(mid.primary == 1 && mid.secondary == 3 && mid.third == 4, "kill order: a dead cross is replaced by the square");
+            TargetPlan const noSquare = PickKillOrder(five, TargetPlan(), false, false);
+            Check(noSquare.third == 0 && noSquare.primary == 1 && noSquare.secondary == 2,
+                  "kill order: no square while a crowd control order wants it");
+            std::vector<TargetCandidate> held = five;
+            held[2].controlled = true;  // a unit under a hold (or ordered to be held) is never the square
+            TargetPlan const skipHeld = PickKillOrder(held, TargetPlan(), false, true);
+            Check(skipHeld.third == 4, "kill order: a held unit is not the third target");
+            std::vector<TargetCandidate> twoLeft{five[0], five[1]};
+            TargetPlan const few = PickKillOrder(twoLeft, first, false, true);
+            Check(few.third == 0 && few.primary == 1 && few.secondary == 2, "kill order: nothing left for the square");
+            // a kept square holds its slot against a better-ranked newcomer, but not against a totem
+            std::vector<TargetCandidate> kept = five;
+            kept.push_back(T(6, true, false, true, 4));
+            TargetPlan const stay = PickKillOrder(kept, first, false, true);
+            Check(stay.third == 3 || stay.primary == 6, "kill order: a kept square is not shuffled by a newcomer");
+            kept.back().boss = false; kept.back().totem = true;
+            Check(PickKillOrder(kept, first, false, true).primary == 6, "kill order: a totem still takes the skull");
+        }
 
         // polymorph on the last, almost dead mob would hold the whole party
         std::vector<TargetCandidate> lastOne{T(1, false, false, true, 5)};
@@ -2222,6 +2607,15 @@ namespace
         Check(DecideAssembly(party, 10000, 30.0f, 180000) == AssemblyStep::Wait, "dead member -> wait");
         Check(DecideAssembly(party, 180000, 30.0f, 180000) == AssemblyStep::Abort, "never assembled -> abort, not a partial start");
         Check(DecideAssembly({}, 0, 30.0f, 180000) == AssemblyStep::Wait, "no members -> never a start");
+
+        Check(std::string(EnterRefusalName(0)) == "can enter", "refusal name: none");
+        Check(std::string(EnterRefusalName(7)).find("bind") != std::string::npos, "refusal name: bind mismatch");
+        Check(std::string(EnterRefusalName(8)).find("too many") != std::string::npos, "refusal name: instance count");
+        Check(std::string(EnterRefusalName(99)) == "unknown state", "refusal name: a state this core does not know");
+        Check(TeleportRefusalCause(0).find("pre-check") != std::string::npos &&
+                  TeleportRefusalCause(0).find("hook") != std::string::npos,
+              "entry check passes -> the refusal is blamed on a pre-check or a hook, not on 'can enter'");
+        Check(TeleportRefusalCause(8).find("too many") != std::string::npos, "entry check refuses -> its reason");
     }
 
     void TestDungeonDifficulty()
@@ -2514,6 +2908,211 @@ namespace
     }
 
     // A trash row whose own group is dead is satisfied by that, not by a far group of the entry.
+    // A unit that dropped through the deck of its row is not followed below.
+    void TestUnitFellFromRow()
+    {
+        Check(UnitFellFromRow(true, false, false, false, false, 6.0f, -18.0f), "idle, 18 yd straight below its home: gone for the row");
+        Check(UnitFellFromRow(true, false, false, false, false, 2.0f, 12.0f), "the same above it");
+        Check(!UnitFellFromRow(true, false, false, false, false, 30.0f, -18.0f), "far off down a slope: a walk, not a drop");
+        Check(!UnitFellFromRow(true, false, false, false, false, 1.0f, -7.5f), "a few steps of a stair are the same floor");
+        Check(!UnitFellFromRow(true, false, true, false, false, 6.0f, -18.0f), "a unit in a fight is fought");
+        Check(!UnitFellFromRow(true, false, false, true, false, 6.0f, -18.0f), "a patrol changes floors by itself");
+        Check(!UnitFellFromRow(true, false, false, false, true, 6.0f, -18.0f), "a flyer has no floor");
+        Check(!UnitFellFromRow(false, false, false, false, false, 6.0f, -18.0f), "a mandatory row is not given up");
+        Check(!UnitFellFromRow(true, true, false, false, false, 6.0f, -18.0f), "nor a boss row");
+    }
+
+    // The walk ends before an idle enemy beside the path, in pull range and in sight of it.
+    void TestStandMove()
+    {
+        Check(DecideStandMove(true, false, false, 26.0f, false, 0) == StandMove::Hold, "no charge from the spot before the pull");
+        Check(DecideStandMove(true, true, false, 26.0f, false, 0) == StandMove::Arm, "a fight that began otherwise is held from the spot");
+        Check(DecideStandMove(false, false, false, 26.0f, false, 0) == StandMove::Free, "away from the spot it is no stand");
+        Check(DecideStandMove(true, true, true, 26.0f, false, 0) == StandMove::Free, "a unit on a member is fetched");
+        Check(DecideStandMove(true, true, false, kPullStandReachYd, false, 0) == StandMove::Free, "a unit that has come is fought");
+        Check(DecideStandMove(true, true, false, 26.0f, true, kStandArmAgainMs - 1) == StandMove::Free, "a wait that has ended is not begun again");
+        Check(DecideStandMove(true, true, false, 26.0f, true, kStandArmAgainMs) == StandMove::Arm, "a later fight is a new one");
+        Check(DecideStandMove(true, false, false, 26.0f, true, 0) == StandMove::Hold, "before a fight it always waits");
+        // a charge is an opening of its own: the hold before the pull covers it
+        Check(IsGapCloserAction("charge") && !IsLeaderOpeningAction("charge"), "two lists, both asked");
+    }
+
+    void TestMeleeStand()
+    {
+        MeleeStandFacts f;
+        f.tankUp = true;
+        f.targetYd = 25.0f;
+        f.targetTankYd = 24.0f;
+        f.idleNearTarget = true;
+        Check(DecideMeleeStand(f) == MeleeStand::Stay, "a caster beside the next group is not run at");
+        auto with = [&](auto change)
+        {
+            MeleeStandFacts g = f;
+            change(g);
+            return DecideMeleeStand(g);
+        };
+        Check(with([](MeleeStandFacts& g) { g.idleNearTarget = false; }) == MeleeStand::Clear, "nobody idle there: go");
+        Check(with([](MeleeStandFacts& g) { g.targetYd = kMeleeStandReachYd; }) == MeleeStand::Close, "the target has come to the member");
+        Check(with([](MeleeStandFacts& g) { g.targetTankYd = kMeleeStandTankYd; }) == MeleeStand::Close, "the tank fights it there");
+        Check(with([](MeleeStandFacts& g) { g.tankUp = false; }) == MeleeStand::NoTank, "no tank to stay with");
+        Check(with([](MeleeStandFacts& g) { g.msHeld = kMeleeStandMaxMs - 1; }) == MeleeStand::Stay, "still waiting before the bound");
+        Check(with([](MeleeStandFacts& g) { g.msHeld = kMeleeStandMaxMs; }) == MeleeStand::TimeLimit, "the wait is bounded");
+        // the bound of a fight is not started again by the pause between two questions in it
+        Check(kMeleeStandLookMs < kMeleeStandQuietMs && kMeleeStandQuietMs < kMeleeStandMaxMs, "the times fit together");
+    }
+
+    void TestThreatHold()
+    {
+        ThreatHoldFacts f;
+        f.onTank = true;
+        f.mine = 800.0f;
+        f.tank = 1000.0f;
+        f.hit = 100.0f;
+        f.melee = true;
+        auto with = [&](auto change)
+        {
+            ThreatHoldFacts g = f;
+            change(g);
+            return DecideThreatHold(g);
+        };
+        Check(DecideThreatHold(f) == ThreatHoldVerdict::Below, "one more hit stays below the limit");
+        Check(with([](ThreatHoldFacts& g) { g.hit = 300.0f; }) == ThreatHoldVerdict::Stay, "one more hit would take it in melee");
+        Check(with([](ThreatHoldFacts& g) { g.hit = 300.0f; g.melee = false; }) == ThreatHoldVerdict::Below,
+              "from afar the limit is higher");
+        Check(with([](ThreatHoldFacts& g) { g.hit = 500.0f; g.melee = false; }) == ThreatHoldVerdict::Stay, "but there is one");
+        Check(with([](ThreatHoldFacts& g) { g.mine = 5000.0f; g.onTank = false; }) == ThreatHoldVerdict::NotOnTank,
+              "a unit that is not on the tank is fought");
+        Check(with([](ThreatHoldFacts& g) { g.mine = 5000.0f; g.unitHpPct = kThreatHoldDyingPct - 1.0f; }) == ThreatHoldVerdict::Dying,
+              "a unit that is nearly dead is finished");
+        Check(with([](ThreatHoldFacts& g) { g.mine = g.hit = g.tank = 0.0f; }) == ThreatHoldVerdict::Stay,
+              "the tank has not hit it yet: wait");
+        Check(with([](ThreatHoldFacts& g) { g.mine = 0.0f; g.hit = 0.0f; }) == ThreatHoldVerdict::Below, "the first hit is free");
+
+        Check(ThreatHitEstimate(0.0f, 200.0f) == 200.0f, "the first growth is the estimate");
+        Check(ThreatHitEstimate(200.0f, 0.0f) == 200.0f && ThreatHitEstimate(200.0f, -50.0f) == 200.0f, "no growth says nothing");
+        Check(ThreatHitEstimate(200.0f, 10.0f) == 200.0f * kThreatHitDecay, "a small tick lets it fade");
+        Check(ThreatHitEstimate(200.0f, 400.0f) == 400.0f, "a larger hit counts at once");
+        Check(kThreatHoldGapMs < kThreatHoldLiftMs && kThreatHoldLiftMs < kThreatHoldMaxMs, "a lift ends the hold it belongs to");
+    }
+
+    void TestShotRange()
+    {
+        for (uint32_t w : {kWeaponBow, kWeaponGun, kWeaponCrossbow})
+        {
+            Check(ShotRangeDue(true, w, 0.0f), "a shot whose range is not found gets the spell's");
+            Check(!ShotRangeDue(true, w, 25.0f), "a range set by the player is kept");
+            Check(!ShotRangeDue(true, w, kShotPullYd), "given once");
+            Check(!ShotRangeDue(false, w, 0.0f), "a class that does not pull with its shot is left alone");
+        }
+        Check(!ShotRangeDue(true, 16, 0.0f), "a thrown weapon is found by its name");
+    }
+
+    void TestMarksWait()
+    {
+        Check(!MarksWait(kMarksAlways, false, LeadState::Recovery, PullState::None), "0: the marks go up as before");
+        for (uint32_t mode : {kMarksNotInRest, kMarksWithPull})
+        {
+            Check(!MarksWait(mode, true, LeadState::Combat, PullState::None), "the marks of a fight stay");
+            Check(!MarksWait(mode, true, LeadState::PostCombat, PullState::Approaching), "also when it begins in a rest");
+            Check(MarksWait(mode, false, LeadState::PostCombat, PullState::None), "the fight is over: no mark on the next pack");
+            Check(MarksWait(mode, false, LeadState::Recovery, PullState::Approaching), "a member is brought back");
+            Check(MarksWait(mode, false, LeadState::WaitingReady, PullState::WaitingParty), "somebody drinks");
+            Check(MarksWait(mode, false, LeadState::Travelling, PullState::None), "no pull: nothing to open");
+            // the pull waits for its skull: held here it would never come
+            for (PullState p : {PullState::Marking, PullState::Initiating, PullState::Establishing, PullState::Established})
+                for (LeadState s : {LeadState::PostCombat, LeadState::WaitingReady, LeadState::Recovery, LeadState::PrePull})
+                    Check(!MarksWait(mode, false, s, p), "a pull under way has its marks");
+        }
+        for (PullState p : {PullState::Approaching, PullState::WaitingParty, PullState::WaitingPatrol, PullState::Failed})
+        {
+            Check(!MarksWait(kMarksNotInRest, false, LeadState::Travelling, p), "1: on the way to the pack the mark is up");
+            Check(MarksWait(kMarksWithPull, false, LeadState::Travelling, p), "2: the mark comes with the pull");
+        }
+    }
+
+    void TestPullStand()
+    {
+        Check(!PullStandCovers(kPullStandOff, true) && PullStandCovers(kPullStandHeroic, true) && !PullStandCovers(kPullStandHeroic, false) &&
+                  PullStandCovers(kPullStandAll, false), "off, heroic dungeons, every dungeon");
+        PullStandFacts f;
+        f.targetYd = 26.0f;
+        Check(DecidePullStand(f) == PullStand::Stay, "the shot is in the air");
+        f.msSinceOrder = kPullStandOffMs;
+        Check(DecidePullStand(f) == PullStand::Stay, "not in combat yet: no caster that stands off");
+        f.targetFights = f.targetMoves = true;
+        Check(DecidePullStand(f) == PullStand::Stay, "it is on its way");
+        f.targetMoves = false;
+        Check(DecidePullStand(f) == PullStand::StandsOff, "a caster that stands alone is gone to");
+        f.msSinceOrder = kPullStandOffMs - 1;
+        Check(DecidePullStand(f) == PullStand::Stay, "but not at once");
+        f.msSinceOrder = kPullStandMaxMs;
+        f.idleNearTarget = true;
+        Check(DecidePullStand(f) == PullStand::Stay, "a caster beside an idle group is not gone to");
+        f.msSinceOrder = kPullStandIdleMaxMs;
+        Check(DecidePullStand(f) == PullStand::TimeLimit, "for a time");
+        f.idleNearTarget = false;
+        f.targetMoves = true;
+        f.msSinceOrder = kPullStandMaxMs;
+        Check(DecidePullStand(f) == PullStand::TimeLimit, "a unit that never arrives");
+        f.msSinceOrder = 0;
+        f.targetYd = kPullStandReachYd;
+        Check(DecidePullStand(f) == PullStand::Close, "close");
+        f.targetYd = 26.0f;
+        f.targetOnMember = true;
+        f.idleNearTarget = true;
+        Check(DecidePullStand(f) == PullStand::OnMember, "a unit on a member that is not known to fight yet is fetched");
+        f.targetFights = true;
+        f.targetMoves = true;
+        Check(!StandsAwayOnMember(f) && DecidePullStand(f) == PullStand::OnMember, "one that runs at a member is fetched");
+        f.targetMoves = false;
+        Check(StandsAwayOnMember(f) && DecidePullStand(f) == PullStand::Stay,
+              "a caster that shoots at a member beside an idle group, far off, is not gone to");
+        f.msSinceOrder = kPullStandIdleMaxMs;
+        Check(DecidePullStand(f) == PullStand::TimeLimit, "for a time");
+        f.msSinceOrder = 0;
+        f.targetYd = kPullStandAwayYd;
+        Check(DecidePullStand(f) == PullStand::OnMember, "a nearer one is fetched");
+        f.targetYd = 26.0f;
+        f.idleNearTarget = false;
+        Check(DecidePullStand(f) == PullStand::OnMember, "and one with nobody idle beside it, wherever it stands");
+        Check(PullStandEnds(PullStand::StandsOff) && PullStandEnds(PullStand::TimeLimit) && !PullStandEnds(PullStand::Close) &&
+                  !PullStandEnds(PullStand::OnMember) && !PullStandEnds(PullStand::Stay), "one unit met is not the end of the pull");
+    }
+
+    void TestWayStop()
+    {
+        Check(!WayStopCovers(kWayStopOff, true) && WayStopCovers(kWayStopHeroic, true) && !WayStopCovers(kWayStopHeroic, false) &&
+                  WayStopCovers(kWayStopAll, false), "off, heroic dungeons, every dungeon");
+        std::vector<WayPlace> const path{{0, 0, 0}, {30, 0, 0}, {30, 60, 0}};
+        std::vector<WayPlace> const s = WaySamples(path);
+        Check(s.size() == 23 && s[1].x == 2.0f && s[15].x == 30.0f && s[15].y == 0.0f && s[22].y == 14.0f,
+              "a place every 2 yd along the path, round its corner, up to 45 yd");
+        Check(WaySamples({}).empty() && WaySamples({{1, 1, 1}}).size() == 1 && WaySamples({{1, 1, 1}, {1, 1, 1}}).size() == 1,
+              "no path, one point, no length");
+        WayUnit u;
+        u.at = {40, 0, 0};
+        u.aggroYd = 12.0f;
+        u.zReachYd = 4.0f;
+        int const enters = WayEnters(s, u);
+        Check(enters == 13, "15 yd (its range and the slack) before it: 26 yd along");
+        auto const always = [](int) { return true; };
+        Check(WayStopAt(s, u, enters, 28.0f, always) == 6, "the stop: 28 yd from it, 12 yd along");
+        Check(WayStopAt(s, u, enters, 28.0f, [](int i) { return i >= 10; }) == 10, "the first place that sees it");
+        Check(WayStopAt(s, u, enters, 28.0f, [](int) { return false; }) == -1, "never in sight before it notices: no stop");
+        u.at.z = 9.0f;
+        Check(WayEnters(s, u) == -1, "an enemy on the floor above does not notice the leader");
+        u.at = {15, 40, 0};
+        Check(WayEnters(s, u) == -1, "nor one the path passes far off");
+        Check(DecideWayStop(-1, -1, 0) == WayStop::Walk && DecideWayStop(5, -1, 0) == WayStop::Walk, "nothing to stop for, nowhere to");
+        Check(DecideWayStop(5, 3, 0) == WayStop::Cut && DecideWayStop(5, 0, 0) == WayStop::Hold && DecideWayStop(0, 0, 0) == WayStop::Hold,
+              "walk up to the stop, stand at it");
+        Check(DecideWayStop(5, 0, kWayStopMaxMs) == WayStop::Spent, "and no longer than the bound");
+        Check(WayStopOrders(true, false, false, 0) && !WayStopOrders(false, false, false, 0) && !WayStopOrders(true, true, false, 0),
+              "ordered when the party is ready and no pull is under way");
+        Check(!WayStopOrders(true, false, true, kWayOrderGapMs - 1) && WayStopOrders(true, false, true, kWayOrderGapMs),
+              "and again only after a while");
+    }
+
     void TestRowOwnGroup()
     {
         float const radius = 12.0f;
@@ -2560,14 +3159,38 @@ namespace
         // spawned near the row, standing far (a patrol, a unit pulled by someone else): still the row's
         std::vector<PackUnitFacts> patrol{U(1, true, false, false, false, 2, 2), U(4, true, true, false, false, 90, 5)};
         Check(ResolvePack(patrol, {}, radius, lead).lead == 4, "spawned at the row, standing 90 yd away: still the row's");
-        // standing near the row, spawned far (a unit that ran in): the row's too
-        std::vector<PackUnitFacts> ranIn{U(1, true, false, false, false, 2, 2), U(5, true, true, false, false, 20, 80)};
-        Check(ResolvePack(ranIn, {}, radius, lead).lead == 5, "standing 20 yd from the row: the row's");
+        // standing right at the row, spawned far (a unit that ran in): the row's too
+        std::vector<PackUnitFacts> ranIn{U(1, true, false, false, false, 2, 2), U(5, true, true, false, false, 12, 80)};
+        Check(ResolvePack(ranIn, {}, radius, lead).lead == 5, "standing at the row: the row's");
+        // another group's patrol that comes by: pulling it would bring that group
+        ranIn[1].distToPack = 17.0f;
+        ranIn[1].spawnDistToPack = 34.0f;
+        r = ResolvePack(ranIn, {}, radius, lead);
+        Check(r.lead == 0 && r.farRejected == 1, "a patrol from elsewhere 17 yd from the row: not the row's once its own group is dead");
+        ranIn.erase(ranIn.begin());
+        Check(ResolvePack(ranIn, {}, radius, lead).lead == 5, "with no evidence that the own group is dead it is taken as before");
         // the radius itself
         std::vector<PackUnitFacts> edge{U(1, true, false, false, false, 2, 2), U(6, true, true, false, false, 30, 30)};
         Check(ResolvePack(edge, {}, radius, lead).lead == 6, "exactly at the lead radius: the row's");
         edge[1].distToPack = edge[1].spawnDistToPack = 30.5f;
         Check(ResolvePack(edge, {}, radius, lead).lead == 0, "just beyond it: not");
+        // a row with a stand spot: the next group, 19 yd from the row, is out of reach from the spot
+        Check(RowLeadLimit(true, true, radius) == kNoLeadLimit && RowLeadLimit(true, false, radius) == kNoLeadLimit,
+              "a boss row has no limit, with or without a stand spot");
+        Check(RowLeadLimit(false, false, radius) == lead && RowLeadLimit(false, true, radius) == radius,
+              "a stand spot holds a pack row to its own group");
+        std::vector<PackUnitFacts> nextGroup{U(1, true, false, false, false, 2, 2), U(7, true, true, false, false, 19, 19)};
+        Check(ResolvePack(nextGroup, {}, radius, RowLeadLimit(false, false, radius)).lead == 7,
+              "without a stand spot the unit of the next group keeps the row open");
+        r = ResolvePack(nextGroup, {}, radius, RowLeadLimit(false, true, radius));
+        Check(r.lead == 0 && DecidePackState(PackState::Unknown, r.observation) == PackState::Cleared,
+              "with one the row is done with its own group");
+        nextGroup[0].alive = true;
+        Check(ResolvePack(nextGroup, {}, radius, RowLeadLimit(false, true, radius)).lead == 1,
+              "while the own group lives it is the row's as before");
+        nextGroup.erase(nextGroup.begin());
+        Check(ResolvePack(nextGroup, {}, radius, RowLeadLimit(false, true, radius)).lead == 7,
+              "and with nothing known of the own group the unit that is found counts");
         // a far unit that attacks the party is in the fight whatever the row says
         std::vector<PackUnitFacts> add{U(1, true, false, false, false, 2, 2), U(3, true, true, true, true, 70, 70)};
         r = ResolvePack(add, {}, radius, lead);
@@ -2598,6 +3221,20 @@ namespace
         std::vector<PackUnitFacts> aliveHere{U(9, true, true, false, false, 4, 4), U(3, true, true, false, false, 70, 70)};
         Check(!OwnGroupDead(aliveHere, radius, true), "a remembered kill, but a unit spawned at the row is alive");
         Check(ResolvePack(aliveHere, {}, radius, lead, true).lead == 9, "the row's own unit is the lead");
+
+        // a unit of the entry on the floor under the row (a ramp) is not the row's: the row's own two are dead, it is cleared
+        Check(SpawnOnOtherLevel(4.5f, -11.1f), "11 yd under the spot: another floor");
+        Check(!SpawnOnOtherLevel(5.0f, -7.9f), "8 yd of a stair: the same group");
+        Check(!SpawnOnOtherLevel(12.0f, 9.0f), "9 yd up over 12 yd of a slope: the same group");
+        std::vector<PackUnitFacts> ramp{U(1, true, false, false, false, 2, 2), U(2, true, false, false, false, 6, 7),
+                                        U(5, true, true, false, false, 11.9f, 11.9f)};
+        Check(!OwnGroupDead(ramp, radius) && ResolvePack(ramp, {}, radius, lead).lead == 5, "by distance alone it would be");
+        ramp[2].otherLevel = true;
+        Check(OwnGroupDead(ramp, radius), "the group on the ramp is dead");
+        r = ResolvePack(ramp, {}, radius, lead);
+        Check(r.lead == 0 && DecidePackState(PackState::Unknown, r.observation) == PackState::Cleared, "the row is cleared");
+        ramp[2].attackingParty = ramp[2].inCombat = true;
+        Check(Has(ResolvePack(ramp, {}, radius, lead).core, 5), "it counts when it attacks the party");
 
         // an engaged (locked) pack is not re-judged
         std::vector<PackUnitFacts> locked{U(1, true, false, false, false, 2, 2), U(3, true, true, true, true, 70, 70)};
@@ -2860,11 +3497,15 @@ namespace
                   "the labels the failure reasons are written with");
         }
 
-        Check(!WalkBackFromEntrance(true, 5, true, 150.0f), "150 yd exactly -> resume directly");
-        Check(WalkBackFromEntrance(true, 5, true, 150.5f), "past 150 yd on an anchor route -> walk back");
-        Check(!WalkBackFromEntrance(false, 5, true, 630.0f), "no anchors -> resume directly however far");
-        Check(!WalkBackFromEntrance(true, 0, true, 630.0f), "resume step 0 -> nothing to walk back");
-        Check(!WalkBackFromEntrance(true, 5, false, 630.0f), "resume step without a position -> no walk back");
+        Check(!WalkBackFromEntrance(true, 5, true, 150.0f, 0.0f), "150 yd exactly -> resume directly");
+        Check(WalkBackFromEntrance(true, 5, true, 150.5f, 0.0f), "past 150 yd on an anchor route -> walk back");
+        Check(!WalkBackFromEntrance(false, 5, true, 630.0f, 0.0f), "no anchors -> resume directly however far");
+        Check(!WalkBackFromEntrance(true, 0, true, 630.0f, 0.0f), "resume step 0 -> nothing to walk back");
+        Check(!WalkBackFromEntrance(true, 5, false, 630.0f, 0.0f), "resume step without a position -> no walk back");
+        Check(WalkBackFromEntrance(true, 18, true, 125.0f, 106.0f) && WalkBackFromEntrance(true, 18, true, 125.0f, -106.0f),
+              "a near step several floors up or down -> walk back");
+        Check(!WalkBackFromEntrance(true, 18, true, 125.0f, kWalkBackFloorsYd) && !WalkBackFromEntrance(false, 18, true, 125.0f, 106.0f),
+              "a hill or a stair, or no anchors -> resume directly");
 
         // steps: anchor, pack (cleared), anchor, boss (killed), anchor, resume
         std::vector<uint8_t> visited = {1, 1, 1, 1, 1, 0};
@@ -2874,6 +3515,31 @@ namespace
         std::vector<uint8_t> v2 = {1, 1, 1};
         ReopenPathAnchors(v2, {true, true, true}, 1);
         Check(v2 == std::vector<uint8_t>({0, 1, 1}), "anchors at or after the resume step are untouched");
+
+        {
+            // the walk back leaves out a dead end: in over 1 and 2, the boss 3, back over 4 and 5, on to 6
+            AnchorSpot const a0{true, false, 0.f, 0.f, 0.f}, a1{true, false, 40.f, 0.f, 0.f}, a2{true, false, 80.f, 0.f, 0.f};
+            AnchorSpot const boss{false, false, 100.f, 0.f, 0.f}, b2{true, false, 81.f, 2.f, 0.5f},
+                b1{true, false, 41.f, 3.f, 0.5f}, on{true, false, 40.f, 50.f, 0.f};
+            std::vector<AnchorSpot> const spots = {a0, a1, a2, boss, b2, b1, on};
+            Check(AnchorsInDeadEnds(spots, 7) == std::vector<bool>({false, false, true, false, true, false, false}),
+                  "past the dead end: in and out again are left out, both visits of the turn-off stay");
+            Check(AnchorsInDeadEnds(spots, 3) == std::vector<bool>(7, false), "resume at the boss in the dead end: the way in stays");
+            Check(AnchorsInDeadEnds(spots, 5) == std::vector<bool>(7, false), "resume on the way back: the way in stays");
+            Check(AnchorsInDeadEnds(spots, 99) == AnchorsInDeadEnds(spots, 7), "a resume step past the end is the end");
+            std::vector<AnchorSpot> floors = spots;
+            floors[5].z = kAnchorSameSpotDz + 0.5f;
+            floors[4].z = kAnchorSameSpotDz + 0.5f;
+            Check(AnchorsInDeadEnds(floors, 7) == std::vector<bool>(7, false), "the same place on another floor is no loop");
+            std::vector<AnchorSpot> zoned = spots;
+            zoned[5].zone = zoned[4].zone = true;
+            Check(AnchorsInDeadEnds(zoned, 7) == std::vector<bool>(7, false), "an anchor with a zone closes no loop");
+            // two dead ends one after the other from the same turn-off go as one
+            std::vector<AnchorSpot> const two = {a1, a2, b1, on, a1, on};
+            Check(AnchorsInDeadEnds(two, 6) == std::vector<bool>({false, true, true, true, false, false}),
+                  "the latest visit of the spot ends the loop");
+            Check(AnchorsInDeadEnds({}, 0).empty(), "no steps");
+        }
 
         Check(ResumeStepAfterWipe(-1, 7) == 0 && ResumeStepAfterWipe(3, 7) == 4 && ResumeStepAfterWipe(9, 7) == 7,
               "resume: no checkpoint -> 0, after the checkpoint, never ahead of the route");
@@ -2899,16 +3565,23 @@ namespace
               "leader combat as set -> no change");
         Check(StrategyDelta(LeaderCombatStrategies(), hasSet({"dungeon lead", "cc"})) == "+mark rti",
               "leader lost mark rti -> +mark rti");
-        Check(StrategyDelta(LeaderNonCombatStrategies(), hasSet({"dungeon lead", "grind"})).empty(),
+        Check(StrategyDelta(LeaderNonCombatStrategies(), hasSet({"dungeon lead", "dungeon lead pull"})).empty(),
               "leader non-combat as set -> no change");
         Check(StrategyAll(FollowerNonCombatStrategies()) == "+follow,-passive,-stay,-grind,-dungeon lead,-new rpg,-rpg,-loot,+dungeon lead run back",
               "session start: the follower set, with the run back");
         Check(StrategyAll(DeadStrategies()) == "+dungeon lead run back", "session start: the dead state, leader and followers");
         Check(StrategyDelta(FollowerNonCombatStrategies(), hasSet({"follow"})) == "+dungeon lead run back",
               "lost the run back -> +dungeon lead run back only");
-        Check(StrategyAll(LeaderNonCombatStrategies()) == "+dungeon lead,+grind,-passive,-stay,-new rpg,-rpg,-loot",
-              "session start: the same leader non-combat set as before");
+        Check(StrategyAll(LeaderNonCombatStrategies()) == "+dungeon lead,+dungeon lead pull,-grind,-passive,-stay,-new rpg,-rpg,-loot",
+              "session start: the leader pulls with the module's own strategy");
+        Check(StrategyDelta(LeaderNonCombatStrategies(), hasSet({"dungeon lead", "dungeon lead pull", "grind"})) == "-grind",
+              "grind put back -> -grind only");
         Check(StrategyAll(LeaderCombatStrategies()) == "+dungeon lead,+cc,+mark rti", "session start: leader combat set");
+        Check(StrategyAll(LeaderCombatStrategies(1)) == "+dungeon lead,+cc,+mark rti", "a warrior leader keeps the class's cc");
+        Check(StrategyAll(LeaderCombatStrategies(kLeaderClassDruid)) == "+dungeon lead,-cc,+mark rti",
+              "a druid leader runs without cc: its spells would take it out of bear form");
+        Check(StrategyDelta(LeaderCombatStrategies(kLeaderClassDruid), hasSet({"dungeon lead", "cc", "mark rti"})) == "-cc",
+              "a druid leader with cc on -> -cc only");
     }
 
     // The run context id changes with any part of the stack and is stable otherwise;
@@ -2994,6 +3667,64 @@ namespace
         Check(w.Summarize().count == 0, "reset starts a new window");
     }
 
+    // The signature of a member's talents: the same entries in any order give the same signature, any change another.
+    void TestTalentSignature()
+    {
+        uint64_t const a = TalentEntrySignature(11111, 1) + TalentEntrySignature(22222, 3) + TalentEntrySignature(33333, 1);
+        uint64_t const b = TalentEntrySignature(33333, 1) + TalentEntrySignature(11111, 1) + TalentEntrySignature(22222, 3);
+        Check(TalentSignatureFinish(a, 5, 80, 1) == TalentSignatureFinish(b, 5, 80, 1), "the order of the entries does not count");
+        uint64_t const swapped = TalentEntrySignature(11111, 1) + TalentEntrySignature(22223, 3) + TalentEntrySignature(33333, 1);
+        Check(TalentSignatureFinish(a, 5, 80, 1) != TalentSignatureFinish(swapped, 5, 80, 1), "another talent rank is another signature");
+        uint64_t const otherMask = TalentEntrySignature(11111, 1) + TalentEntrySignature(22222, 1) + TalentEntrySignature(33333, 1);
+        Check(TalentSignatureFinish(a, 5, 80, 1) != TalentSignatureFinish(otherMask, 5, 80, 1), "another spec mask on an entry is another signature");
+        Check(TalentSignatureFinish(a, 5, 80, 1) != TalentSignatureFinish(a, 5, 80, 2), "another active spec is another signature");
+        Check(TalentSignatureFinish(a, 5, 80, 1) != TalentSignatureFinish(a, 5, 79, 1), "another level is another signature");
+        Check(TalentSignatureFinish(a, 5, 80, 1) != TalentSignatureFinish(a, 2, 80, 1), "another class is another signature");
+        Check(TalentSignatureFinish(0, 5, 80, 1) != TalentSignatureFinish(0, 5, 80, 3), "no talents: the spec still counts");
+    }
+
+    // The key of a kept strategy set: every switch, the class and the role tell sets apart.
+    void TestStrategySetKey()
+    {
+        std::set<uint32_t> keys;
+        for (uint32_t bits = 0; bits < 128; ++bits)
+            for (uint32_t cls : {1u, 5u, 11u})
+                keys.insert(StrategySetKey(bits & 1, bits & 2, bits & 4, bits & 8, bits & 16, bits & 32, cls, bits & 64));
+        Check(keys.size() == 128u * 3u, "every combination of switches, class and role has its own key");
+        Check(StrategySetKey(true, false, true, false, true, false, 7, false) ==
+                  StrategySetKey(true, false, true, false, true, false, 7, false),
+              "the key is stable");
+    }
+
+    // The guard pass's time by section: summed over the sessions of a pass, one sample per pass.
+    void TestGuardParts()
+    {
+        GuardParts g;
+        for (int pass = 0; pass < 10; ++pass)
+        {
+            g.Charge(GuardSection::Pull, 100);
+            g.Charge(GuardSection::Pull, 50);  // a second session of the same pass adds up
+            g.Charge(GuardSection::Observe, 10u * uint32_t(pass + 1));
+            g.EndPass();
+        }
+        DurationWindow::Summary const pull = g.windows[size_t(GuardSection::Pull)].Summarize();
+        Check(pull.count == 10 && pull.p50 == 150 && pull.max == 150, "a section is summed over the sessions of a pass");
+        DurationWindow::Summary const obs = g.windows[size_t(GuardSection::Observe)].Summarize();
+        Check(obs.count == 10 && obs.max == 100, "a section has one sample per pass");
+        Check(g.windows[size_t(GuardSection::Target)].Summarize().count == 10 &&
+                  g.windows[size_t(GuardSection::Target)].Summarize().max == 0,
+              "a section no pass reached counts 0");
+        g.Charge(GuardSection::Setup, UINT32_MAX);
+        g.Charge(GuardSection::Setup, 5);
+        g.EndPass();
+        Check(g.windows[size_t(GuardSection::Setup)].Summarize().max == UINT32_MAX, "the sum saturates");
+        g.Reset();
+        Check(g.windows[size_t(GuardSection::Pull)].Summarize().count == 0, "reset starts a new window");
+        Check(std::string(ToString(GuardSection::Controllers)) == "controllers" &&
+                  std::string(ToString(GuardSection::Strategies)) == "strategies",
+              "section names");
+    }
+
     void TestMoonRelease()
     {
         Check(!ReleaseUnlandedMoon(false, false, false), "inside the grace window the moon stays");
@@ -3046,7 +3777,7 @@ namespace
                                    "mark_moon", "combat_unit_joined", "mob_fleeing", "cc_outcome", "cc_landed",
                                    "cc_released", "dead_member_state", "strategy_restored", "pull_gate",
                                    "boss_state", "boss_state_conflict", "pickup_hold", "pickup_hold_end",
-                                   "unit_evaded", "fall_rescue", "rest_hold"})
+                                   "unit_evaded", "fall_rescue", "rest_hold", "heal_probe", "pre_pull", "mesh_end"})
             Check(LivenessRepeatEvent(repeat) && !LivenessCountsEvent(repeat),
                   (std::string("a repeating wait or flap report is not progress: ") + repeat).c_str());
         for (char const* progress : {"state_transition", "mob_died", "boss_killed", "pull_start", "pull_established",
@@ -4147,6 +4878,134 @@ namespace
         }
     }
 
+    void TestPoolStart()
+    {
+        // a run that never got going goes back to the queue a bounded number of times
+        Check(RunRequeued(false, 0, 2), "a run that never started is queued again");
+        Check(RunRequeued(false, 1, 2), "and again the second time");
+        Check(!RunRequeued(false, 2, 2), "and then counts as lost: the retries are bounded");
+        Check(!RunRequeued(true, 0, 2), "a run that started is never queued again");
+        Check(!RunRequeued(false, 0, 0), "a cap of 0 queues nothing");
+
+        // an idle bot: Ready, no group
+        IdleBotFacts f;
+        Check(JudgeIdleBot(f) == IdleCare::Calm, "an idle live bot is calmed");
+        f.calmed = true;
+        Check(JudgeIdleBot(f) == IdleCare::Nothing, "and left alone once it is");
+        f.alive = false;
+        Check(JudgeIdleBot(f) == IdleCare::Revive, "a dead idle bot is stood up");
+        f.calmed = false;
+        Check(JudgeIdleBot(f) == IdleCare::Revive, "also when it was never calmed");
+        f.reachable = false;
+        Check(JudgeIdleBot(f) == IdleCare::Nothing, "a bot in the middle of a teleport waits for the next look");
+        f = IdleBotFacts{};
+        f.idle = false;
+        Check(JudgeIdleBot(f) == IdleCare::Nothing, "a bot a party took, never calmed: nothing to undo");
+        f.alive = false;
+        Check(JudgeIdleBot(f) == IdleCare::Nothing, "a dead bot in a party is the party's own business");
+        f.calmed = true;
+        Check(JudgeIdleBot(f) == IdleCare::Uncalm, "a calmed bot a party took is attackable again");
+        f.reachable = false;
+        Check(JudgeIdleBot(f) == IdleCare::Nothing, "out of reach: the next look");
+
+        // a bot of the queue fill waits like a Ready one, until it has a group
+        Check(BotWaitsForParty(true, false, false, false), "a Ready bot without a group waits");
+        Check(BotWaitsForParty(false, true, false, false), "a bot taken for the queue fill waits in the finder");
+        Check(!BotWaitsForParty(false, true, true, false), "with a group it is the party's");
+        Check(!BotWaitsForParty(false, true, false, true), "on its way into a dungeon it is no longer idle");
+        Check(!BotWaitsForParty(false, false, false, false), "a leased bot of a party does not wait");
+        Check(JudgeQueueBot(true, false) == QueueBotCare::Nothing, "a live bot out of combat is ready for the proposal");
+        Check(JudgeQueueBot(false, false) == QueueBotCare::StandUp, "a dead one is stood up");
+        Check(JudgeQueueBot(false, true) == QueueBotCare::StandUp, "dead and in combat: stood up first");
+        Check(JudgeQueueBot(true, true) == QueueBotCare::ClearCombat, "one in combat is taken out of it");
+
+        // before a teleport into a dungeon
+        Check(PrepareForTeleport(true, false).revive == false && PrepareForTeleport(true, false).uncalm == false,
+              "alive and attackable: nothing to do");
+        Check(PrepareForTeleport(false, false).revive && !PrepareForTeleport(false, false).uncalm, "dead: stood up");
+        Check(!PrepareForTeleport(true, true).revive && PrepareForTeleport(true, true).uncalm,
+              "calmed: attackable before it goes in");
+        Check(PrepareForTeleport(false, true).revive && PrepareForTeleport(false, true).uncalm, "both");
+
+        // a candidate for a party
+        Check(JudgePoolCandidate(true, true, false, true) == PoolCandidate::Use, "a live idle bot is used");
+        Check(JudgePoolCandidate(true, true, false, false) == PoolCandidate::UseAfterRevive,
+              "a dead one is stood up and used, not left out");
+        Check(JudgePoolCandidate(false, true, false, true) == PoolCandidate::Skip, "not logged in: skipped");
+        Check(JudgePoolCandidate(true, false, false, true) == PoolCandidate::Skip, "no AI yet: skipped");
+        Check(JudgePoolCandidate(true, true, true, true) == PoolCandidate::Skip, "in a group: left alone");
+        Check(JudgePoolCandidate(true, true, true, false) == PoolCandidate::Skip, "dead in a group: left alone");
+    }
+
+    void TestPartyGroup()
+    {
+        PartyGroupFacts f;
+        f.inGroup = true;
+        Check(JudgePartyGroup(f).after == PartyGroupAfter::Nothing && !JudgePartyGroup(f).leaveOther,
+              "a member in the party's group: nothing to do");
+
+        // in a group of its own, the party's group holding its place: out of the other one, linked again
+        f = PartyGroupFacts{};
+        f.inOtherGroup = true;
+        f.slotInGroup = true;
+        PartyGroupStep s = JudgePartyGroup(f);
+        Check(s.leaveOther && s.after == PartyGroupAfter::Relink, "in another group, slot kept: leaves it, linked again");
+
+        // out of every group (it left): added again
+        f = PartyGroupFacts{};
+        s = JudgePartyGroup(f);
+        Check(!s.leaveOther && s.after == PartyGroupAfter::Join, "in no group: added to the party's group");
+        f.slotInGroup = true;
+        s = JudgePartyGroup(f);
+        Check(!s.leaveOther && s.after == PartyGroupAfter::Relink, "in no group, slot kept: linked again");
+
+        // in another group, no slot: out of it, then added
+        f = PartyGroupFacts{};
+        f.inOtherGroup = true;
+        s = JudgePartyGroup(f);
+        Check(s.leaveOther && s.after == PartyGroupAfter::Join, "in another group, no slot: leaves it, then joins");
+
+        // a group with a player in it is never the pool's to change
+        f.otherForeign = true;
+        s = JudgePartyGroup(f);
+        Check(!s.leaveOther && s.after == PartyGroupAfter::Blocked, "the other group is foreign: left alone, said");
+        f.slotInGroup = true;
+        Check(JudgePartyGroup(f).after == PartyGroupAfter::Blocked && !JudgePartyGroup(f).leaveOther,
+              "and the slot does not change that");
+
+        // no room: nothing is left, nothing is joined
+        f = PartyGroupFacts{};
+        f.inOtherGroup = true;
+        f.groupFull = true;
+        s = JudgePartyGroup(f);
+        Check(!s.leaveOther && s.after == PartyGroupAfter::Blocked, "the party's group is full: left as it is");
+        f.slotInGroup = true;
+        Check(JudgePartyGroup(f).after == PartyGroupAfter::Relink, "full, but the slot is its own: linked again");
+
+        // the party's group is gone: the tank makes it again, the others wait for it
+        f = PartyGroupFacts{};
+        f.groupExists = false;
+        s = JudgePartyGroup(f);
+        Check(!s.leaveOther && s.after == PartyGroupAfter::Nothing, "group gone, not the tank: waits");
+        f.isTank = true;
+        s = JudgePartyGroup(f);
+        Check(!s.leaveOther && s.after == PartyGroupAfter::Form, "group gone, the tank: makes it again");
+        f.inOtherGroup = true;
+        s = JudgePartyGroup(f);
+        Check(s.leaveOther && s.after == PartyGroupAfter::Form, "the tank in another group: leaves it first");
+        f.otherForeign = true;
+        Check(JudgePartyGroup(f).after == PartyGroupAfter::Blocked, "or is left alone when that group is foreign");
+        Check(!PartyGroupForeign(false, 2, 2), "a group of two members of this party is the pool's");
+        Check(PartyGroupForeign(false, 3, 2), "a slot that is no member of this party (a player, offline or not, another bot) makes it foreign");
+        Check(PartyGroupForeign(false, 2, 0), "a group of strangers is foreign");
+        Check(PartyGroupForeign(true, 2, 2), "a battleground group is foreign");
+        f = PartyGroupFacts{};
+        f.groupExists = false;
+        f.inGroup = true;  // a stale pointer is no membership of a group that is gone
+        f.isTank = true;
+        Check(JudgePartyGroup(f).after == PartyGroupAfter::Form, "a group that is gone holds nobody");
+    }
+
     void TestPartyTeam()
     {
         Check(ChoosePartyTeam(10, 3) == 0, "more whole Alliance parties: Alliance");
@@ -4221,6 +5080,10 @@ namespace
             for (uint32_t pass = 1; pass <= 16; ++pass)
                 ++at16[PartyForRun(four, 16, pass, 5)];
             Check(at16[1] == 4 && at16[2] == 4 && at16[3] == 4 && at16[4] == 4, "level 16: the four parties take four runs each");
+            int at17[kPartyMax + 1] = {};
+            for (uint32_t pass = 1; pass <= 16; ++pass)
+                ++at17[PartyForRun(four, 17, pass, 5)];
+            Check(at17[1] == 4 && at17[2] == 4 && at17[3] == 4 && at17[4] == 4, "level 17: the four parties take four runs each");
         }
         // P5 takes the place of P4 where death knights exist, and only there
         std::vector<PartySlot> const withDk = ParsePartySet("1 2 3 4/5");
@@ -4314,6 +5177,32 @@ namespace
         Check(!BearPullsByAttack(true, false, true), "a stand spot is never pulled by attack");
         Check(!BearPullsByAttack(false, false, false) && !BearPullsByAttack(false, true, true),
               "no other tank's pull is changed");
+    }
+
+    void TestWalkForm()
+    {
+        WalkFormFacts f;
+        f.bearTank = f.knowsAForm = true;
+        Check(WalkFormDue(f), "a bear tank out of its form shifts when it walks on");
+        // each of these alone keeps it as it is
+        auto with = [&](auto change)
+        {
+            WalkFormFacts g = f;
+            change(g);
+            return WalkFormDue(g);
+        };
+        Check(!with([](WalkFormFacts& g) { g.bearTank = false; }), "no other leader shifts");
+        Check(!with([](WalkFormFacts& g) { g.inBearForm = true; }), "in its form already");
+        Check(!with([](WalkFormFacts& g) { g.knowsAForm = false; }), "no form learned");
+        Check(!with([](WalkFormFacts& g) { g.inCombat = true; }), "in combat the class AI shifts");
+        Check(!with([](WalkFormFacts& g) { g.busy = true; }), "a cast or a drink is not cut off");
+        Check(!with([](WalkFormFacts& g) { g.apart = true; }), "not in the water and not on a mount");
+        // a heal on the walk and the shift after it do not take turns
+        f.shifted = true;
+        f.msSinceShift = kWalkFormEveryMs - 1;
+        Check(!WalkFormDue(f), "one shift in the interval");
+        f.msSinceShift = kWalkFormEveryMs;
+        Check(WalkFormDue(f), "and the next one after it");
     }
 
     void TestDpsSpec()
@@ -4421,19 +5310,58 @@ namespace
                   kind("mana...") == ChatWord::Rest && kind("oom.!") == ChatWord::Rest,
               "a run of full stops and exclamation marks after the word");
         Check(kind("  oom  ") == ChatWord::Rest && kind("\tready\t") == ChatWord::Ready, "spaces around it");
-        Check(kind("oom pls") == ChatWord::None && kind("I am oom") == ChatWord::None && kind("ready ready") == ChatWord::None &&
-                  kind("ready to go") == ChatWord::None && kind("no oom") == ChatWord::None,
-              "a word inside a sentence is not the word");
+        // a short message with the word in it
+        Check(kind("oom pls") == ChatWord::Rest && kind("I am oom") == ChatWord::Rest && kind("oom piju") == ChatWord::Rest &&
+                  kind("jsem oom") == ChatWord::Rest && kind("need mana") == ChatWord::Rest &&
+                  kind("drinking now") == ChatWord::Rest && kind("Jsem OOM, piju!") == ChatWord::Rest &&
+                  kind("sorry, oom, drinking a bit") == ChatWord::Rest,
+              "the word anywhere in a short message, Czech and English");
+        Check(kind("ready to go") == ChatWord::Ready && kind("ok ready") == ChatWord::Ready && kind("jsem ready") == ChatWord::Ready,
+              "ready too");
+        Check(std::string(ParseChatWord("jsem oom").word) == "oom" && std::string(ParseChatWord("need mana").word) == "mana",
+              "the word that was found");
+        Check(kind("one two three four five oom") == ChatWord::Rest && kind("one two three four five six oom") == ChatWord::None,
+              "up to six words");
+        Check(kind("oom and ready") == ChatWord::None, "words of both kinds say nothing");
+        Check(kind("no oom") == ChatWord::None && kind("not ready") == ChatWord::None && kind("not drinking") == ChatWord::None &&
+                  kind("I'm not oom") == ChatWord::None && kind("don't need mana") == ChatWord::None &&
+                  kind("nejsem ready") == ChatWord::None && kind("oom ne") == ChatWord::None,
+              "a denial is not the word");
+        Check(kind("no mana") == ChatWord::Rest && kind("healer has no mana") == ChatWord::Rest && kind("No mana!") == ChatWord::Rest &&
+                  kind("we have no more mana") == ChatWord::Rest && kind("nemam mana") == ChatWord::Rest &&
+                  kind("nem\xc3\xa1m mana") == ChatWord::Rest,
+              "no mana is the word, in English and in Czech");
+        Check(std::string(ParseChatWord("healer has no mana").word) == "mana", "the word that was found");
+        Check(kind("no mana not ready") == ChatWord::None && kind("not ready, no mana") == ChatWord::None &&
+                  kind("no mana ready") == ChatWord::None && kind("no ready") == ChatWord::None && kind("don't have mana") == ChatWord::None,
+              "a denial or both kinds in the same message are still nothing");
+        Check(kind("no, mana is fine") == ChatWord::None && kind("no. mana ok") == ChatWord::None &&
+                  kind("no mana, thanks") == ChatWord::Rest,
+              "a punctuation mark between the no and the mana makes the no a denial");
+        Check(kind("release") == ChatWord::Release && kind("Release!") == ChatWord::Release && kind("release pls") == ChatWord::Release &&
+                  kind("jsem mrtvy, release") == ChatWord::Release,
+              "release is a word");
+        Check(kind("don't release") == ChatWord::None && kind("release?") == ChatWord::None && kind("release ready") == ChatWord::None &&
+                  kind("no release") == ChatWord::None,
+              "not in a question, a denial or with another word");
+        Check(kind("am I ready?") == ChatWord::None && kind("oom? ") == ChatWord::None && kind("jsi ready ?") == ChatWord::None,
+              "a question is not the word");
+        Check(kind("boom") == ChatWord::None && kind("woom oom2") == ChatWord::None && kind("manager") == ChatWord::None &&
+                  kind("drinks") == ChatWord::None,
+              "only whole words");
+        Check(kind("!oom now") == ChatWord::None && kind("/p oom") == ChatWord::None && kind(".oom") == ChatWord::None,
+              "a command is not the word");
         Check(kind("ready?") == ChatWord::None && kind("mana?") == ChatWord::None, "a question is not a command");
         Check(kind("") == ChatWord::None && kind("!") == ChatWord::None && kind("   ") == ChatWord::None && kind(".") == ChatWord::None,
               "nothing, or marks alone");
         Check(kind("oomm") == ChatWord::None && kind("g") == ChatWord::None && kind("goo") == ChatWord::None &&
                   kind("drink") == ChatWord::None && kind("drinkin") == ChatWord::None && kind("rdy") == ChatWord::None &&
-                  kind("o om") == ChatWord::None && kind("oo!m") == ChatWord::None,
+                  kind("o om") == ChatWord::None && kind("oo!m") == ChatWord::None && kind("o\xc3\xb6m") == ChatWord::None,
               "near misses are not words");
         Check(kind("oom\n") == ChatWord::None && kind("oom\n!") == ChatWord::None, "no control characters inside");
         Check(kind("!oom") == ChatWord::None && kind("/oom") == ChatWord::None && kind("#p oom") == ChatWord::None,
               "a prefix is not the word");
+        Check(kind("oom\n") == ChatWord::None && kind("oom\tmana") == ChatWord::Rest, "a tab separates, a newline is none");
         Check(std::string(ParseChatWord("OOM!").word) == "oom" && std::string(ParseChatWord(" Ready. ").word) == "ready",
               "the word is reported in lower case, without the marks");
         Check(kind("\xc3\x96om") == ChatWord::None && kind("o\xc3\xb6m") == ChatWord::None, "ASCII only");
@@ -4446,6 +5374,23 @@ namespace
                   !IsPartyChatType(0x07, false),
               "raid, raid leader, say and whisper are not party chat");
         Check(!IsPartyChatType(0x02, true), "addon traffic is no one speaking");
+
+        // "release" answers a dead bot that is held for a resurrection
+        ChatWordFacts rel;
+        rel.word = ChatWord::Release;
+        rel.sessionHasPlayer = true;
+        rel.senderIsSessionPlayer = true;
+        Check(DecideChatWord(rel) == ChatWhy::NoHold, "release with nobody held: nothing to release");
+        rel.rezHoldOn = true;
+        Check(DecideChatWord(rel) == ChatWhy::Accepted, "release with a bot held: accepted");
+        rel.senderAlive = false;
+        Check(DecideChatWord(rel) == ChatWhy::PlayerDead, "a dead player's release is not heard");
+        rel.senderAlive = true;
+        rel.senderIsSessionPlayer = false;
+        Check(DecideChatWord(rel) == ChatWhy::OtherPlayer, "another player's release is not heard");
+        rel.senderIsSessionPlayer = true;
+        rel.senderIsBot = true;
+        Check(DecideChatWord(rel) == ChatWhy::Bot, "nor a bot's");
 
         // ---- who may command
         ChatWordFacts player;
@@ -5106,6 +6051,10 @@ namespace
     {
         Check(!RouteWaypointFallbackUsable(20.0f), "the stop the walk just came from is not a fallback");
         Check(RouteWaypointFallbackUsable(120.0f), "an earlier stop far away (after a wipe) is");
+        Check(!PartialWaypointRepeats(true, false, 0.0f), "a first cut path to an earlier stop is walked");
+        Check(PartialWaypointRepeats(true, true, 3.0f), "the same cut end again for the step is passed over");
+        Check(!PartialWaypointRepeats(true, true, kPartialWaypointSameYd + 1.0f), "another cut end is walked");
+        Check(!PartialWaypointRepeats(false, true, 0.0f), "a whole path to the stop is always walked");
     }
 
     // Step walk limit: consecutive walk ticks add up, a gap (fight, wait, pause) does not; an
@@ -5303,6 +6252,83 @@ void TestDropDecision()
     g.fallHeight = 45.f;
     Check(DecideDrop(g) == DropVerdict::TooHigh, "not beyond it");
     Check(!DropPathEndsShort(false, false, 0.f, 5), "a complete path never ends short");
+    // The end of the mesh: a partial path that is only the start and the destination.
+    Check(PathIsStraightToDest(true, 2, 0.5f, 500.f), "a partial path of two points that ends at the destination is that shape");
+    Check(!PathIsStraightToDest(false, 2, 0.f, 500.f), "a complete path is not");
+    Check(PathEndsThroughRock(true, 4, 1.4f, 10.0f), "a partial path whose last piece goes straight up ends through rock");
+    Check(!PathEndsThroughRock(false, 4, 1.4f, 10.0f), "a whole path does not, however steep it ends");
+    Check(!PathEndsThroughRock(true, 4, 1.4f, -10.0f) && !PathEndsThroughRock(true, 4, 1.0f, 4.9f) &&
+              !PathEndsThroughRock(true, 4, 8.0f, 10.0f),
+          "nor one that ends downwards, with a low step or on a slope");
+    {
+        PocketFacts p;
+        p.endsThroughRock = p.refValid = true;
+        p.refDist = 13.0f;
+        p.wayBack = false;
+        Check(PocketRescueDue(p), "no way on and none back to the last good spot: put back");
+        PocketFacts q = p;
+        q.wayBack = true;
+        Check(!PocketRescueDue(q), "a leader that can walk back is in no pocket");
+        q = p;
+        q.jumpRoute = true;
+        Check(!PocketRescueDue(q), "behind an authored jump there is no way back on purpose");
+        q = p;
+        q.refDist = kPocketRefMaxYd + 1.0f;
+        Check(!PocketRescueDue(q), "a spot far off is not where it fell from");
+        q = p;
+        q.refValid = false;
+        Check(!PocketRescueDue(q), "nor without such a spot");
+        q = p;
+        q.rescues = kPocketMaxRescues;
+        Check(!PocketRescueDue(q), "twice in a run at most");
+    }
+    Check(!PathIsStraightToDest(true, 3, 0.f, 500.f), "a partial path with a middle point follows the mesh");
+    Check(!PathIsStraightToDest(true, 2, 20.f, 500.f), "a partial path that ends short of the destination is a real end");
+    Check(PathIsStraightToDest(true, 2, kAirPathEndYd, 60.f), "the end counts within a yard and a half of the destination");
+    Check(!PathIsStraightToDest(true, 2, kAirPathEndYd + 0.5f, 60.f), "and not beyond");
+    Check(!PathIsStraightToDest(true, 2, 0.f, kAirPathMinYd), "a hop of a few yards (a ledge, a gap) is left to the drop and stuck logic");
+    Check(PathIsStraightToDest(true, 2, 0.f, kAirPathMinYd + 1.f), "a longer line is judged");
+    Check(!LineHangsInAir(0) && !LineHangsInAir(kAirUnsupportedSamples - 1), "a line with a floor under most of it is walked as before");
+    Check(LineHangsInAir(kAirUnsupportedSamples), "a run of points with no floor below hangs in the air");
+    Check(kAirDeepYd > kDropMaxHeightNoFallDamage && kAirSearchYd > kAirDeepYd, "air is deeper than any staged drop, and the floor is looked for further down");
+    // a sample is air only with a floor far below it; no floor is rock
+    Check(!AirSample(false, 0.f) && !AirSample(false, 1000.f), "no floor below a point is rock, not air");
+    Check(!AirSample(true, 3.f) && !AirSample(true, kAirDeepYd) && AirSample(true, kAirDeepYd + 1.f), "a floor within 150 yd is a floor");
+    // the rule is made only where the route has the authored jump
+    Check(!AirRuleApplies(false) && AirRuleApplies(true), "every dungeon without a jump walks its lines as before");
+    {
+        // the lines the routes rely on run through rock (the probe finds no floor at all): Wailing Caverns
+        // (-44.3, 4.3, -25.5) -> (-38, -41, -65), Underbog (220.1, -147.8, -0.5) -> Musel'ek: 10 samples without a floor
+        int run = 0, longest = 0;
+        for (int i = 0; i < 10; ++i)
+        {
+            run = AirSample(false, 0.f) ? run + 1 : 0;
+            longest = std::max(longest, run);
+        }
+        Check(!LineHangsInAir(longest), "a line through rock is not refused");
+        // the two edges of Anub'arak (the take-off, and the web above it), measured on the dungeon's model:
+        // the floor under each sample of the first 40 yd of the line to Anub'arak, and the height of the line over it
+        struct S { bool floor; float down; };
+        S const takeoff[] = {{true, 353.8f}, {true, 350.5f}, {true, 347.3f}, {true, 344.0f}, {true, 340.7f},
+                             {true, 234.3f}, {true, 226.6f}, {true, 223.2f}, {true, 223.8f}, {true, 220.2f}};
+        S const web[] = {{true, 24.3f}, {true, 20.5f}, {true, 16.6f}, {true, 12.2f}, {true, 7.4f}, {true, 2.6f},
+                         {true, 258.2f}, {true, 254.7f}, {true, 251.4f}, {true, 247.4f}};
+        for (auto const* line : {takeoff, web})
+        {
+            run = longest = 0;
+            for (int i = 0; i < 10; ++i)
+            {
+                run = AirSample(line[i].floor, line[i].down) ? run + 1 : 0;
+                longest = std::max(longest, run);
+            }
+            Check(LineHangsInAir(longest), "a line off an edge of Anub'arak's way hangs in the air");
+        }
+    }
+    Check(kAirProbeLenYd / kAirProbeStepYd >= kAirUnsupportedSamples, "the probe is long enough to see a run");
+    Check(DecideMeshEnd(0) == MeshEndVerdict::Hold, "standing at the end of the mesh holds first");
+    Check(DecideMeshEnd(kMeshEndHoldMs - 1) == MeshEndVerdict::Hold, "for a bounded time");
+    Check(DecideMeshEnd(kMeshEndHoldMs) == MeshEndVerdict::GiveUp, "then the objective ends");
+    Check(kMeshEndHoldMs <= 15000u, "the hold is short - far below the walk's own stuck limit");
     g = f;
     g.horizontal = 7.f;
     Check(DecideDrop(g) == DropVerdict::TooFar, "a landing far from the edge is not taken");
@@ -5432,20 +6458,24 @@ void TestDropDecision()
             return false;
         };
         for (OwnedStrategy const& o : OrphanNonCombatStrips())
-            Check(!o.on && onList(LeaderNonCombatStrategies(), o.name), "non-combat strip is something the leader session adds");
+            Check(!o.on && onList(WithPetHold(WithCcOpen(LeaderNonCombatStrategies(), true), true), o.name), "non-combat strip is something the leader session adds");
         for (OwnedStrategy const& o : OrphanCombatStrips())
-            Check(!o.on && onList(LeaderCombatStrategies(), o.name), "combat strip is something the leader session adds");
+            Check(!o.on && onList(WithPetHold(WithInterrupts(WithCcHold(WithCcOpen(LeaderCombatStrategies(), true), true), true), true), o.name), "combat strip is something the leader session adds");
         for (OwnedStrategy const& o : OrphanDeadStrips())
             Check(!o.on && onList(DeadStrategies(), o.name), "dead strip is something the session adds");
         auto hasOnly = [](std::vector<std::string> names)
         {
             return [names](char const* n) { return std::find(names.begin(), names.end(), n) != names.end(); };
         };
-        Check(StrategyDelta(OrphanNonCombatStrips(), hasOnly({"dungeon lead", "grind", "loot"})) == "-dungeon lead,-grind",
-              "orphan non-combat: the leader strategy and grind go, the owner's others stay");
+        Check(StrategyDelta(OrphanNonCombatStrips(), hasOnly({"dungeon lead", "dungeon lead pull", "loot"})) == "-dungeon lead,-dungeon lead pull",
+              "orphan non-combat: the leader strategy and its pulls go, the owner's others stay");
         Check(StrategyDelta(OrphanCombatStrips(), hasOnly({"dungeon lead", "cc", "mark rti"})) == "-dungeon lead,-mark rti",
               "orphan combat: cc (stock) stays");
         Check(StrategyDelta(OrphanNonCombatStrips(), hasOnly({"follow"})).empty(), "nothing of the session -> nothing to remove");
+        Check(StrategyDelta(OrphanCombatStrips(), hasOnly({"dungeon lead cc", "dungeon lead cc hold", "dungeon lead interrupt", "cc"})) ==
+                  "-dungeon lead cc,-dungeon lead cc hold,-dungeon lead interrupt",
+              "the crowd control, hold and interrupt strategies of a session are taken off a bot that has none");
+        Check(StrategyDelta(OrphanNonCombatStrips(), hasOnly({"dungeon lead cc"})) == "-dungeon lead cc", "... and the non-combat one");
 
         // once per tick: the first answer of a tick is the answer of every later question in it
         TickMemo memo;
@@ -5715,6 +6745,13 @@ void TestStuckEnemy()
 {
     constexpr uint32_t k = kMs;
 
+    // a unit right over or under its victim, out of its reach, is cut off; one beside it, or one that reaches, is not
+    Check(StandsOverVictim(0.3f, 8.6f, false), "over its victim, a floor between them -> cut off");
+    Check(StandsOverVictim(1.0f, -6.0f, false), "under its victim -> cut off");
+    Check(!StandsOverVictim(0.3f, 8.6f, true), "it reaches its victim -> not cut off");
+    Check(!StandsOverVictim(kOverVictimFlatYd + 0.5f, 8.6f, false), "beside its victim -> the core's flag decides");
+    Check(!StandsOverVictim(0.3f, kOverVictimHeightYd, false), "a small step in height -> not cut off");
+
     // the tracker: any drop in health is damage, an excuse holds the clock
     {
         StuckEnemyTracker t;
@@ -5746,7 +6783,7 @@ void TestStuckEnemy()
             {[](StuckEnemySample& x) { x.immuneFlag = true; }, StuckExcuse::ImmuneFlag, "immune by flag"},
             {[](StuckEnemySample& x) { x.attackable = false; }, StuckExcuse::NotAttackable, "not attackable"},
             {[](StuckEnemySample& x) { x.damageImmune = true; }, StuckExcuse::DamageImmune, "immune to damage by aura"},
-            {[](StuckEnemySample& x) { x.shielded = true; }, StuckExcuse::Shielded, "shielded"},
+            {[](StuckEnemySample& x) { x.shielded = x.partyAttacking = true; }, StuckExcuse::Shielded, "shielded and swung at"},
             {[](StuckEnemySample& x) { x.partyAttacking = true; }, StuckExcuse::PartyAttacking, "swung at by the party"},
         };
         for (Case const& c : cases)
@@ -5761,6 +6798,23 @@ void TestStuckEnemy()
             ObserveStuckEnemy(e, 62 * k, x);
             Check(StuckNoDamageMs(e, 62 * k) == 12 * k && e.excuse == StuckExcuse::None,
                   "excused time does not count, the clock starts over after it");
+        }
+        {
+            // a caster that shields itself while nobody strikes it: its clock runs
+            StuckEnemyTracker e;
+            StuckEnemySample x = Idle(false);
+            x.shielded = true;
+            for (uint32_t i = 0; i <= 60; ++i)
+                ObserveStuckEnemy(e, i * 2 * k, x);
+            Check(StuckNoDamageMs(e, 120 * k) == 120 * k && e.excuse == StuckExcuse::None, "a shield that nobody strikes excuses nothing");
+            x.partyAttacking = true;
+            ObserveStuckEnemy(e, 122 * k, x);
+            Check(StuckNoDamageMs(e, 122 * k) == 0 && e.excuse == StuckExcuse::Shielded, "struck, the shield is the reason");
+            x.partyAttacking = false;
+            ObserveStuckEnemy(e, 130 * k, x);
+            Check(e.excuse == StuckExcuse::Shielded, "a gap between two casts is none");
+            ObserveStuckEnemy(e, 140 * k, x);
+            Check(StuckNoDamageMs(e, 140 * k) == 10 * k && e.excuse == StuckExcuse::None, "left alone again, the clock runs again");
         }
         StuckEnemySample swung = Idle(true);
         swung.partyAttacking = true;
@@ -6053,6 +7107,57 @@ void TestStuckEnemy()
         Check(z.log.size() == 4, "no other step");
     }
 
+    // a unit of the step that is cut off, the party swinging at it all the while
+    {
+        auto run = [](bool canStep, uint32_t reachesAt) {
+            StuckSim a;
+            for (uint32_t now = 0; now < 400 * kMs; now += 2 * kMs)
+            {
+                // the flag drops for one pass every ten seconds
+                StuckUnitInput u = Unit(1, Idle(now < reachesAt && (now / kMs) % 10 != 0), true, true);
+                u.sample.partyAttacking = true;
+                u.victimCanStep = canStep && u.sample.unreachable;
+                if (now >= reachesAt)
+                    u.sample.health = 3000 - (now - reachesAt) / kMs;
+                a.Pass(now, {u}, now);
+            }
+            return a;
+        };
+        StuckSim const none = run(false, 0xFFFFFFFFu);
+        Check(none.Has(StuckAction::FailObjective) && none.When(StuckAction::FailObjective) <= 190 * k,
+              "a flag that drops for a pass does not let the swings restart the clock: the objective policy after three minutes");
+        Check(!none.Has(StuckAction::StepTo), "a victim that cannot walk to it is not sent");
+        StuckSim const step = run(true, 0xFFFFFFFFu);
+        Check(step.Count(StuckAction::StepTo) == kStuckStepAttempts && step.When(StuckAction::StepTo) >= kStuckStepMs &&
+                  step.When(StuckAction::StepTo) <= kStuckStepMs + 4 * k,
+              "its victim walks to it after ten seconds, four times at most");
+        Check(step.When(StuckAction::FailObjective) == none.When(StuckAction::FailObjective), "which delays nothing");
+        StuckSim const cured = run(true, 16 * k);
+        Check(cured.Count(StuckAction::StepTo) >= 1 && cured.log.size() == cured.Count(StuckAction::StepTo),
+              "once it reaches its victim the fight goes on and nothing else happens");
+    }
+    {
+        StuckEnemyTracker t;
+        StuckEnemyFacts f;
+        f.sample = Idle(true);
+        f.msUnreachable = f.msNoDamage = kStuckStepMs;
+        Check(StuckStepDue(t, f, true, 50 * k), "cut off and untouched for ten seconds: a step");
+        f.othersActive = 1;
+        Check(!StuckStepDue(t, f, true, 50 * k), "not while another enemy is being fought");
+        f.othersActive = 0;
+        f.msNoDamage = kStuckStepMs - 1;
+        Check(!StuckStepDue(t, f, true, 50 * k), "not while it is being hurt");
+        f.msNoDamage = kStuckStepMs;
+        f.sample.crowdControlled = true;
+        Check(!StuckStepDue(t, f, true, 50 * k), "not to a unit that is held");
+        f.sample.crowdControlled = false;
+        t.steps = 1;
+        t.stepTs = 50 * k;
+        Check(!StuckStepDue(t, f, true, 54 * k) && StuckStepDue(t, f, true, 55 * k), "the next one five seconds later");
+        t.steps = kStuckStepAttempts;
+        Check(!StuckStepDue(t, f, true, 900 * k), "and no more after the fourth");
+    }
+
     // what must not be taken for stuck
     {
         // a unit that is hurt all the time
@@ -6151,10 +7256,20 @@ void TestStuckEnemy()
         for (uint32_t now = 0; now < 900 * k; now += 2 * k)
         {
             StuckEnemySample s = Idle(false);
-            s.shielded = true;
+            s.shielded = s.partyAttacking = true;
             shield.Pass(now, {Unit(1, s)}, 40 * k);
         }
-        Check(shield.log.empty(), "a unit behind an absorb shield is not stuck");
+        Check(shield.log.empty(), "a unit struck behind an absorb shield is not stuck");
+        StuckSim alone;
+        for (uint32_t now = 0; now < 300 * k; now += 2 * k)
+        {
+            StuckEnemySample s = Idle(false);
+            s.shielded = true;
+            alone.Pass(now, {Unit(1, s)}, 40 * k);
+        }
+        Check(!alone.log.empty() && alone.log.front().second.action == StuckAction::Detect &&
+                  alone.log.front().first >= kStuckNoDamageMs && alone.log.front().first <= kStuckNoDamageMs + kStuckLoneMs + 4 * k,
+              "a shielded unit that nobody strikes is");
 
         // immune to damage by aura or by flag
         StuckSim imm;
@@ -6617,6 +7732,12 @@ void TestTankOpensBoss()
     Check(DecideBossOpen(f) == BossOpen::LeaderIsVictim, "the leader as its victim is the better reason");
     f.leaderIsVictim = f.memberIsVictim = false;
 
+    // what counts as the leader's fight with a unit of the row
+    Check(LeaderFightsUnit(true, false, true) && LeaderFightsUnit(true, true, true), "in combat with each other: engaged");
+    Check(!LeaderFightsUnit(false, true, false), "a target picked from afar that fights nobody is not engaged: the hold stays");
+    Check(LeaderFightsUnit(false, true, true), "a target that is in a fight counts");
+    Check(!LeaderFightsUnit(false, false, true) && !LeaderFightsUnit(false, false, false), "somebody else's fight is not the leader's");
+
     // the bound after the order
     f.orderGiven = true;
     f.msSinceOrder = kBossOpenMaxAfterOrderMs - 1;
@@ -6655,6 +7776,430 @@ void TestTankOpensBoss()
         Check(DecideBossOpen(e) == BossOpen::Off, "established otherwise: pull_ended");
         Check(DecideBossOpen(e) != BossOpen::Hold, "an established pull never holds");
     }
+}
+
+void TestLeaderHold()
+{
+    // which rows
+    Check(!LeaderHoldCovers(kTankWaitsOff, true, false, true, true) && !LeaderHoldCovers(kTankWaitsOff, false, false, true, true),
+          "0: never, a stand row included");
+    Check(LeaderHoldCovers(kTankWaitsHeroic, false, false, true, true), "1: a pack row of a heroic dungeon");
+    Check(!LeaderHoldCovers(kTankWaitsHeroic, false, false, true, false),
+          "1: a normal dungeon without a stand row is decided as before");
+    Check(LeaderHoldCovers(kTankWaitsHeroic, true, false, true, false) && LeaderHoldCovers(kTankWaitsHeroic, true, true, false, false),
+          "a row with a stand spot is held in any mode but 0, boss row, normal dungeon and RangedPull off included");
+    Check(LeaderHoldCovers(kTankWaitsAll, false, false, true, false), "2: every dungeon");
+    Check(!LeaderHoldCovers(kTankWaitsAll, false, true, true, true) && !LeaderHoldCovers(kTankWaitsHeroic, false, true, true, true),
+          "a boss row with no stand spot is pulled by an attack order: not held");
+    Check(!LeaderHoldCovers(kTankWaitsAll, false, false, false, true),
+          "no ranged pull, nothing to wait for (a row with no stand spot)");
+
+    // the verdict
+    LeaderHoldFacts f;
+    f.enabled = f.row = f.leaderAlive = true;
+    f.pull = PullState::Approaching;
+    Check(DecideLeaderHold(f) == LeaderHold::Hold, "approaching: held");
+    f.pull = PullState::WaitingParty;
+    Check(DecideLeaderHold(f) == LeaderHold::Hold, "waiting for the party: held");
+    f.pull = PullState::WaitingPatrol;
+    Check(DecideLeaderHold(f) == LeaderHold::Hold, "waiting for a patrol: held");
+    f.pull = PullState::Marking;
+    Check(DecideLeaderHold(f) == LeaderHold::Hold, "marking: held");
+    f.pull = PullState::Initiating;
+    Check(DecideLeaderHold(f) == LeaderHold::Ordered, "the order is given: released (the pull's own multiplier owns the tank)");
+    f.orderRefused = true;
+    Check(DecideLeaderHold(f) == LeaderHold::Refused, "the order was refused: released");
+    f.orderRefused = false;
+    f.pull = PullState::Establishing;
+    Check(DecideLeaderHold(f) == LeaderHold::Ordered, "establishing: still the order's");
+    f.pull = PullState::Established;
+    Check(DecideLeaderHold(f) == LeaderHold::Fight, "the fight is made: released");
+    f.pull = PullState::Failed;
+    Check(DecideLeaderHold(f) == LeaderHold::PullFailed, "a failed try ends the hold");
+    Check(DecideLeaderHold(LeaderHoldFacts()) == LeaderHold::Off, "no pull is no hold");
+    f.pull = PullState::Marking;
+    f.leaderInCombat = true;
+    Check(DecideLeaderHold(f) == LeaderHold::Fight, "a fight that has begun is nobody's to hold");
+    f.leaderInCombat = false;
+    f.packEngaged = true;
+    Check(DecideLeaderHold(f) == LeaderHold::Fight, "nor a pack that is engaged");
+    f.packEngaged = false;
+    Check(DecideLeaderHold(f) == LeaderHold::Hold, "back to the plain hold");
+
+    // the bound: a row with no stand spot only
+    f.msReadyInRange = kLeaderHoldMaxMs - 1;
+    Check(DecideLeaderHold(f) == LeaderHold::Hold, "just under the bound: held");
+    f.msReadyInRange = kLeaderHoldMaxMs;
+    Check(DecideLeaderHold(f) == LeaderHold::TimedOut, "party ready and target in range for the bound with no order: released");
+    f.standRow = true;
+    f.msReadyInRange = 10 * kLeaderHoldMaxMs;
+    Check(DecideLeaderHold(f) == LeaderHold::Hold, "a stand row has no such bound: the walk's own 4 minutes");
+    f.standRow = false;
+    f.msReadyInRange = 0;
+    Check(LeaderHoldFinal(LeaderHold::TimedOut, false) && LeaderHoldFinal(LeaderHold::Refused, false),
+          "a timeout and a refusal end the hold for that pull");
+    Check(!LeaderHoldFinal(LeaderHold::TimedOut, true) && !LeaderHoldFinal(LeaderHold::Refused, true),
+          "a stand row keeps its no-melee rule: the retry is held again");
+    Check(!LeaderHoldFinal(LeaderHold::Ordered, false) && !LeaderHoldFinal(LeaderHold::Fight, false) &&
+              !LeaderHoldFinal(LeaderHold::Hold, false),
+          "the other releases are not final");
+    // an accepted order that starts no fight: order, timeout, then the retry is not held
+    {
+        LeaderHoldFacts r;
+        r.enabled = r.row = r.leaderAlive = true;
+        r.pull = PullState::Marking;
+        Check(DecideLeaderHold(r) == LeaderHold::Hold, "marking: held");
+        r.pull = PullState::Initiating;
+        Check(DecideLeaderHold(r) == LeaderHold::Ordered, "the order is accepted: released");
+        r.pull = PullState::Failed;  // no fight within the initiate timeout
+        LeaderHold const v = DecideLeaderHold(r);
+        Check(v == LeaderHold::PullFailed && LeaderHoldFinal(v, false),
+              "the timeout ends the hold for good on a row with no stand spot");
+        r.released = true;  // what the controller records for the pull
+        r.pull = PullState::Approaching;
+        Check(DecideLeaderHold(r) == LeaderHold::Off, "the retry is not held");
+        r.standRow = true;
+        Check(DecideLeaderHold(r) == LeaderHold::Hold, "a stand row ignores a release: it has no melee fallback");
+        // the same on the failure of an approach in range without sight, and of a marking that times out
+        LeaderHoldFacts a;
+        a.enabled = a.row = a.leaderAlive = true;
+        a.pull = PullState::Failed;
+        Check(DecideLeaderHold(a) == LeaderHold::PullFailed && LeaderHoldFinal(DecideLeaderHold(a), false),
+              "any change to Failed on a row with no stand spot");
+        a.standRow = true;
+        Check(DecideLeaderHold(a) == LeaderHold::PullFailed && !LeaderHoldFinal(DecideLeaderHold(a), true),
+              "a stand row has no melee fallback: its retry is held again");
+    }
+
+    // a member fights: the tank is free to engage it, and the hold is back after
+    {
+        LeaderHoldFacts m;
+        m.enabled = m.row = m.leaderAlive = true;
+        m.pull = PullState::WaitingParty;
+        m.memberFights = true;
+        Check(DecideLeaderHold(m) == LeaderHold::MemberFight, "a member in combat releases the hold");
+        Check(!LeaderHoldFinal(LeaderHold::MemberFight, false), "but not for good");
+        m.standRow = true;
+        Check(DecideLeaderHold(m) == LeaderHold::Hold, "a stand row keeps its units held: the tank must not charge the den");
+        m.standRow = false;
+        m.memberFights = false;
+        Check(DecideLeaderHold(m) == LeaderHold::Hold, "the fight is over: held again");
+        m.pull = PullState::Initiating;
+        m.memberFights = true;
+        Check(DecideLeaderHold(m) == LeaderHold::Ordered, "an order that is given is the order's");
+    }
+    Check(MemberFightsLive(true, true) && !MemberFightsLive(true, false) && !MemberFightsLive(false, true) &&
+              !MemberFightsLive(false, false),
+          "a member fights with a combat flag and a victim or an attacker; a flag nothing keeps up is stale");
+    {
+        // a pull of a row with a member in a fight outside it gives no order and goes back to approaching
+        PullFacts p;
+        PullPolicy pol;
+        p.pullablePack = p.packAlive = p.inPullRange = p.partyReady = true;
+        p.current = PullState::Approaching;
+        Check(DecidePull(p, pol) == PullState::Marking, "ready: marking");
+        p.memberFights = true;
+        Check(DecidePull(p, pol) == PullState::Approaching, "a member fights: no pull");
+        p.current = PullState::Marking;
+        Check(DecidePull(p, pol) == PullState::Approaching, "a marking is taken back as well");
+        p.current = PullState::Initiating;
+        p.msInState = 0;
+        Check(DecidePull(p, pol) == PullState::Initiating, "an order that is given runs on");
+    }
+
+    // the bound for a wait at the pack
+    {
+        LeaderHoldFacts w;
+        w.enabled = w.row = w.leaderAlive = true;
+        w.pull = PullState::WaitingParty;
+        w.msWaitingParty = kLeaderHoldPartyWaitMs - 1;
+        Check(DecideLeaderHold(w) == LeaderHold::Hold, "waiting for the party, under the bound: held");
+        w.msWaitingParty = kLeaderHoldPartyWaitMs;
+        LeaderHold const v = DecideLeaderHold(w);
+        Check(v == LeaderHold::PartyWait && LeaderHoldFinal(v, false), "about 30 s of waiting: released for good");
+        w.standRow = true;
+        w.msWaitingParty = 10 * kLeaderHoldPartyWaitMs;
+        Check(DecideLeaderHold(w) == LeaderHold::Hold && !LeaderHoldFinal(LeaderHold::PartyWait, true),
+              "a stand row keeps waiting");
+        w.standRow = false;
+        w.pull = PullState::Approaching;
+        Check(DecideLeaderHold(w) == LeaderHold::Hold, "only the wait for the party counts");
+    }
+
+    // the followers' hold covers every row where the leader is held
+    for (bool heroic : {false, true})
+    {
+        Check(FollowerHoldCovers(false, false, kTankOpensPackOff, kTankWaitsHeroic, true, true, heroic) &&
+                  FollowerHoldCovers(false, false, kTankOpensPackOff, kTankWaitsHeroic, true, false, heroic),
+              "a stand row is held for the followers too, heroic or not");
+        Check(!FollowerHoldCovers(false, false, kTankOpensPackOff, kTankWaitsOff, true, true, heroic),
+              "TankWaitsForPull 0 holds nothing of its own");
+        Check(FollowerHoldCovers(false, false, kTankOpensPackOff, kTankWaitsAll, false, true, heroic),
+              "mode 2 holds the followers of every pack row, normal dungeons included");
+        Check(FollowerHoldCovers(true, true, kTankOpensPackOff, kTankWaitsOff, false, false, heroic),
+              "a boss row keeps TankOpensBoss");
+    }
+    Check(!FollowerHoldCovers(false, false, kTankOpensPackOff, kTankWaitsHeroic, false, true, false) &&
+              FollowerHoldCovers(false, false, kTankOpensPackOff, kTankWaitsHeroic, false, true, true),
+          "mode 1: a pack row of a heroic dungeon only");
+
+    // a published hold is a hold for 5 s
+    Check(kHoldStaleMs == 5000 && HoldIsLive(0) && HoldIsLive(4999) && HoldIsLive(5000) && !HoldIsLive(5001),
+          "a hold that is not refreshed for 5 s is none");
+
+    f.released = true;
+    Check(DecideLeaderHold(f) == LeaderHold::Off, "once released for the pull: the old behaviour");
+    f.released = false;
+    f.enabled = false;
+    Check(DecideLeaderHold(f) == LeaderHold::Off, "switched off");
+    f.enabled = true;
+    f.row = false;
+    Check(DecideLeaderHold(f) == LeaderHold::Off, "no unit of the row");
+    f.row = true;
+    f.leaderAlive = false;
+    Check(DecideLeaderHold(f) == LeaderHold::Off, "the leader is dead");
+
+    // what counts toward the bound
+    Check(LeaderHoldReadyInRange(true, true, true, false, false, false, false), "ready and in range");
+    Check(!LeaderHoldReadyInRange(false, true, true, false, false, false, false) &&
+              !LeaderHoldReadyInRange(true, false, true, false, false, false, false) &&
+              !LeaderHoldReadyInRange(true, true, false, false, false, false, false),
+          "not ready, not in range, nothing left of the pack");
+    Check(!LeaderHoldReadyInRange(true, true, true, true, false, false, false) &&
+              !LeaderHoldReadyInRange(true, true, true, false, true, false, false) &&
+              !LeaderHoldReadyInRange(true, true, true, false, false, true, false) &&
+              !LeaderHoldReadyInRange(true, true, true, false, false, false, true),
+          "a rest, an unattackable unit, a patrol and a fight are the controller's own waits");
+
+    // the leader's own AI
+    for (char const* a : {"tank assist", "dps assist", "dps aoe", "attack anything", "attack rti target",
+                          "attack least hp target", "aggressive target"})
+        Check(IsLeaderOpeningAction(a), "an action that opens an attack");
+    for (char const* a : {"melee", "pull rti target", "pull my target", "follow", "reach melee", "dungeon lead next", ""})
+        Check(!IsLeaderOpeningAction(a), "any other action is left to the engine");
+    Check(LeaderHoldBlocksAttack(true, false, false, false, false), "a held unit that beats nobody of the party, no fight: blocked");
+    Check(!LeaderHoldBlocksAttack(false, false, false, false, false), "a unit that is not held");
+    Check(!LeaderHoldBlocksAttack(true, true, false, false, false), "nothing changes in a running fight");
+    Check(!LeaderHoldBlocksAttack(true, false, true, false, false), "a creature that attacks the party is always engaged");
+    Check(!LeaderHoldBlocksAttack(true, false, false, true, false), "a member in a fight of its own: the skull's unit is not the tank's first");
+    Check(LeaderHoldBlocksAttack(true, false, false, true, true), "a stand row's unit stays held whatever a member fights");
+
+    // the party's rest: no fight is opened, a boss row included
+    Check(RestHoldCovers(kTankWaitsAll) && RestHoldCovers(kTankWaitsHeroic) && !RestHoldCovers(kTankWaitsOff),
+          "the rest is kept in every dungeon unless the tank's wait is off");
+    Check(StateRestsParty(LeadState::Recovery) && StateRestsParty(LeadState::PostCombat) && StateRestsParty(LeadState::WaitingReady),
+          "the brain's waits are rests");
+    Check(!StateRestsParty(LeadState::Travelling) && !StateRestsParty(LeadState::BossPrep) && !StateRestsParty(LeadState::Pulling) &&
+              !StateRestsParty(LeadState::Combat) && !StateRestsParty(LeadState::WipeRecovery),
+          "working the route or fighting is none");
+    Check(RestHoldBlocksAttack(true, LeadState::Recovery, false, false, false), "the party drinks, nobody fights: the tank opens nothing");
+    Check(!RestHoldBlocksAttack(true, LeadState::BossPrep, false, false, false), "the party is ready: decided as before");
+    Check(!RestHoldBlocksAttack(false, LeadState::Recovery, false, false, false), "not covered");
+    Check(!RestHoldBlocksAttack(true, LeadState::Recovery, true, false, false) && !RestHoldBlocksAttack(true, LeadState::Recovery, false, true, false) &&
+              !RestHoldBlocksAttack(true, LeadState::Recovery, false, false, true),
+          "a fight that has begun, a creature after the party or a member in a fight ends the wait at once");
+
+    // the look at the position
+    Check(!LeaderLeftPullSpot(0.0f) && !LeaderLeftPullSpot(kPullStayYd) && LeaderLeftPullSpot(kPullStayYd + 0.1f),
+          "within 4 yd of the pull position is staying");
+    Check(LivenessRepeatEvent("leader_hold") && !LivenessCountsEvent("leader_hold") && LivenessRepeatEvent("pull_stay") &&
+              !LivenessCountsEvent("pull_stay"),
+          "the records are no progress of the session");
+}
+
+void TestOwnRangedPull()
+{
+    // which maps
+    Check(!OwnRangedPullCovers(kOwnRangedPullOff, true) && !OwnRangedPullCovers(kOwnRangedPullOff, false), "0: never");
+    Check(OwnRangedPullCovers(kOwnRangedPullHeroic, true) && !OwnRangedPullCovers(kOwnRangedPullHeroic, false),
+          "1: heroic maps only - a normal run is unchanged");
+    Check(OwnRangedPullCovers(kOwnRangedPullAll, true) && OwnRangedPullCovers(kOwnRangedPullAll, false), "2: everywhere");
+
+    // the verdict
+    OwnPullHowFacts f;
+    f.mode = kOwnRangedPullHeroic;
+    f.heroicMap = true;
+    f.isTank = f.canPull = f.inSight = true;
+    Check(DecideOwnPullHow(f) == OwnPullHow::Ranged, "trash without a row, a tank, a weapon, in sight: the ranged pull");
+    f.heroicMap = false;
+    Check(DecideOwnPullHow(f) == OwnPullHow::Off && !OwnPullRecorded(DecideOwnPullHow(f)),
+          "mode 1 in a normal dungeon: the stock attack, nothing recorded");
+    f.mode = kOwnRangedPullAll;
+    Check(DecideOwnPullHow(f) == OwnPullHow::Ranged, "mode 2 in a normal dungeon");
+    f.mode = kOwnRangedPullOff;
+    f.heroicMap = true;
+    Check(DecideOwnPullHow(f) == OwnPullHow::Off, "mode 0 in a heroic dungeon");
+    f.mode = kOwnRangedPullHeroic;
+
+    f.rowUnit = true;
+    Check(DecideOwnPullHow(f) == OwnPullHow::RowUnit && !OwnPullRecorded(OwnPullHow::RowUnit),
+          "a creature of a row is the controller's, not recorded");
+    f.rowUnit = false;
+    f.engaged = true;
+    Check(DecideOwnPullHow(f) == OwnPullHow::Engaged && !OwnPullRecorded(OwnPullHow::Engaged),
+          "a creature that beats the party, a fight, a member in a fight: the stock attack");
+    f.engaged = false;
+    f.busy = true;
+    Check(DecideOwnPullHow(f) == OwnPullHow::Busy && !OwnPullRecorded(OwnPullHow::Busy), "a pull is under way");
+    f.busy = false;
+    f.isTank = false;
+    Check(DecideOwnPullHow(f) == OwnPullHow::NotTank && OwnPullRecorded(OwnPullHow::NotTank), "no tank, no pull");
+    f.isTank = true;
+
+    // cannot be made: the attack follows at once (the verdict names why)
+    f.canPull = false;
+    Check(DecideOwnPullHow(f) == OwnPullHow::NoRanged && OwnPullRecorded(OwnPullHow::NoRanged), "no ranged weapon");
+    f.canPull = true;
+    f.inSight = false;
+    Check(DecideOwnPullHow(f) == OwnPullHow::NoSight && OwnPullRecorded(OwnPullHow::NoSight), "out of sight");
+    f.inSight = true;
+
+    // no retry loop: the same unit is pulled at range once a minute
+    f.msSinceFailed = 0;
+    Check(DecideOwnPullHow(f) == OwnPullHow::AfterFailure, "the last ranged pull led to no fight: the attack, for any unit");
+    f.msSinceFailed = kOwnPullFailedMs - 1;
+    Check(DecideOwnPullHow(f) == OwnPullHow::AfterFailure, "a minute is not over");
+    f.msSinceFailed = kOwnPullFailedMs;
+    Check(DecideOwnPullHow(f) == OwnPullHow::Ranged, "a minute later it may be pulled again");
+    f.msSinceFailed = UINT32_MAX;
+    Check(DecideOwnPullHow(f) == OwnPullHow::Ranged, "no failure");
+
+    // the outcome of an order
+    Check(JudgeOwnPull(true, false, 0) == OwnPullOutcome::Fight && JudgeOwnPull(true, true, 99999) == OwnPullOutcome::Fight,
+          "in combat: a fight came of it");
+    Check(JudgeOwnPull(false, false, 1000) == OwnPullOutcome::Waiting, "the pull is under way and no fight yet: wait");
+    Check(JudgeOwnPull(false, true, 1000) == OwnPullOutcome::NoFight, "the pull is over and no fight: it failed");
+    Check(JudgeOwnPull(false, false, kOwnPullJudgeMaxMs) == OwnPullOutcome::NoFight, "the judgment has a bound");
+
+    // order, the pull over without a fight, the next attack before any pass: closed as failed, the stock attack
+    Check(OwnPullLapsed(false, false, true), "the pull is over, no fight, the creature stands untouched: it led to nothing");
+    Check(!OwnPullLapsed(true, false, true), "a pull that is running is not over");
+    Check(!OwnPullLapsed(false, true, true), "a fight that has begun is not a failure");
+    Check(!OwnPullLapsed(false, false, false), "a creature that is dead or in combat has fought");
+    {
+        OwnPullHowFacts a;
+        a.mode = kOwnRangedPullHeroic;
+        a.heroicMap = true;
+        a.isTank = a.canPull = a.inSight = true;
+        Check(DecideOwnPullHow(a) == OwnPullHow::Ranged, "before the order");
+        // the order is given; the pull ends after 15 s and the next attack comes before the 2 s pass has judged it
+        bool const closed = OwnPullLapsed(false, false, true);
+        a.msSinceFailed = closed ? 0 : UINT32_MAX;
+        Check(DecideOwnPullHow(a) == OwnPullHow::AfterFailure, "that attack is the stock attack, not a second ranged pull");
+    }
+
+    // the pull is ended early
+    {
+        PullEndFacts e;
+        Check(DecidePullEnd(e) == PullEnd::None, "no order of ours");
+        e.armed = true;
+        Check(DecidePullEnd(e) == PullEnd::None, "the pull runs");
+        e.msLeaderCombat = kPullEndNoMeleeMs - 1;
+        Check(DecidePullEnd(e) == PullEnd::None, "in combat for under 4 s");
+        e.msLeaderCombat = kPullEndNoMeleeMs;
+        Check(DecidePullEnd(e) == PullEnd::NoMelee, "in combat for 4 s, the target still not in melee reach: ended");
+        e.targetInMelee = true;
+        Check(DecidePullEnd(e) == PullEnd::None, "in melee reach: the pull's own end");
+        e.targetInMelee = false;
+        e.memberAttacked = true;
+        Check(DecidePullEnd(e) == PullEnd::MemberAttacked, "a member is attacked: the tank has its taunt");
+        e.msLeaderCombat = 0;
+        Check(DecidePullEnd(e) == PullEnd::MemberAttacked, "whether the leader is in combat or not");
+        e.standRow = true;
+        Check(DecidePullEnd(e) == PullEnd::None, "never at a stand spot: the tank would walk into the den");
+        e.standRow = false;
+        e.armed = false;
+        Check(DecidePullEnd(e) == PullEnd::None, "an order that is not ours is not ended");
+        Check(std::string(ToString(PullEnd::NoMelee)) == "no_melee" && std::string(ToString(PullEnd::MemberAttacked)) == "member_attacked",
+              "the reasons are named");
+    }
+    Check(LivenessRepeatEvent("pull_end_early") && !LivenessCountsEvent("pull_end_early"), "the record is no progress");
+
+    // the skull comes off while a member fights and the leader does not
+    Check(MemberFightHoldsMarks(true, true, false) && !MemberFightHoldsMarks(false, true, false) &&
+              !MemberFightHoldsMarks(true, false, false) && !MemberFightHoldsMarks(true, true, true),
+          "marks of ours are held back only where the leader waits, while a member fights and the leader does not");
+
+    // the controller's pull gives no order over the leader's own
+    {
+        PullFacts p;
+        PullPolicy pol;
+        p.pullablePack = p.packAlive = p.inPullRange = p.partyReady = true;
+        p.current = PullState::Approaching;
+        p.pullBusy = true;
+        Check(DecidePull(p, pol) == PullState::Approaching, "an own pull is under way: no order");
+        p.current = PullState::Marking;
+        Check(DecidePull(p, pol) == PullState::Approaching, "a marking is taken back as well");
+        p.pullBusy = false;
+        p.current = PullState::Approaching;
+        Check(DecidePull(p, pol) == PullState::Marking, "over: the pull goes on");
+    }
+
+    // the record: once per unit and gap
+    Check(OwnPullIsNewRecord(false, 0) && !OwnPullIsNewRecord(true, 0) && !OwnPullIsNewRecord(true, kOwnPullRecordGapMs - 1) &&
+              OwnPullIsNewRecord(true, kOwnPullRecordGapMs),
+          "a refused attack that is made every tick is one record");
+    Check(kOwnPullHoldMs <= kHoldStaleMs && kOwnPullHoldMs >= 2000, "the party's hold is a few seconds and within the published limit");
+    Check(LivenessRepeatEvent("own_pull") && !LivenessCountsEvent("own_pull"), "the record is no progress of the session");
+}
+
+void TestArrivalHold()
+{
+    Check(!ArrivalHoldCovers(kArrivalHoldOff, true) && ArrivalHoldCovers(kArrivalHoldHeroic, true) &&
+              !ArrivalHoldCovers(kArrivalHoldHeroic, false) && ArrivalHoldCovers(kArrivalHoldAll, false),
+          "the arrival hold follows its setting: heroic by default, a normal dungeon only with 2");
+    ArrivalFacts f;
+    f.held = f.arrival = true;
+    Check(DecideArrival(f) == ArrivalVerdict::NoVictim && ArrivalBlocksAttack(DecideArrival(f)), "nothing has the unit yet: held");
+    f.hasVictim = f.victimIsLeader = true;
+    Check(DecideArrival(f) == ArrivalVerdict::Approaching && ArrivalBlocksAttack(DecideArrival(f)),
+          "the unit has the tank as victim and is on its way: still held (the hold used to end here)");
+    f.msSinceLeaderVictim = 2000;
+    f.msArrived = 600;
+    Check(DecideArrival(f) == ArrivalVerdict::Settling && ArrivalPending(DecideArrival(f)), "arrived, the settle time is not over: held");
+    f.msArrived = kArrivalSettleMs;
+    Check(DecideArrival(f) == ArrivalVerdict::Settled && !ArrivalBlocksAttack(DecideArrival(f)), "settled at the tank: the party fights");
+    f.msArrived = 0;
+    f.msSinceLeaderVictim = kArrivalMaxMs - 1;
+    Check(ArrivalBlocksAttack(DecideArrival(f)), "a unit that does not come is waited for up to the bound");
+    f.msSinceLeaderVictim = kArrivalMaxMs;
+    Check(DecideArrival(f) == ArrivalVerdict::TimedOut && !ArrivalBlocksAttack(DecideArrival(f)), "and no longer");
+    f.msSinceLeaderVictim = 100;
+    f.victimIsMember = true;
+    Check(DecideArrival(f) == ArrivalVerdict::MemberBeaten && !ArrivalBlocksAttack(DecideArrival(f)),
+          "the unit attacks a member: normal fighting at once");
+    f.victimIsMember = false;
+    f.packBeatsMember = true;
+    Check(DecideArrival(f) == ArrivalVerdict::MemberBeaten, "a unit of the pack attacks a member: the whole pack is released");
+    f.packBeatsMember = false;
+    f.victimIsLeader = false;
+    Check(DecideArrival(f) == ArrivalVerdict::Other && !ArrivalBlocksAttack(DecideArrival(f)),
+          "a victim that is neither the tank nor a member does not hold");
+    f.arrival = false;
+    f.hasVictim = true;
+    Check(!ArrivalBlocksAttack(DecideArrival(f)), "without the arrival mode the hold ends with any victim, as before");
+    f.hasVictim = false;
+    Check(ArrivalBlocksAttack(DecideArrival(f)) == BossOpenBlocksAttack(true, false), "and holds without one, as before");
+    f = ArrivalFacts();
+    Check(DecideArrival(f) == ArrivalVerdict::Free && !ArrivalBlocksAttack(DecideArrival(f)), "a unit that is not held is the class AI's");
+    Check(ArrivedAtLeader(kArrivalReachYd, true) && !ArrivedAtLeader(kArrivalReachYd + 1.0f, true) && ArrivedAtLeader(25.0f, false),
+          "arrived: next to the tank, or standing still where it is");
+    Check(kOwnPullArrivalHoldMs >= kArrivalMaxMs && kOwnPullArrivalHoldMs <= 10000, "the own pull's hold outlasts the wait and stays bounded");
+
+    // the controller's verdict goes on while the pack has not arrived, unless a member is beaten
+    BossOpenFacts b;
+    b.enabled = b.row = b.leaderAlive = true;
+    b.pull = PullState::Established;
+    b.leaderIsVictim = true;
+    Check(DecideBossOpen(b) == BossOpen::LeaderIsVictim, "no arrival wait: the pull made ends the hold, as before");
+    b.arrivalPending = true;
+    Check(DecideBossOpen(b) == BossOpen::Hold, "arrival pending: the hold goes on after the pull is made");
+    b.pull = PullState::Initiating;
+    b.msLeaderEngaged = kBossOpenLeaderMs;
+    Check(DecideBossOpen(b) == BossOpen::Hold, "and while the pull is under way, whatever the engaged time");
+    b.memberIsVictim = true;
+    Check(DecideBossOpen(b) == BossOpen::LeaderIsVictim, "a member beaten ends it at once");
+    Check(LivenessRepeatEvent("arrival_hold") && !LivenessCountsEvent("arrival_hold"), "the record is no progress of the session");
 }
 
 void TestTankOpensPack()
@@ -6781,6 +8326,180 @@ void TestHeroicRest()
     f.members[3].online = false;
     Check(!NeedsRest(f, 85.0f), "an offline member is not waited for");
     Check(LivenessRepeatEvent("rest_hold") && !LivenessCountsEvent("rest_hold"), "the record is no progress of the session");
+}
+
+void TestBleedRest()
+{
+    // A tank that bleeds out below half health, out of combat, with a healer that can act
+    auto bleeder = []()
+    {
+        PartyFacts f = Party();
+        f.members[0].healthPct = 40.0f;
+        f.members[0].dotPctPerSec = 2.2f;
+        return f;
+    };
+    PartyFacts f = bleeder();
+    Check(IsBleeding(f.members[0]) && !IsBleeding(f.members[1]), "a member that loses 2 % of its health per second bleeds");
+    Check(BleedRestHold(f), "a bleeding member under half health with a healer at hand: the rest is held");
+    f = Party();
+    f.members[0].healthPct = 40.0f;
+    Check(!BleedRestHold(f), "no aura: decided as before");
+    f.members[0].dotPctPerSec = 0.4f;
+    Check(!IsBleeding(f.members[0]) && !BleedRestHold(f), "a weak poison or disease (0.4 % per second) is no bleed");
+    f.members[0].dotPctPerSec = kBleedMinPctPerSec;
+    Check(BleedRestHold(f), "the line itself counts");
+    f = bleeder();
+    f.members[0].healthPct = 50.0f;
+    Check(!BleedRestHold(f), "at half health the rest is not held for it (a healer's own reach)");
+    f.members[0].healthPct = 55.0f;
+    Check(!BleedRestHold(f) && BleedRestHold(f, true), "once held it goes on past half health");
+    f.members[0].healthPct = 90.0f;
+    Check(!BleedRestHold(f) && BleedRestHold(f, true), "... past the healer's own 85 %: the bite ends only at full health");
+    f.members[0].healthPct = 100.0f;
+    Check(!BleedRestHold(f, true), "... and ends at full health");
+    f.members[0].healthPct = 90.0f;
+    f.members[0].dotPctPerSec = 0.0f;
+    Check(!BleedRestHold(f, true), "the aura gone (the bite ended): nothing to hold for");
+
+    // no healer that can act: the hold would wait for a death only
+    f = bleeder();
+    f.members[2].alive = false;
+    Check(!BleedRestHold(f), "the healer is dead");
+    f = bleeder();
+    f.members[2].manaPct = 10.0f;
+    Check(!BleedRestHold(f), "the healer has no mana");
+    f.members[2].usesMana = false;
+    Check(BleedRestHold(f), "a healer with no mana pool is not out of mana");
+    f = bleeder();
+    f.members[2].distance = kBleedHealerReachYd + 1.0f;
+    Check(!BleedRestHold(f), "the healer is out of reach");
+    f = bleeder();
+    f.members[2].sameMap = false;
+    Check(!BleedRestHold(f), "the healer is on another map");
+    f = bleeder();
+    f.members[2].online = false;
+    Check(!BleedRestHold(f), "the healer is offline");
+    f = bleeder();
+    f.members[2].isHealerRole = false;
+    Check(!BleedRestHold(f), "nobody has the healer's role");
+    f = bleeder();
+    f.members[0].inCombat = true;
+    Check(!BleedRestHold(f), "in a fight there is no rest");
+    f = bleeder();
+    f.members[0].alive = false;
+    Check(!BleedRestHold(f), "a dead member is the run back's");
+    f = bleeder();
+    f.members[0].returningFar = true;
+    Check(!BleedRestHold(f), "a bot walking back from far away is judged by its distance alone");
+    f = bleeder();
+    f.members[2].dotPctPerSec = 3.0f;
+    f.members[2].healthPct = 30.0f;
+    f.members[0].dotPctPerSec = 0.0f;
+    f.members[0].healthPct = 100.0f;
+    Check(BleedRestHold(f), "a bleeding healer is held for as well: it heals itself");
+
+    // the pause: its own, longer bound while the hold is on; the ordinary bounds otherwise
+    constexpr uint32_t kBase = 3000, kRest = 20000, kBleed = 60000;
+    Check(PostCombatPauseMs(kBase, true, true, kRest, true, kBleed) == kBleed, "bleeding: the bleed bound");
+    Check(PostCombatPauseMs(kBase, true, true, kRest, false, kBleed) == kRest, "no bleed: the rest bound as before");
+    Check(PostCombatPauseMs(kBase, true, true, kRest) == kRest, "the old call decides as before");
+    Check(PostCombatPauseMs(kBase, true, true, kRest, true, 0) == kRest, "HeroicRestBleedSeconds 0: no extension");
+    Check(PostCombatPauseMs(kBase, true, true, kRest, true, kRest) == kRest && PostCombatPauseMs(kBase, true, true, kRest, true, 10000) == kRest,
+          "a bound not above the rest bound has no effect");
+    Check(PostCombatPauseMs(kBase, false, true, kRest, true, kBleed) == kBase, "a normal dungeon is left as it was");
+    Check(PostCombatPauseMs(kBase, true, false, kRest, false, kBleed) == kBase, "nobody needs rest and nobody bleeds: the ordinary pause");
+    Check(PostCombatPauseMs(kBase, true, true, 0, true, kBleed) == kBase, "HeroicRestSeconds 0 asks for no rest: no bleed hold either");
+    Check(PostCombatPauseMs(kBase, true, false, kRest, true, kBleed) == kBleed,
+          "a bleeder above the rest health (the bite is on up to full health) is still held for");
+
+    // the settings that switch the rest off switch the bleed hold off too, and a bound that is no longer is no hold
+    Check(BleedHoldEnabled(kRest, kBleed, 85.0f), "the defaults: the bleed hold exists");
+    Check(!BleedHoldEnabled(0, kBleed, 85.0f), "HeroicRestSeconds 0: no rest, no bleed hold");
+    Check(!BleedHoldEnabled(kRest, kBleed, 0.0f), "HeroicRestHealthPct 0: no rest, no bleed hold");
+    Check(!BleedHoldEnabled(kRest, 0, 85.0f), "HeroicRestBleedSeconds 0: no extension");
+    Check(!BleedHoldEnabled(kRest, kRest, 85.0f) && !BleedHoldEnabled(kRest, kRest - 1, 85.0f),
+          "a bleed bound not above the rest bound is no hold (and holds nothing up to full health)");
+
+    // in the state machine: the party stays in PostCombat to the bleed bound, then it walks on, saved or not
+    ActiveFacts a;
+    a.current = LeadState::PostCombat;
+    a.walkReady = true;
+    a.postCombatMinMs = PostCombatPauseMs(kBase, true, true, kRest, true, kBleed);
+    a.msInState = kRest + 5000;
+    Check(DecideActive(a).next == LeadState::PostCombat, "held past the rest bound while the member bleeds");
+    a.msInState = kBleed - 1;
+    Check(DecideActive(a).next == LeadState::PostCombat, "... until its own bound");
+    a.msInState = kBleed;
+    Check(DecideActive(a).next == LeadState::Travelling, "... and walks on at it");
+    a.postCombatMinMs = PostCombatPauseMs(kBase, true, true, kRest, false, kBleed);
+    a.msInState = kRest + 5000;
+    Check(DecideActive(a).next == LeadState::Travelling, "no bleeder: the rest bound as before");
+    Check(PartyRests(true, kBleed - 1, kBase, PostCombatPauseMs(kBase, true, true, kRest, true, kBleed)) &&
+              !PartyRests(true, kBleed, kBase, PostCombatPauseMs(kBase, true, true, kRest, true, kBleed)),
+          "no new pull while the bleed hold lasts, and none of its clocks beyond it");
+}
+
+void TestHealProbe()
+{
+    PartyFacts f = Party();
+    Check(HealProbeSubject(f) == -1, "nobody is hurt: no probe");
+    f.members[3].healthPct = 40.0f;
+    Check(HealProbeSubject(f) == 3, "a member under half health with a healer near");
+    f.members[4].healthPct = 30.0f;
+    Check(HealProbeSubject(f) == 4, "the lowest member is the subject");
+    f.members[4].dotPctPerSec = 2.2f;
+    f.members[4].healthPct = 45.0f;
+    Check(HealProbeSubject(f) == 4, "a member that bleeds is the subject over a lower one that does not");
+    f.members[3].dotPctPerSec = 3.0f;
+    Check(HealProbeSubject(f) == 3, "of two that bleed, the lower one");
+    f.members[3].dotPctPerSec = 0.0f;
+    f.members[4].dotPctPerSec = 0.0f;
+    f.members[4].healthPct = 50.0f;
+    f.members[3].healthPct = 50.0f;
+    Check(HealProbeSubject(f) == -1, "half health itself is no case");
+    f = Party();
+    f.members[3].healthPct = 40.0f;
+    f.members[2].alive = false;
+    Check(HealProbeSubject(f) == -1, "no living healer: the probe has nothing to ask");
+    f = Party();
+    f.members[3].healthPct = 40.0f;
+    f.members[2].distance = kBleedHealerReachYd + 1.0f;
+    Check(HealProbeSubject(f) == -1, "the healer is out of reach");
+    f = Party();
+    f.members[3].healthPct = 40.0f;
+    f.members[1].inCombat = true;
+    Check(HealProbeSubject(f) == -1, "a fight is on: no probe");
+    f = Party();
+    f.members[3].healthPct = 40.0f;
+    f.members[3].alive = false;
+    Check(HealProbeSubject(f) == -1, "a dead member is not healed");
+    f.members[3].alive = true;
+    f.members[3].returningFar = true;
+    Check(HealProbeSubject(f) == -1, "a bot on its way back is not the healer's case");
+    f.members[3].returningFar = false;
+    f.members[3].sameMap = false;
+    Check(HealProbeSubject(f) == -1, "a member on another map is not");
+    f = Party();
+    f.members[2].healthPct = 20.0f;
+    Check(HealProbeSubject(f) == 2, "the healer itself may be the subject");
+
+    // when a probe is written: after the member has stood low for 5 s, then every 3 s, 20 in a run
+    Check(!HealProbeDue(0, 0, 0, 0, true), "no low spell: no probe");
+    Check(!HealProbeDue(kHealProbeAfterMs - 1, 0, 0, 0, true), "an ordinary heal is not asked about");
+    Check(HealProbeDue(kHealProbeAfterMs, 0, 0, 0, true), "the first probe after 5 s");
+    Check(!HealProbeDue(kHealProbeAfterMs + 1000, kHealProbeEveryMs - 1, 1, 1, true), "the next one waits 2 s");
+    Check(HealProbeDue(kHealProbeAfterMs + 4000, kHealProbeEveryMs, 1, 1, true), "... and comes at 2 s");
+    Check(HealProbeDue(kHealProbeAfterMs, 100, 3, 0, true), "a new low spell starts its own series, whatever the last one was");
+    // two budgets: the wipes of an earlier fight (a member that does not bleed) must not use up the bleed's
+    Check(HealProbeDue(60000, kHealProbeEveryMs, kHealProbeCapBleed - 1, 5, true), "the 20th probe of a bleeding member is written");
+    Check(!HealProbeDue(60000, 60000, kHealProbeCapBleed, 5, true) && !HealProbeDue(60000, 60000, kHealProbeCapBleed, 0, true),
+          "none beyond the 20 of a bleeding member");
+    Check(HealProbeDue(60000, kHealProbeEveryMs, kHealProbeCapPlain - 1, 2, false), "the 5th probe of another member is written");
+    Check(!HealProbeDue(60000, 60000, kHealProbeCapPlain, 0, false), "none beyond the 5 for a member that does not bleed");
+    Check(HealProbeDue(60000, 60000, kHealProbeCapPlain, 0, true), "... and the 5 used by them do not take the bleed's 20");
+    Check(HealProbeCap(true) == 20 && HealProbeCap(false) == 5, "the budgets are 20 and 5");
+    Check(kHealProbeEveryMs < 2000, "the interval is below the guard pass's own, which a delayed pass would skip every other time");
+    Check(LivenessRepeatEvent("heal_probe") && !LivenessCountsEvent("heal_probe"), "the record is no progress of the session");
 }
 
 void TestThreatTable()
@@ -6931,6 +8650,303 @@ void TestThreatTable()
           "the kill order of a heroic fight reads the heroic rows");
 }
 
+void TestKickList()
+{
+    using namespace DungeonThreat;
+    // the setting: 0 never, 1 heroic dungeons, 2 every dungeon
+    Check(!KickListCovers(0, true) && KickListCovers(1, true) && !KickListCovers(1, false) && KickListCovers(2, false),
+          "the kick list is for heroic dungeons by default, every dungeon with 2, never with 0");
+
+    // the table column: ids, none, or no list
+    Row row;
+    ParseKick("34945,22883", row);
+    Check(row.kick.size() == 2 && !row.kickNone && HasKickList(row) && KickListed(row, 22883) && !KickListed(row, 1),
+          "a kick column of ids is a list");
+    ParseKick("none", row);
+    Check(row.kick.empty() && row.kickNone && HasKickList(row) && !KickListed(row, 22883), "none is a list that holds nothing");
+    ParseKick("", row);
+    Check(!row.kickNone && !HasKickList(row), "an empty column is a unit with no list");
+    ParseKick("12,x,34", row);
+    Check(row.kick.size() == 2 && !row.kickNone, "an item that is no number is skipped, never thrown on");
+
+    Row healer;
+    healer.entry = 18317;
+    healer.kick = {34945};
+    Row mute;
+    mute.entry = 17653;
+    mute.kickNone = true;
+    Row plain;
+    plain.entry = 17280;
+    Row weakRow;
+    weakRow.weak = true;
+    Plan bossPlan;
+    bossPlan.boss = true;
+    bossPlan.entries = {24201};
+    bossPlan.interrupt = {777};
+
+    auto verdict = [&](Row const* r, Plan const* plan, uint32_t spell, IntDanger danger, bool kickable, uint32_t castMs, bool covered = true)
+    {
+        KickFacts f = KickFactsOf(r, plan, spell);
+        f.covered = covered;
+        f.danger = danger;
+        f.kickable = kickable;
+        f.castMs = castMs;
+        return JudgeKick(f);
+    };
+    // list hit: a must-stop, whatever the runtime judgement says (a big hit that is only damage, a heal)
+    Check(verdict(&healer, nullptr, 34945, IntDanger::Damage, true, 3500) == KickVerdict::Listed &&
+              verdict(&healer, nullptr, 34945, IntDanger::Minor, true, 3500) == KickVerdict::Listed,
+          "a cast on the unit's list is ordered");
+    Check(KickDanger(KickVerdict::Listed, IntDanger::Minor) == IntDanger::Dangerous && IntMustStop(KickDanger(KickVerdict::Listed, IntDanger::Damage)) &&
+              KickDanger(KickVerdict::Fallback, IntDanger::Dangerous) == IntDanger::Dangerous &&
+              KickDanger(KickVerdict::Off, IntDanger::Damage) == IntDanger::Damage,
+          "a listed cast is a must-stop; the others keep their judgement");
+    // a stun-only cast on the list stays ordered (the stun is the answer)
+    Check(verdict(&healer, nullptr, 34945, IntDanger::Dangerous, false, 3500) == KickVerdict::Listed,
+          "a listed cast that only a stun can stop is still ordered");
+    // list miss: a unit with a list gets no order for another cast, even a heal
+    Check(verdict(&healer, nullptr, 99, IntDanger::Dangerous, true, 3500) == KickVerdict::NotListed &&
+              !KickOrders(KickVerdict::NotListed),
+          "a unit with a list gets no order for another cast, a dangerous one too");
+    // kick=none
+    Check(verdict(&mute, nullptr, 12739, IntDanger::Dangerous, true, 3000) == KickVerdict::None && !KickOrders(KickVerdict::None),
+          "kick=none: nothing of the unit is ordered");
+    // a boss plan's interrupt list is the boss's list
+    Check(verdict(nullptr, &bossPlan, 777, IntDanger::Minor, true, 2000) == KickVerdict::Listed &&
+              verdict(nullptr, &bossPlan, 778, IntDanger::Dangerous, true, 2000) == KickVerdict::NotListed &&
+              verdict(&plain, &bossPlan, 777, IntDanger::Minor, true, 2000) == KickVerdict::Listed,
+          "a boss plan's list orders its spells and closes the boss to the others");
+    Check(verdict(&healer, &bossPlan, 777, IntDanger::Minor, true, 2000) == KickVerdict::Listed &&
+              verdict(&healer, &bossPlan, 34945, IntDanger::Minor, true, 2000) == KickVerdict::Listed,
+          "the row's list and the boss plan's list add");
+    // fallback: no list (no row, a row with no fact)
+    Check(verdict(&plain, nullptr, 5, IntDanger::Dangerous, true, 2000) == KickVerdict::Fallback &&
+              verdict(nullptr, nullptr, 5, IntDanger::Dangerous, true, 2000) == KickVerdict::Fallback && KickOrders(KickVerdict::Fallback),
+          "a unit with no list is ordered for a dangerous cast a kick can answer");
+    Check(verdict(&plain, nullptr, 5, IntDanger::Damage, true, 2000) == KickVerdict::Skipped &&
+              verdict(&plain, nullptr, 5, IntDanger::Minor, true, 2000) == KickVerdict::Skipped && !KickOrders(KickVerdict::Skipped),
+          "the fallback is the danger 3 rule: a hit is no order without a list");
+    Check(verdict(&plain, nullptr, 5, IntDanger::Dangerous, false, 2000) == KickVerdict::Skipped,
+          "the fallback orders no cast that only a stun can stop");
+    Check(verdict(&plain, nullptr, 5, IntDanger::Dangerous, true, kKickFallbackMinCastMs - 1) == KickVerdict::Skipped &&
+              verdict(&plain, nullptr, 5, IntDanger::Dangerous, true, kKickFallbackMinCastMs) == KickVerdict::Fallback,
+          "the fallback orders no cast shorter than a second");
+    Check(verdict(&weakRow, nullptr, 5, IntDanger::Dangerous, true, 2000) == KickVerdict::Skipped, "the fallback orders no cast of a weak unit");
+    Row weakBoss = weakRow;
+    weakBoss.flags = Boss;
+    Check(verdict(&weakBoss, nullptr, 5, IntDanger::Dangerous, true, 2000) == KickVerdict::Fallback, "a boss is never weak");
+    // off: every cast is judged as before
+    Check(verdict(&healer, nullptr, 99, IntDanger::Minor, false, 100, false) == KickVerdict::Off && KickOrders(KickVerdict::Off) &&
+              verdict(&mute, nullptr, 12739, IntDanger::Dangerous, true, 3000, false) == KickVerdict::Off,
+          "with the setting off the list is ignored");
+    // a unit whose analysed casts were dropped (kick=none) gets no order for a dangerous, kickable cast that the fallback would
+    // order on a unit with no list; a boss plan with one spell orders that spell and closes the boss to the others
+    Row dropped;
+    ParseKick("none", dropped);
+    Check(verdict(&dropped, nullptr, 15785, IntDanger::Dangerous, true, 2000) == KickVerdict::None &&
+              verdict(&plain, nullptr, 15785, IntDanger::Dangerous, true, 2000) == KickVerdict::Fallback,
+          "a dropped cast is no order on kick=none and the same cast is one on a unit with no list");
+    Plan roarPlan;
+    roarPlan.boss = true;
+    roarPlan.entries = {24201};
+    roarPlan.interrupt = {39427};
+    Check(verdict(&plain, &roarPlan, 39427, IntDanger::Minor, true, 1500) == KickVerdict::Listed &&
+              verdict(&plain, &roarPlan, 36921, IntDanger::Dangerous, true, 3000) == KickVerdict::NotListed,
+          "a boss plan that names one spell orders only that spell");
+    Check(std::string(ToString(KickVerdict::Listed)) == "listed" && std::string(ToString(KickVerdict::Fallback)) == "fallback" &&
+              std::string(ToString(KickVerdict::Off)) == "off",
+          "the telemetry's words");
+}
+
+void TestCcNeed()
+{
+    using namespace DungeonThreat;
+    Check(!CcNeedCovers(0, true) && CcNeedCovers(1, true) && !CcNeedCovers(1, false) && CcNeedCovers(2, false),
+          "the crowd control need is for heroic dungeons by default, every dungeon with 2, never with 0");
+
+    auto facts = [](uint32_t units, uint32_t strong)
+    {
+        CcNeedFacts f;
+        f.covered = true;
+        f.units = units;
+        f.strong = strong;
+        return f;
+    };
+    // the size rule
+    Check(CcNeedHolds(facts(2, 2)) == 0 && CcNeedHolds(facts(1, 1)) == 0, "one or two units never need a hold");
+    Check(CcNeedHolds(facts(3, 3)) == 0 && CcNeedHolds(facts(4, 4)) == 0, "three or four units need a hold only when a plan names the group");
+    Check(CcNeedHolds(facts(5, 5)) == 2 && CcNeedHolds(facts(8, 7)) == 2 && CcNeedHolds(facts(12, 12)) == kCcNeedMaxHolds,
+          "five or more strong units get two holds");
+    Check(CcNeedHolds(facts(8, 4)) == 0 && CcNeedHolds(facts(6, 0)) == 0, "weak units and bosses do not make a large group: strong units count");
+    // the boss and the setting
+    CcNeedFacts boss = facts(6, 6);
+    boss.boss = true;
+    Check(CcNeedHolds(boss) == kCcNoCap, "a group with a boss keeps the boss plan: no cap");
+    CcNeedFacts off = facts(6, 6);
+    off.covered = false;
+    Check(CcNeedHolds(off) == kCcNoCap, "with the setting off the plan holds what it can");
+    // the data: a plan's holds, or the length of its hold list, at most two
+    CcNeedFacts named = facts(4, 4);
+    named.plan = true;
+    named.planHolds = 1;
+    named.planCc = 1;
+    Check(CcNeedHolds(named) == 1, "a named group of four with a plan that says one hold gets one");
+    named.planHolds = 0;
+    CcNeedFacts big = facts(7, 7);
+    big.plan = true;
+    big.planHolds = 0;
+    Check(CcNeedHolds(big) == 0, "a plan that says no hold keeps a large group from any");
+    big.planHolds = -1;
+    big.planCc = 3;
+    Check(CcNeedHolds(big) == 2, "without holds the length of the plan's hold list counts, at most two");
+    big.planCc = 1;
+    Check(CcNeedHolds(big) == 1, "a hold list of one is one hold");
+    big.planCc = 0;
+    Check(CcNeedHolds(big) == 2, "a plan that names no hold and no count leaves the size rule");
+    named.planHolds = 5;
+    Check(CcNeedHolds(named) == kCcNeedMaxHolds, "a count above two is cut to two");
+
+    // from the candidates: elite, not a boss, not weak
+    auto unit = [](uint32_t id, bool elite, bool boss, uint32_t health)
+    {
+        CcCandidate c;
+        c.id = id;
+        c.facts.elite = elite;
+        c.facts.boss = boss;
+        c.facts.maxHealth = health;
+        c.facts.packMaxHealth = 100000;
+        return c;
+    };
+    std::vector<CcCandidate> pack;
+    for (uint32_t i = 1; i <= 4; ++i)
+        pack.push_back(unit(i, true, false, 100000));
+    pack.push_back(unit(5, false, false, 100000));    // not elite: not strong
+    pack.push_back(unit(6, true, false, 20000));      // a unit without a row far below the pack: not strong
+    CcNeedFacts f = CcNeedOf(pack, nullptr, true);
+    Check(f.units == 6 && f.strong == 4 && !f.boss && !f.plan && CcNeedHolds(f) == 0, "four strong units of six: no hold");
+    pack.push_back(unit(7, true, false, 90000));
+    Check(CcNeedHolds(CcNeedOf(pack, nullptr, true)) == 2, "five strong units: two holds");
+    pack[0].threat.known = true;
+    pack[0].threat.weak = true;
+    Check(CcNeedOf(pack, nullptr, true).strong == 4, "a unit the table calls weak is not strong");
+    pack.push_back(unit(8, true, true, 100000));
+    f = CcNeedOf(pack, nullptr, true);
+    Check(f.boss && f.strong == 4 && CcNeedHolds(f) == kCcNoCap, "a boss in the group is no strong unit and lifts the cap");
+    pack.pop_back();
+    Plan plan;
+    plan.entries = {1, 2};
+    plan.holds = 1;
+    f = CcNeedOf(pack, &plan, true);
+    Check(f.plan && f.planHolds == 1 && CcNeedHolds(f) == 1, "the pack plan's count is the need");
+    Plan bossPlan;
+    bossPlan.boss = true;
+    f = CcNeedOf(pack, &bossPlan, true);
+    Check(f.boss && !f.plan && CcNeedHolds(f) == kCcNoCap, "a boss plan is a boss group");
+
+    // the plan fits a group only with its units: min units
+    PlanTable plans;
+    Plan small;
+    small.mapId = 1;
+    small.entries = {10, 11};
+    small.holds = 0;
+    Plan large;
+    large.mapId = 1;
+    large.entries = {10, 11};
+    large.minUnits = 5;
+    large.holds = 2;
+    large.cc = {{10, Cc::Polymorph}, {10, Cc::Polymorph}};
+    plans.Add(large);
+    plans.Add(small);
+    Plan const* three = plans.FindPack(1, {10, 11, 10}, 3);
+    Plan const* five = plans.FindPack(1, {10, 11, 10, 10, 11}, 5);
+    Check(three && three->minUnits == 0 && three->holds == 0 && five && five->minUnits == 5 && five->holds == 2 && five->cc.size() == 2,
+          "a plan with a minimum of units fits only a group of that size; of two plans with the same entries the first that fits wins");
+    Check(plans.FindPack(1, {10, 11}) && plans.FindPack(1, {10, 11})->minUnits == 5, "a caller that does not know the count has no minimum applied (the first plan fits)");
+    Check(ThreatPlanFor(plans, 1, {10, 11}, 6) && ThreatPlanFor(plans, 1, {10, 11}, 6)->holds == 2 &&
+              ThreatPlanFor(plans, 1, {10, 11}, 3) && ThreatPlanFor(plans, 1, {10, 11}, 3)->holds == 0 &&
+              ThreatPlanFor(plans, 1, {10, 11}, 6) == plans.FindPack(1, {10, 11}, 6),
+          "the plan lookup of the module passes the unit count");
+}
+
+void TestCcNeedGate()
+{
+    // the pull plan: a group that needs nothing is not planned, a cap cuts the holds, units a player's marker holds count toward it
+    CcMarkerTable const table;
+    auto unit = [](uint32_t id, bool caster)
+    {
+        CcCandidate c;
+        c.id = id;
+        c.facts = {true, false, caster, 100000, 100000};
+        return c;
+    };
+    std::vector<CcCandidate> five;
+    for (uint32_t i = 1; i <= 5; ++i)
+        five.push_back(unit(i, true));
+    five[0].pullTarget = true;
+    std::vector<CcOffer> const offers{{0, 2, uint32_t(CcKind::Polymorph)}, {1, 3, uint32_t(CcKind::Shackle)}, {2, 4, uint32_t(CcKind::Hibernate)}};
+    CcPlan p = PlanCcOrders(five, offers, 5, table);
+    Check(p.why == CcPlanWhy::Planned && p.orders.size() == 3, "without a cap the plan holds all but two of the pack");
+    p = PlanCcOrders(five, offers, 5, table, 0, {}, kCcNoCap);
+    Check(p.orders.size() == 3, "no cap is the same");
+    p = PlanCcOrders(five, offers, 5, table, 0, {}, 2);
+    Check(p.why == CcPlanWhy::Planned && p.orders.size() == 2, "a cap of two holds two");
+    p = PlanCcOrders(five, offers, 5, table, 0, {}, 1);
+    Check(p.orders.size() == 1, "a cap of one holds one");
+    p = PlanCcOrders(five, offers, 5, table, 1, {}, 2);
+    Check(p.orders.size() == 1, "a unit that is held already counts toward the cap");
+    p = PlanCcOrders(five, offers, 5, table, 2, {}, 2);
+    Check(p.why == CcPlanWhy::NoNeed && p.orders.empty(), "a cap that is used up leaves nothing to plan");
+    p = PlanCcOrders(five, offers, 5, table, 0, {}, 0);
+    Check(p.why == CcPlanWhy::NoNeed && p.orders.empty() && std::string(ToString(p.why)) == "no_need", "a cap of none is no plan, and says why");
+    // a backup is no second hold
+    p = PlanCcOrders(five, {{0, 2, uint32_t(CcKind::Polymorph)}, {1, 2, uint32_t(CcKind::Polymorph)}}, 5, table, 0, {}, 1);
+    Check(p.orders.size() == 2 && p.orders[1].backup, "the backup of the one hold is still named");
+    // the older single moon: a new one only when the group needs a hold
+    auto cand = [](uint64_t id, bool elite)
+    {
+        TargetCandidate c;
+        c.id = id;
+        c.elite = elite;
+        c.healthPct = 100;
+        c.distToAnchor = float(id);
+        return c;
+    };
+    std::vector<TargetCandidate> cs{cand(1, true), cand(2, true), cand(3, true), cand(4, true)};
+    TargetPlan const none;
+    TargetPlan with = PickTargetPlan(cs, none, true, true);
+    TargetPlan without = PickTargetPlan(cs, none, true, false);
+    Check(with.cc != 0 && without.cc == 0 && without.primary != 0, "no new moon where the group needs no hold, the kill targets as before");
+    TargetPlan prev;
+    prev.cc = with.cc;
+    Check(PickTargetPlan(cs, prev, true, false).cc == with.cc, "a moon that is on a unit stays when the need ends");
+    // the units of another group and the weak unit of the table are no strong units; a plan is read the same way as for the opening
+    TargetCandidate other = cand(5, true);
+    other.otherGroup = true;
+    TargetCandidate weakUnit = cand(6, true);
+    weakUnit.threatKey = 0;
+    TargetCandidate rowless = cand(7, true);
+    rowless.threatKey = -1;
+    TargetCandidate keyed = cand(8, true);
+    keyed.threatKey = 40;
+    Check(!CcStrongTarget(other) && !CcStrongTarget(weakUnit) && !CcStrongTarget(cand(9, false)) && CcStrongTarget(keyed) && CcStrongTarget(rowless),
+          "a strong target is an elite of the group that the table does not call weak");
+    CcNeedFacts needFacts;
+    needFacts.covered = true;
+    needFacts.strong = 6;
+    DungeonThreat::Plan harmless;
+    harmless.holds = 0;
+    CcNeedUsePlan(needFacts, &harmless);
+    Check(needFacts.plan && CcNeedHolds(needFacts) == 0, "a plan that says no hold wins over the size of the group");
+    DungeonThreat::Plan bossOf;
+    bossOf.boss = true;
+    CcNeedFacts bossFacts;
+    bossFacts.covered = true;
+    CcNeedUsePlan(bossFacts, &bossOf);
+    Check(bossFacts.boss && !bossFacts.plan && CcNeedHolds(bossFacts) == kCcNoCap, "a boss plan counts as a boss");
+    TargetPlan ko = PickKillOrder(cs, none, true, true, false);
+    Check(ko.cc == 0 && ko.primary != 0 && PickKillOrder(cs, none, true, true).cc != 0, "the kill order's plan takes the same switch");
+}
+
 void TestConeDodge()
 {
     // which casts
@@ -6939,6 +8955,9 @@ void TestConeDodge()
     Check(ConeCastApplies(named, 574, 42669) && ConeCastApplies(named, 574, 59706) && ConeCastApplies(named, 574, 42723) &&
               ConeCastApplies(named, 574, 59709),
           "Smash and Dark Smash, normal and heroic, in Utgarde Keep");
+    Check(ConeCastApplies(named, 601, 53472) && ConeCastApplies(named, 601, 59433) && !ConeCastApplies(named, 574, 59433) &&
+              ConeMapHasNamedCast(601),
+          "Pound, normal and heroic, in Azjol-Nerub");
     Check(!ConeCastApplies(off, 574, 42669), "mode 0: nobody moves");
     Check(!ConeCastApplies(named, 575, 42669) && !ConeCastApplies(named, 33, 59709), "the same spell id on another map is no concern");
     Check(!ConeCastApplies(named, 574, 12345), "another cast is left to the class AI, as before");
@@ -6973,7 +8992,7 @@ void TestConeDodge()
 
     // where to wait the cast out
     std::vector<ConePoint> c = ConeDodgeCandidates(z, 6.0f, 1.0f);  // a ranged member ahead of the boss
-    Check(!c.empty() && c.size() <= 6, "candidates are offered");
+    Check(!c.empty() && c.size() <= 7, "candidates are offered");
     bool allOut = true;
     for (ConePoint const& p : c)
         allOut = allOut && !InConeZone(z, p.x, p.y);
@@ -6991,7 +9010,17 @@ void TestConeDodge()
     Check(!c.empty() && ConeDistance(z, c[0].x, c[0].y) >= kConeMinStandYd - 0.01f,
           "a member in the ring ends outside it, still within reach of a large boss");
     c = ConeDodgeCandidates(z, 11.5f, 2.0f);
-    Check(!c.empty() && ConeDistance(z, c[0].x, c[0].y) <= z.radius + 0.01f, "never beyond the radius it came from");
+    Check(!c.empty() && std::fabs(ConeDistance(z, c[0].x, c[0].y) - (z.radius + kConeStepBackYd)) < 0.01f &&
+              std::fabs(ConeAngleDeg(z, c[0].x, c[0].y) - ConeAngleDeg(z, 11.5f, 2.0f)) < 0.01f,
+          "a member near the edge of the reach steps straight back");
+    // Pound: 15 yd, 120 degrees
+    ConeZone const pound = MakeConeZone(0.0f, 0.0f, 0.0f, 15.0f, 120.0f);
+    Check(pound.radius == 18.0f && pound.halfDeg == 90.0f, "Pound's zone: the front half, 18 yd");
+    c = ConeDodgeCandidates(pound, 14.0f, 1.0f);
+    Check(!c.empty() && std::hypot(c[0].x - 14.0f, c[0].y - 1.0f) < 6.0f && !InConeZone(pound, c[0].x, c[0].y),
+          "a healer 14 yd in front of it has five yards to go, not the way around");
+    c = ConeDodgeCandidates(pound, 5.0f, 0.5f);
+    Check(!c.empty() && ConeDistance(pound, c[0].x, c[0].y) < 6.0f, "a tank in front of it goes around at its own distance");
     Check(ConeDodgeCandidates(MakeConeZone(0, 0, 0, 10.0f, 360.0f), 5.0f, 0.0f).empty(),
           "a zone that is all round has no spot: the member is left as it is");
 
@@ -7069,10 +9098,21 @@ void TestConeDodge()
     jump.gapCloser = true;
     timed.timedCast = true;
     upstream.upstreamDodge = true;
+    Check(DecideLeaderCharge(true, false, false) == ChargeVerdict::Leash && DecideLeaderCharge(true, false, true) == ChargeVerdict::Leash,
+          "a target the leash keeps the tank from is not charged either");
+    Check(DecideLeaderCharge(true, true, true) == ChargeVerdict::IdleNear, "no charge into the sight of an idle enemy");
+    Check(DecideLeaderCharge(true, true, false) == ChargeVerdict::Charge, "a target by itself is charged");
+    Check(DecideLeaderCharge(false, false, true) == ChargeVerdict::Charge, "out of a fight the pull controller decides");
     Check(IsGapCloserAction("charge") && IsGapCloserAction("intercept") && IsGapCloserAction("shadowstep") &&
               IsGapCloserAction("feral charge - cat") && !IsGapCloserAction("heroic strike") && !IsGapCloserAction(""),
           "the jumps and charges are known by name");
-    Check(IsUpstreamConeDodge("ingvar dodge smash") && IsUpstreamConeDodge("ingvar smash return") && !IsUpstreamConeDodge("flee"),
+    Check(IsUpstreamSkullOpener("krik'thir priority") && !IsUpstreamSkullOpener("dps assist") && !IsUpstreamSkullOpener(""),
+          "the dungeon strategy's attack on the marked unit is known by name");
+    Check(IsActionBeforeHit(5000, 5000) && IsActionBeforeHit(2000, 5000) && !IsActionBeforeHit(1999, 5000),
+          "an action at most 3 s before the hit belongs to it");
+    Check(IsActionBeforeHit(5100, 5000) && !IsActionBeforeHit(5101, 5000), "noted a moment after the hit it still does");
+    Check(IsActionBeforeHit(0xFFFFFF00u, 100) && !IsActionBeforeHit(100, 0xFFFFFF00u), "the clock may wrap in between");
+    Check(IsUpstreamConeDodge("ingvar dodge smash") && IsUpstreamConeDodge("ingvar smash return") && IsUpstreamConeDodge("dodge pound") && !IsUpstreamConeDodge("flee"),
           "the upstream tank dodge is known by name");
     Check(ConeBlocksAction(g, walk, false) && ConeBlocksAction(g, jump, false) && ConeBlocksAction(g, upstream, false),
           "a member in the zone: no other walking, no jump to the target, no upstream dodge");
@@ -7100,6 +9140,10 @@ void TestConeDodge()
     Check(WithConeDodge(FollowerCombatStrategies(), 0).size() == FollowerCombatStrategies().size() &&
               WithConeDodge(LeaderCombatStrategies(), 0).size() == LeaderCombatStrategies().size(),
           "mode 0: the bots' strategy sets are what they were");
+    Check(StrategyAll(WithFightHolds(FollowerCombatStrategies(), 0, 0)) == "+cc" &&
+              StrategyAll(WithFightHolds(FollowerCombatStrategies(), 2, 0)) == "+cc,+dungeon lead fight" &&
+              StrategyAll(WithFightHolds(FollowerCombatStrategies(), 0, 1)) == "+cc,+dungeon lead fight",
+          "the holds of the damage dealers are asked in the fight, by the combat strategy of the followers");
     Check(StrategyAll(WithConeDodge(FollowerCombatStrategies(), 1)) == "+cc,+dungeon lead dodge" &&
               StrategyAll(WithConeDodge(LeaderCombatStrategies(), 1)) == "+dungeon lead,+cc,+mark rti,+dungeon lead dodge",
           "mode 1: followers and the leader own it in combat");
@@ -7115,6 +9159,600 @@ void TestConeDodge()
     Check(std::string(ConeOutcome(true, false, false, true)) == "died" && std::string(ConeOutcome(false, false, false, false)) == "died",
           "not alive at the end: died");
     Check(LivenessRepeatEvent("cone_dodge") && !LivenessCountsEvent("cone_dodge"), "the record is no progress of the session");
+}
+
+// A pulled unit that casts while it is idle does not end the pull before the shot.
+void TestPullEndHeld()
+{
+    Check(PullEndHeld(true, 500, true, false, true), "the unit channels and is not in combat: the pull goes on");
+    Check(!PullEndHeld(true, 500, true, true, true), "it fights and casts: the pull is over as ever");
+    Check(!PullEndHeld(true, 500, true, false, false), "it does not cast: nothing to hold");
+    Check(!PullEndHeld(true, kPullShotMs, true, false, true) && !PullEndHeld(true, 500, false, false, true) &&
+              !PullEndHeld(false, 500, true, false, true),
+          "bounded in time, not for a dead unit, only after a ranged order");
+}
+
+// The ground hazard: a circle around a creature that hurts whoever stands in it (Ingvar's thrown axe).
+void TestGroundHazard()
+{
+    Check(FindHazardCreature(574, 23997) && FindHazardCreature(574, 23997)->radiusYd == 5.0f, "the axe dummy is a hazard of 5 yd on Utgarde Keep");
+    Check(!FindHazardCreature(575, 23997) && !FindHazardCreature(574, 23954), "another map, or another creature, is none");
+    HazardCreature const* const nova = FindHazardCreature(547, 18179);
+    Check(nova && nova->radiusYd == 15.0f && nova->bursts && !FindHazardCreature(574, 23997)->bursts && HazardMapHas(547),
+          "Mennu's nova totem is a hazard of 15 yd that bursts when it is killed; the axe does not");
+    Check(nova->RadiusYd(false) == 15.0f && nova->RadiusYd(true) == 20.0f && FindHazardCreature(574, 23997)->RadiusYd(true) == 5.0f,
+          "its heroic blast reaches 20 yd; the axe's circle is the same on both");
+    Check(BurstHoldsTarget(nova, 3.0f, false) && BurstHoldsTarget(nova, 15.5f, false) && !BurstHoldsTarget(nova, 18.0f, false) &&
+              BurstHoldsTarget(nova, 18.0f, true) && BurstHoldsTarget(nova, 20.5f, true) && !BurstHoldsTarget(nova, 21.5f, true) &&
+              !BurstHoldsTarget(nova, -1.0f, true) && !BurstHoldsTarget(FindHazardCreature(574, 23997), 3.0f, true) &&
+              !BurstHoldsTarget(nullptr, 3.0f, true),
+          "it is no target while a member other than the tank is in its reach");
+    Check(HazardMapHas(574) && !HazardMapHas(0) && !HazardMapHas(575), "the map question that comes first");
+
+    HazardField f;
+    AddHazardCircle(f, MakeHazardCircle(0.0f, 0.0f, 5.0f));
+    Check(f.count == 1 && f.circles[0].r == 5.0f + kHazardMarginYd, "the zone is the damage radius and the margin");
+    Check(InHazardField(f, 6.9f, 0.0f) && !InHazardField(f, 7.1f, 0.0f), "inside up to the radius and the margin");
+    Check(HazardEdgeDistance(f, 10.0f, 0.0f) > 2.99f && HazardEdgeDistance(f, 10.0f, 0.0f) < 3.01f && HazardEdgeDistance(f, 0.0f, 0.0f) < 0.0f,
+          "the distance beyond the edge: positive outside, negative inside");
+    Check(HazardEdgeDistance(HazardField(), 1.0f, 1.0f) > 1.0e8f && !InHazardField(HazardField(), 0.0f, 0.0f), "no zone: nobody is in one");
+    Check(InHazardDamage(0.0f, 0.0f, 5.0f, 4.9f, 0.0f) && !InHazardDamage(0.0f, 0.0f, 5.0f, 5.1f, 0.0f),
+          "the record counts inside the damage radius, without the margin");
+    Check(HazardExposureMs(100) == 100 && HazardExposureMs(60000) == kHazardMaxGapMs, "one sight counts for at most a bounded time");
+    for (int i = 0; i < 10; ++i)
+        AddHazardCircle(f, MakeHazardCircle(50.0f, 50.0f, 5.0f));
+    Check(f.count == kHazardMaxCircles, "the zones are bounded");
+
+    // the spots
+    HazardField h;
+    AddHazardCircle(h, MakeHazardCircle(0.0f, 0.0f, 5.0f));
+    std::vector<ConePoint> c = HazardDodgeCandidates(h, nullptr, 1.0f, 0.0f, 0.0f);
+    Check(!c.empty() && c.size() <= kHazardMaxSpots, "a member inside has spots, a bounded number");
+    bool allOut = true, sorted = true;
+    for (size_t i = 0; i < c.size(); ++i)
+    {
+        allOut = allOut && !InHazardField(h, c[i].x, c[i].y);
+        if (i)
+            sorted = sorted && std::hypot(c[i].x - 1.0f, c[i].y) >= std::hypot(c[i - 1].x - 1.0f, c[i - 1].y) - 0.001f;
+    }
+    Check(allOut && sorted, "every spot is outside the zone, nearest first");
+    Check(std::hypot(c[0].x, c[0].y) >= h.circles[0].r + kHazardSpotGapYd - 0.01f && std::hypot(c[0].x, c[0].y) <= h.circles[0].r + kHazardSpotGapYd + 0.01f,
+          "the nearest spots lie just beyond the edge");
+    Check(c[0].x > 0.0f, "the spot nearest to a member east of the centre is east of it");
+
+    // a cast's cone is kept clear of: a cone to the east leaves the spots to the west
+    ConeZone const cone = MakeConeZone(0.0f, 0.0f, 0.0f, 10.0f, 24.0f);   // facing +x, radius 13 with the leeway
+    c = HazardDodgeCandidates(h, &cone, 1.0f, 0.0f, 0.0f);
+    allOut = !c.empty();
+    for (ConePoint const& p : c)
+        allOut = allOut && !InConeZone(cone, p.x, p.y) && !InHazardField(h, p.x, p.y);
+    Check(allOut, "with a cone cast, no spot is inside the cone zone either");
+
+    // the boss's ring is kept clear of: the boss stands on the edge, the spot there is left out
+    HazardField withBoss = h;
+    withBoss.bossKnown = true;
+    withBoss.bossX = h.circles[0].r + kHazardSpotGapYd;
+    withBoss.bossY = 0.0f;
+    c = HazardDodgeCandidates(withBoss, nullptr, 1.0f, 0.0f, 0.0f);
+    allOut = !c.empty();
+    for (ConePoint const& p : c)
+        allOut = allOut && !InBossRing(withBoss, p.x, p.y);
+    Check(allOut, "no spot is inside the boss's ring");
+    Check(InBossRing(withBoss, withBoss.bossX + 1.0f, 0.0f) && !InBossRing(withBoss, withBoss.bossX + kConeRingYd + 0.1f, 0.0f) &&
+              !InBossRing(h, 0.0f, 0.0f),
+          "the boss's ring: none for an unknown boss");
+
+    // a tank: only the spots the boss reaches, none when it is not known
+    Check(HazardDodgeCandidates(h, nullptr, 1.0f, 0.0f, 6.0f).empty(), "a tank with no known boss stays where it is");
+    c = HazardDodgeCandidates(withBoss, nullptr, 1.0f, 0.0f, 6.0f);
+    allOut = !c.empty();
+    for (ConePoint const& p : c)
+        allOut = allOut && std::hypot(p.x - withBoss.bossX, p.y - withBoss.bossY) <= 6.0f;
+    Check(allOut, "a tank only gets spots within the boss's reach");
+    HazardField farBoss = h;
+    farBoss.bossKnown = true;
+    farBoss.bossX = -30.0f;
+    farBoss.bossY = 0.0f;
+    Check(HazardDodgeCandidates(farBoss, nullptr, 1.0f, 0.0f, 6.0f).empty(), "a boss out of reach of every spot: the tank stays");
+    Check(HazardTankReachYd(5.0f) == 5.0f + kHazardTankStepYd, "the tank's reach is the boss's melee range and its steps");
+
+    // both kinds: the spots that are out of the cone zone and out of the hazard zone, each way
+    c = DodgeCandidates(&cone, true, h, true, 3.0f, 0.0f, 0.0f);
+    allOut = !c.empty();
+    for (ConePoint const& p : c)
+        allOut = allOut && !InConeZone(cone, p.x, p.y) && !InHazardField(h, p.x, p.y);
+    Check(allOut, "a member in both: every spot is outside both zones");
+    c = DodgeCandidates(&cone, true, HazardField(), false, 6.0f, 1.0f, 0.0f);
+    std::vector<ConePoint> const plain = ConeDodgeCandidates(cone, 6.0f, 1.0f);
+    bool same = c.size() == plain.size();
+    for (size_t i = 0; same && i < c.size(); ++i)
+        same = c[i].x == plain[i].x && c[i].y == plain[i].y;
+    Check(same, "with no hazard the cone's spots are exactly the cone dodge's own");
+    c = DodgeCandidates(&cone, true, h, false, 6.0f, 1.0f, 0.0f);
+    allOut = true;
+    for (ConePoint const& p : c)
+        allOut = allOut && !InHazardField(h, p.x, p.y);
+    Check(allOut, "a cone spot is never one inside a hazard zone");
+    Check(DodgeCandidates(nullptr, false, h, true, 1.0f, 0.0f, 0.0f).size() == HazardDodgeCandidates(h, nullptr, 1.0f, 0.0f, 0.0f).size(),
+          "a hazard alone: the hazard's spots");
+    Check(DodgeCandidates(nullptr, false, h, false, 1.0f, 0.0f, 0.0f).empty(), "nothing to leave: no spots");
+
+    // the creature's way out: spots on it come last, and only then
+    Check(std::fabs(SegmentDistance(0, 0, 10, 0, 5, 3) - 3.0f) < 0.001f && std::fabs(SegmentDistance(0, 0, 10, 0, -4, 3) - 5.0f) < 0.001f &&
+              std::fabs(SegmentDistance(0, 0, 10, 0, 13, 4) - 5.0f) < 0.001f && std::fabs(SegmentDistance(2, 2, 2, 2, 5, 6) - 5.0f) < 0.001f,
+          "the distance to a segment: to the line, to either end, to a point");
+    HazardField pathed;
+    AddHazardCircle(pathed, MakeHazardCircle(30.0f, 0.0f, 5.0f));
+    pathed.hasPath = true;
+    pathed.pathX0 = 0.0f;
+    pathed.pathY0 = 0.0f;
+    pathed.pathX1 = 30.0f;
+    pathed.pathY1 = 0.0f;
+    pathed.pathR = pathed.circles[0].r;
+    Check(OnHazardPath(pathed, 15.0f, 6.0f) && !OnHazardPath(pathed, 15.0f, 8.0f) && !OnHazardPath(h, 0.0f, 0.0f),
+          "the way out is the zone's radius around the line; no way out when none is set");
+    c = HazardDodgeCandidates(pathed, nullptr, 31.0f, 0.0f, 0.0f);
+    bool onPathSeen = false, offAfterOn = true;
+    for (ConePoint const& p : c)
+    {
+        bool const on = OnHazardPath(pathed, p.x, p.y);
+        if (onPathSeen && !on)
+            offAfterOn = false;
+        onPathSeen = onPathSeen || on;
+    }
+    Check(!c.empty() && !OnHazardPath(pathed, c[0].x, c[0].y) && offAfterOn, "the spots off the way out come first, those on it last");
+    Check(c[0].x > 30.0f, "the nearest spot off the way out is beyond the place it runs to");
+    pathed.pathR = 100.0f;   // every spot is on the way out: they are still offered, not dropped
+    Check(HazardDodgeCandidates(pathed, nullptr, 31.0f, 0.0f, 0.0f).size() == c.size(), "spots on the way out are kept for a member that has no other");
+    // the first spots lie within the hold band, so a member that stands on one keeps its place
+    HazardField band = h;
+    HazardFacts bf;
+    bf.applies = true;
+    bf.alive = true;
+    bf.canMove = true;
+    c = HazardDodgeCandidates(band, nullptr, 1.0f, 0.0f, 0.0f);
+    bf.edgeDist = HazardEdgeDistance(band, c[0].x, c[0].y);
+    bf.inside = InHazardField(band, c[0].x, c[0].y);
+    Check(!bf.inside && DecideHazardStep(bf) == HazardStep::Hold, "a member on the nearest spot is outside the zone and holds its place");
+
+    // the decision
+    HazardFacts hf;
+    hf.applies = true;
+    hf.alive = true;
+    hf.canMove = true;
+    hf.inside = true;
+    hf.edgeDist = -3.0f;
+    Check(DecideHazardStep(hf) == HazardStep::Leave, "inside, able: leave");
+    hf.canMove = false;
+    Check(DecideHazardStep(hf) == HazardStep::Nothing, "a rooted member is left as it is");
+    hf.canMove = true;
+    hf.givenUp = true;
+    Check(DecideHazardStep(hf) == HazardStep::Nothing, "a member given up on is the class AI's again");
+    hf.givenUp = false;
+    hf.alive = false;
+    Check(DecideHazardStep(hf) == HazardStep::Nothing, "a dead one too");
+    hf.alive = true;
+    hf.applies = false;
+    Check(DecideHazardStep(hf) == HazardStep::Nothing, "no hazard on the ground");
+    hf.applies = true;
+    hf.inside = false;
+    hf.edgeDist = kHazardHoldYd;
+    Check(DecideHazardStep(hf) == HazardStep::Hold, "just outside: keep the place");
+    hf.edgeDist = kHazardHoldYd + 0.1f;
+    Check(DecideHazardStep(hf) == HazardStep::Nothing, "farther out: nothing to do");
+
+    // what the multiplier keeps
+    ConeActionKind walk, cast, jump;
+    walk.movement = true;
+    cast.timedCast = true;
+    jump.gapCloser = true;
+    hf.inside = true;
+    hf.edgeDist = -1.0f;
+    Check(HazardBlocksAction(hf, walk) && HazardBlocksAction(hf, jump) && !HazardBlocksAction(hf, cast),
+          "inside: movement and charges are kept, a cast is not");
+    hf.inside = false;
+    hf.edgeDist = 1.0f;
+    Check(HazardBlocksAction(hf, walk) && !HazardBlocksAction(hf, cast), "just outside: the same");
+    hf.edgeDist = 20.0f;
+    Check(!HazardBlocksAction(hf, walk), "far from it: nothing is kept");
+    hf.inside = true;
+    hf.edgeDist = -1.0f;
+    hf.givenUp = true;
+    Check(!HazardBlocksAction(hf, walk), "a member given up on while inside: nothing is kept");
+    Check(LivenessRepeatEvent("ground_hazard") && !LivenessCountsEvent("ground_hazard"), "the record is no progress of the session");
+}
+
+// The threat table in the crowd control choice, the kill order and the interrupt judgement.
+void TestThreatWiring()
+{
+    using namespace DungeonThreat;
+    auto const bit = [](Cc c) { return 1u << static_cast<unsigned>(c); };
+
+    Check(!ThreatTableCovers(kCcOpenOff, true) && ThreatTableCovers(kCcOpenHeroic, true) && !ThreatTableCovers(kCcOpenHeroic, false) &&
+              ThreatTableCovers(kCcOpenAll, false),
+          "the setting: off, heroic only, every dungeon");
+    Check(ThreatKindBits(uint32_t(CcKind::Polymorph)) == bit(Cc::Polymorph) && ThreatKindBits(uint32_t(CcKind::Sap)) == (bit(Cc::Sap) | bit(Cc::SapLow)) &&
+              CcKindOfThreat(Cc::SapLow) == uint32_t(CcKind::Sap) && CcKindOfThreat(Cc::Hex) == uint32_t(CcKind::Hex) && CcKindOfThreat(Cc::Cyclone) == kCcKinds && CcKindOfThreat(Cc::Banish) == uint32_t(CcKind::Banish),
+          "the module's kinds and the table's");
+
+    auto row = [&](Prio prio, uint32_t flags, uint32_t mask) {
+        Row r;
+        r.entry = r.normalEntry = 100 + uint32_t(prio);
+        r.prio = prio;
+        r.flags = flags;
+        r.ccMask = mask;
+        r.ccMaskRaw = mask;
+        return r;
+    };
+    Row const healer = row(Prio::Healer, CcWorth | HealsOthers, bit(Cc::Polymorph) | bit(Cc::Shackle));
+    Row const controller = row(Prio::Controller, CcWorth | Caster, bit(Cc::Polymorph));
+    Row const hunter = row(Prio::HealerHunter, CcWorth, bit(Cc::Polymorph));
+    Row const melee = row(Prio::Melee, CcWorthLow, bit(Cc::Polymorph));
+    Row const weakRow = row(Prio::None, Weak, 0);
+    Row const bossRow = row(Prio::Controller, Boss | CcNever, 0);
+    Row const noKind = row(Prio::Controller, CcWorth, 0);
+
+    // what the row says
+    ThreatInfo t = ThreatInfoOf(healer, nullptr, 101);
+    Check(t.known && t.prio == 1 && t.worth && !t.worthLow && !t.weak && !t.never && t.planRank < 0 && ThreatWorthHolding(t),
+          "a healer row is worth a hold");
+    Check(!ThreatWorthHolding(ThreatInfoOf(weakRow, nullptr, 1)) && !ThreatWorthHolding(ThreatInfoOf(bossRow, nullptr, 1)) &&
+              !ThreatWorthHolding(ThreatInfoOf(noKind, nullptr, 1)),
+          "a weak unit, a boss and a unit no kind works on are never worth a hold");
+    Check(ThreatWorthHolding(ThreatInfoOf(melee, nullptr, 1)) && ThreatInfoOf(melee, nullptr, 1).worthLow, "a strong melee unit is worth a hold, second grade");
+    Plan pack;
+    pack.cc = {{103, Cc::Polymorph}, {102, Cc::Banish}};
+    t = ThreatInfoOf(controller, &pack, 102);
+    Check(t.planRank == 1 && t.planKind == uint32_t(CcKind::Banish), "the pack plan's hold list gives rank and kind");
+    Check(ThreatKindAllowed(ThreatInfo(), uint32_t(CcKind::Banish)) && !ThreatKindAllowed(ThreatInfoOf(controller, nullptr, 1), uint32_t(CcKind::Shackle)) &&
+              ThreatKindAllowed(ThreatInfoOf(controller, nullptr, 1), uint32_t(CcKind::Polymorph)),
+          "a unit without a row allows every kind, a unit with one only the kinds of its mask");
+
+    // who is held
+    auto unit = [](uint32_t id, uint32_t health, bool caster, bool elite) {
+        CcCandidate c;
+        c.id = id;
+        c.facts = {elite, false, caster, health, 100000};
+        return c;
+    };
+    auto withRow = [&](CcCandidate c, Row const& r, Plan const* pl = nullptr) {
+        c.threat = ThreatInfoOf(r, pl, r.entry);
+        return c;
+    };
+    CcCandidate rule = unit(1, 100000, false, true);
+    Check(CcMayHold(rule) && !CcMayHold(withRow(rule, weakRow)) && !CcMayHold(withRow(rule, noKind)),
+          "a unit the rule would hold is not held when its row says it is weak or has no kind");
+    CcCandidate normalCreature = unit(2, 50000, false, false);
+    Check(!CcMayHold(normalCreature) && CcMayHold(withRow(normalCreature, healer)),
+          "the row decides: a healer is held although the rule would not hold it, whatever its health");
+    CcCandidate bossUnit = withRow(unit(3, 100000, false, true), healer);
+    bossUnit.facts.boss = true;
+    Check(!CcMayHold(bossUnit), "a boss is never held, row or not");
+
+    // the order: healer, controller, hunter, strong melee last; the pack plan before all of it
+    CcCandidate a = withRow(unit(1, 100000, false, true), melee);
+    CcCandidate b = withRow(unit(2, 80000, true, true), controller);
+    CcCandidate c = withRow(unit(3, 60000, false, true), healer);
+    CcCandidate d = withRow(unit(4, 90000, false, true), hunter);
+    CcCandidate e = unit(5, 100000, true, true);  // no row: the rule's order, between the grades
+    std::vector<CcCandidate> mix{a, b, c, d, e};
+    std::vector<CcCandidate const*> ordered = CcOrdered(mix);
+    Check(ordered.size() == 5 && ordered[0]->id == 3 && ordered[1]->id == 2 && ordered[2]->id == 4 && ordered[3]->id == 5 && ordered[4]->id == 1,
+          "healer, controller, healer hunter, the unit without a row, the second grade last");
+    Plan hold;
+    hold.cc = {{uint32_t(melee.entry), Cc::Polymorph}};
+    mix[0] = withRow(unit(1, 100000, false, true), melee, &hold);
+    ordered = CcOrdered(mix);
+    Check(ordered[0]->id == 1 && ordered[1]->id == 3, "a pack plan wins over the general order");
+    // a pack where the two highest classes are the kill targets: Scale-Healer, Observer and two Tempests
+    {
+        Row const observer = row(Prio::Controller, CcWorth | Caster, bit(Cc::Polymorph));
+        Row const tempest = row(Prio::Melee, CcWorthLow, bit(Cc::Polymorph));
+        CcCandidate skull = withRow(unit(1, 100000, true, true), healer);   // the skull
+        skull.pullTarget = true;
+        CcCandidate cross = withRow(unit(2, 100000, true, true), observer);  // the cross is a unit the table calls worth a hold
+        CcCandidate t1 = withRow(unit(3, 100000, false, true), tempest);
+        CcCandidate t2 = withRow(unit(4, 100000, false, true), tempest);
+        std::vector<CcCandidate> slave{skull, cross, t1, t2};
+        std::vector<CcCandidate const*> held = CcOrdered(slave);
+        Check(held.size() == 3 && held[0]->id == 2 && held[1]->id == 3, "with the skull alone excluded the cross is held first, the melee units after it");
+        slave[1].pullTarget = true;
+        held = CcOrdered(slave);
+        Check(held.size() == 2 && held[0]->id == 3, "with the cross excluded too only the second grade is left");
+        // nothing in the pack is worth a hold by the table: the rule decides, never a weak unit, never a unit no kind works on
+        Row const plainRow = row(Prio::None, 0, bit(Cc::Polymorph));
+        CcCandidate pull = withRow(unit(1, 100000, false, true), plainRow);
+        pull.pullTarget = true;
+        std::vector<CcCandidate> dull{pull, withRow(unit(2, 100000, false, true), plainRow), withRow(unit(3, 90000, false, true), weakRow),
+                                      withRow(unit(4, 100000, false, true), noKind), withRow(unit(5, 100000, false, true), bossRow),
+                                      withRow(unit(6, 20000, false, true), plainRow)};
+        Check(CcTableFallback(dull) && !CcTableFallback(slave) && !CcTableFallback({unit(9, 100000, false, true)}), "the fallback applies to a pack whose units have rows and none is worth a hold");
+        held = CcOrdered(dull);
+        Check(held.size() == 1 && held[0]->id == 2,
+              "the rule holds the elite of the pack's strength; not the weak unit, the unit without a kind, the boss or the unit far below the pack");
+        dull[1].threat.ccMask = 0;
+        Check(CcOrdered(dull).empty(), "a unit no kind works on is never held, the fallback or not");
+    }
+    // the same class: the unit with the ranged flag first, however strong the other is
+    Row const rangedRow = row(Prio::Controller, CcWorth | Ranged, bit(Cc::Polymorph));
+    CcCandidate strongMelee = withRow(unit(7, 120000, false, true), controller);
+    CcCandidate realCaster = withRow(unit(8, 80000, false, true), rangedRow);
+    std::vector<CcCandidate> sameClass{strongMelee, realCaster};
+    ordered = CcOrdered(sameClass);
+    Check(ordered.size() == 2 && ordered[0]->id == 8 && ordered[1]->id == 7, "in one class the unit with the ranged flag is held first");
+    sameClass[1] = withRow(unit(8, 80000, false, true), controller);
+    Check(CcOrdered(sameClass)[0]->id == 7, "without the flag the stronger unit is first, as before");
+    std::vector<CcCandidate> plain{unit(1, 100000, false, true), unit(2, 100000, true, true), unit(3, 90000, false, true)};
+    ordered = CcOrdered(plain);
+    Check(ordered[0]->id == 2 && ordered[1]->id == 1 && ordered[2]->id == 3, "without a row the order is the rule's (a caster, then the strongest)");
+
+    // the plan: kinds the table does not allow are no offer, the plan's kind comes first, the choice says where it came from
+    CcMarkerTable const table;
+    std::vector<CcCandidate> group{unit(1, 100000, false, true), withRow(unit(2, 90000, true, true), healer),
+                                   withRow(unit(3, 80000, false, true), weakRow), withRow(unit(4, 90000, false, true), controller),
+                                   unit(5, 100000, false, true)};
+    group[0].pullTarget = true;
+    CcPlan p = PlanCcOrders(group, {{0, 3, uint32_t(CcKind::Polymorph)}, {0, 2, uint32_t(CcKind::Hibernate)},
+                                    {1, 2, uint32_t(CcKind::Shackle)}, {0, 4, uint32_t(CcKind::Polymorph)}, {2, 4, uint32_t(CcKind::Shackle)}}, 5, table);
+    Check(p.why == CcPlanWhy::Planned && p.orders.size() == 2 && p.orders[0].unit == 2 && p.orders[0].kind == uint32_t(CcKind::Shackle) &&
+              p.orders[0].table && p.orders[0].prio == uint8_t(Prio::Healer) && p.orders[1].unit == 4 && p.orders[1].kind == uint32_t(CcKind::Polymorph) &&
+              p.orders[1].prio == uint8_t(Prio::Controller),
+          "the healer first with a kind its row allows (a hibernate on it is no offer), the weak unit never, the order says table and class");
+    Check(PlanCcOrders(group, {{0, 3, uint32_t(CcKind::Polymorph)}}, 5, table).orders.empty(),
+          "a weak unit is not held even when it is the only one a member can hold");
+    CcPlan q = PlanCcOrders(group, {{0, 3, uint32_t(CcKind::Hibernate)}}, 5, table);
+    Check(q.why == CcPlanWhy::NoCaster && q.orders.empty(), "a kind that works on no unit of the pack plans nothing");
+    // the pack plan's kind is preferred when the member can use it
+    Row both = row(Prio::Controller, CcWorth, bit(Cc::Polymorph) | bit(Cc::Banish));
+    both.entry = both.normalEntry = 400;
+    Plan kindPlan;
+    kindPlan.cc = {{400, Cc::Banish}};
+    std::vector<CcCandidate> one{unit(1, 100000, false, true), withRow(unit(2, 90000, true, true), both, &kindPlan), unit(3, 100000, false, true), unit(4, 100000, false, true)};
+    one[0].pullTarget = true;
+    p = PlanCcOrders(one, {{0, 2, uint32_t(CcKind::Polymorph)}, {1, 2, uint32_t(CcKind::Banish)}}, 4, table);
+    Check(p.orders.size() >= 1 && p.orders[0].caster == 1 && p.orders[0].kind == uint32_t(CcKind::Banish),
+          "the member that has the kind the pack plan names holds the unit");
+    // a unit without a row is judged as before and says rule
+    p = PlanCcOrders(plain, {{0, 2, uint32_t(CcKind::Polymorph)}}, 3, table);
+    Check(p.orders.size() == 1 && !p.orders[0].table && p.orders[0].prio == 0, "a unit without a row: the rule's choice, src rule");
+
+    // the kill order
+    TargetCandidate k1, k2, k3, k4;
+    k1.id = 1; k1.distToAnchor = 5.f; k1.elite = true; k1.caster = true;     // no row: a caster elite, rank 1
+    k2.id = 2; k2.distToAnchor = 9.f; k2.threatKey = kThreatKeyOrder + 30;     // row, a later class
+    k3.id = 3; k3.distToAnchor = 7.f; k3.threatKey = kThreatKeyOrder + 10;     // row, an earlier class
+    k4.id = 4; k4.distToAnchor = 20.f; k4.threatKey = 0;                       // a weak unit
+    Check(TargetRank(k4) == 0 && TargetRank(k2) == 1 && TargetRank(k3) == 1, "a weak unit ranks before everything, a unit with a row is one band");
+    Check(TargetBefore(k4, k3) && TargetBefore(k3, k2) && TargetBefore(k3, k1) && !TargetBefore(k1, k3),
+          "weak first, then the table's order, a unit without a row after the units with one");
+    {
+        // a weak unit that stands off beside an idle group comes after what has come to the tank
+        TargetCandidate off = k4;
+        off.apart = true;
+        Check(TargetBefore(k2, off) && TargetBefore(k1, off), "a unit that stands apart is killed after those at the tank");
+        TargetPlan prevOff;
+        prevOff.primary = 4;
+        Check(PickTargetPlan({k2, k3, off}, prevOff, false).primary == 3, "a kept skull on it gives way");
+        Check(PickTargetPlan({off}, prevOff, false).primary == 4, "alone it is the skull");
+        prevOff.primary = 3;
+        prevOff.secondary = 4;
+        TargetPlan const two = PickTargetPlan({k2, k3, off}, prevOff, false);
+        Check(two.primary == 3 && two.secondary == 2, "a kept cross on it gives way too");
+        Check(PickTargetPlan({k3, off}, prevOff, false).secondary == 4, "with nobody else left it keeps the cross");
+        off.controlled = true;
+        Check(TargetBefore(k4, off) && TargetRank(off) == 6, "a held unit is still last");
+        Check(UnitStandsApart(true, false, false, kMeleeStandTankYd + 1.f, true) && !UnitStandsApart(false, false, false, 30.f, true) &&
+                  !UnitStandsApart(true, true, false, 30.f, true) && !UnitStandsApart(true, false, true, 30.f, true) &&
+                  !UnitStandsApart(true, false, false, kMeleeStandTankYd, true) && !UnitStandsApart(true, false, false, 30.f, false),
+              "apart: the setting covers it, no boss, standing still, away from the tank, an idle enemy beside it");
+    }
+    TargetCandidate heldRow = k4;
+    heldRow.controlled = true;
+    Check(TargetRank(heldRow) == 6 && TargetBefore(k2, heldRow), "a held unit is last, weak or not");
+    TargetCandidate flee = k2;
+    flee.fleeing = true;
+    Check(TargetBefore(flee, k4), "a unit that runs for help still comes before the weak units");
+    std::vector<TargetCandidate> cands{k2, k3, k4};
+    TargetPlan const plan = PickTargetPlan(cands, TargetPlan(), false);
+    Check(plan.primary == 4 && plan.secondary == 3, "the skull goes to the weak unit, the cross to the first of the table's order");
+    TargetCandidate u1, u2;
+    u1.id = 1; u1.elite = true; u1.distToAnchor = 8.f;
+    u2.id = 2; u2.distToAnchor = 3.f;
+    Check(TargetBefore(u1, u2) && TargetRank(u1) == 3 && TargetRank(u2) == 4, "units without a row keep the module's own rank");
+    // two units of one class: the distance decides, whatever their place in a list
+    TargetCandidate near, far;
+    near.id = 5; near.distToAnchor = 2.f; near.threatKey = kThreatKeyOrder + 20;
+    far.id = 6; far.distToAnchor = 15.f; far.threatKey = kThreatKeyOrder + 20;
+    Check(TargetBefore(near, far) && !TargetBefore(far, near), "two units of the same class: the nearer one first");
+    // before a pull: a neighbouring group's unit of a higher class does not take the skull from the row's own pack
+    TargetCandidate lead, neighbour;
+    lead.id = 7; lead.distToAnchor = 0.f; lead.threatKey = kThreatKeyOrder + 50;   // the row's strong melee unit
+    neighbour.id = 8; neighbour.distToAnchor = 15.f; neighbour.otherGroup = true;  // another group's caster
+    neighbour.elite = true; neighbour.caster = true;
+    Check(TargetBefore(lead, neighbour) && !TargetBefore(neighbour, lead) && PickTargetPlan({neighbour, lead}, TargetPlan(), false).primary == 7,
+          "a unit of another group comes after the row's own pack, whatever its class");
+
+    // the key of a unit
+    Table tbl;
+    Row r1 = row(Prio::Healer, 0, 0);
+    r1.entry = r1.normalEntry = 11; r1.orderKey = 10;
+    Row r2 = row(Prio::Melee, 0, 0);
+    r2.entry = r2.normalEntry = 12; r2.orderKey = 50;
+    Row r3 = row(Prio::None, Weak, 0);
+    r3.entry = r3.normalEntry = 13; r3.weak = true; r3.orderKey = 0;
+    Row r4 = row(Prio::Controller, 0, 0);
+    r4.entry = r4.normalEntry = 14; r4.orderKey = 20;
+    Row r5 = row(Prio::Controller, 0, 0);
+    r5.entry = r5.normalEntry = 15; r5.orderKey = 20;
+    for (Row const& r : {r1, r2, r3, r4, r5})
+        tbl.Add(r);
+    Check(ThreatKillKey(tbl, nullptr, 13, false) == 0 && ThreatKillKey(tbl, nullptr, 11, false) == kThreatKeyOrder + 10 &&
+              ThreatKillKey(tbl, nullptr, 99, false) == -1,
+          "the key: weak 0, the class otherwise, none without a row");
+    Check(ThreatKillKey(tbl, nullptr, 14, false) == ThreatKillKey(tbl, nullptr, 15, false),
+          "two entries of one class have one key: the order of the grid never decides");
+    Plan kill;
+    kill.kill = {12, 14};
+    Check(ThreatKillKey(tbl, &kill, 12, false) == 1 && ThreatKillKey(tbl, &kill, 14, false) == 2 && ThreatKillKey(tbl, &kill, 13, false) == 0 &&
+              ThreatKillKey(tbl, &kill, 11, false) == kThreatKeyOrder + 10,
+          "the plan's list gives the place, the weak unit is still first, the rest keeps its class");
+    Row heroicRow = r1;
+    heroicRow.entry = 111; heroicRow.normalEntry = 11; heroicRow.difficulty = 1; heroicRow.orderKey = 60;
+    tbl.Add(heroicRow);
+    Check(ThreatKillKey(tbl, nullptr, 11, true) == kThreatKeyOrder + 60 && ThreatKillKey(tbl, nullptr, 11, false) == kThreatKeyOrder + 10,
+          "a heroic fight looks up the heroic row");
+    // a plan that names units ranks them before the rest, a boss after its adds
+    TargetCandidate add, bossUnit2;
+    add.id = 1; add.distToAnchor = 30.f; add.threatKey = 1;
+    bossUnit2.id = 2; bossUnit2.boss = true; bossUnit2.distToAnchor = 5.f; bossUnit2.threatKey = kThreatKeyOrder + 60;
+    Check(TargetRank(add) == 0 && TargetBefore(add, bossUnit2) && !TargetBefore(bossUnit2, add), "the adds a boss plan names die before the boss");
+    // which plan fits
+    PlanTable plans;
+    Plan packPlan;
+    packPlan.mapId = 5;
+    packPlan.entries = {12, 14};
+    packPlan.kill = {14};
+    Plan bossPlan;
+    bossPlan.boss = true;
+    bossPlan.entries = {17306};
+    bossPlan.kill = {17309, 17308};
+    plans.Add(packPlan);
+    plans.Add(bossPlan);
+    Check(ThreatPlanFor(plans, 5, {12, 14, 99}) == plans.FindPack(5, {12, 14}) && ThreatPlanFor(plans, 5, {12, 99}) == nullptr &&
+              ThreatPlanFor(plans, 5, {17309, 17306}) != nullptr && ThreatPlanFor(plans, 5, {17309, 17306})->boss &&
+              ThreatPlanFor(plans, 6, {12, 14}) == nullptr,
+          "a pack plan fits when all its entries are present on its map, a boss plan when its boss is");
+
+    // the interrupt judgement
+    IntDanger danger = IntDanger::Minor;
+    Row caster = row(Prio::Controller, 0, 0);
+    caster.spells = "100:HI,101:CDI,102:D,103:AI,104:I,105:SI,106:h,107:KI,108:NI";
+    caster.interrupt = {999};
+    Check(ThreatSpellDanger(&caster, nullptr, 100, danger) && danger == IntDanger::Dangerous, "a heal is dangerous");
+    Check(ThreatSpellDanger(&caster, nullptr, 101, danger) && danger == IntDanger::Dangerous, "a control of the party is dangerous");
+    Check(ThreatSpellDanger(&caster, nullptr, 105, danger) && danger == IntDanger::Dangerous, "a silence is dangerous");
+    Check(ThreatSpellDanger(&caster, nullptr, 102, danger) && danger == IntDanger::Damage, "a big hit is damage");
+    Check(ThreatSpellDanger(&caster, nullptr, 103, danger) && danger == IntDanger::Damage &&
+              ThreatSpellDanger(&caster, nullptr, 107, danger) && danger == IntDanger::Damage &&
+              ThreatSpellDanger(&caster, nullptr, 108, danger) && danger == IntDanger::Damage,
+          "an area, a knockback and a summon are damage");
+    Check(!ThreatSpellDanger(&caster, nullptr, 104, danger) && !ThreatSpellDanger(&caster, nullptr, 106, danger),
+          "a listed spell with no dangerous letter (interruptible or a self heal only) is left to the runtime judgement");
+    bool fromTable = false;
+    Check(CombineDanger(true, IntDanger::Damage, IntDanger::Dangerous, fromTable) == IntDanger::Dangerous && !fromTable,
+          "the table never lowers a cast the runtime calls dangerous (a root that the table lists as damage)");
+    Check(CombineDanger(true, IntDanger::Dangerous, IntDanger::Damage, fromTable) == IntDanger::Dangerous && fromTable,
+          "the table raises a cast the runtime calls damage");
+    Check(CombineDanger(true, IntDanger::Damage, IntDanger::Damage, fromTable) == IntDanger::Damage && fromTable &&
+              CombineDanger(false, IntDanger::Minor, IntDanger::Minor, fromTable) == IntDanger::Minor && !fromTable,
+          "equal verdicts say table, no verdict says rule");
+    Check(!ThreatSpellDanger(&caster, nullptr, 555, danger) && !ThreatSpellDanger(nullptr, nullptr, 100, danger),
+          "a spell the table does not list, or a unit without a row, is left to the runtime judgement");
+    Check(ThreatSpellDanger(&caster, nullptr, 999, danger) && danger == IntDanger::Dangerous, "a spell the override facts name for an interrupt is dangerous");
+    Plan boss;
+    boss.boss = true;
+    boss.interrupt = {777};
+    Check(ThreatSpellDanger(nullptr, &boss, 777, danger) && danger == IntDanger::Dangerous && !ThreatSpellDanger(nullptr, &boss, 778, danger),
+          "a spell the boss plan names is dangerous");
+    Check(ThreatIsHealer(r1) && !ThreatIsHealer(r2) && ThreatIsHealer(row(Prio::Controller, HealsOthers, 0)), "an enemy healer, by class or by flag");
+    std::string letters;
+    Check(SpellLetters(caster, 101, letters) && letters == "CDI" && !SpellLetters(caster, 5, letters), "the letters of a listed spell");
+
+    // one interrupt stays ready for an enemy healer
+    auto cand = [](uint32_t id, IntKind kind, bool ranged, uint32_t idle) {
+        IntCandidate ic;
+        ic.id = id;
+        ic.kind = kind;
+        ic.ranged = ranged;
+        ic.idleMs = idle;
+        return ic;
+    };
+    std::vector<IntCandidate> two{cand(1, IntKind::Interrupt, true, 5000), cand(2, IntKind::Interrupt, true, 3000)};
+    IntPick pick = PickInterrupters(two, IntDanger::Minor, false, true);
+    Check(pick.primary == 0 && pick.backup < 0, "with an enemy healer in the fight a minor cast gets no backup: the second interrupt stays ready");
+    pick = PickInterrupters(two, IntDanger::Minor, false, false);
+    Check(pick.primary == 0 && pick.backup == 1, "without one the backup is named as before");
+    pick = PickInterrupters(two, IntDanger::Damage, false, true);
+    Check(pick.primary == 0 && pick.backup == 1, "a cast that is not minor keeps its backup");
+    std::vector<IntCandidate> alone{cand(1, IntKind::Interrupt, true, 5000)};
+    Check(PickInterrupters(alone, IntDanger::Minor, false, true).primary < 0, "one interrupt ready and a minor cast: nobody is named");
+
+    // a spell the data marks as a big hit is not a minor cast: it is answered with one interrupt ready
+    {
+        Row scorch = row(Prio::RangedCaster, 0, 0);
+        scorch.spells = "36807:DI,36808:AI,15232:I";
+        IntDanger d = IntDanger::Minor;
+        bool fromT = false;
+        Check(ThreatSpellDanger(&scorch, nullptr, 36807, d) && d == IntDanger::Damage, "a listed spell with the big hit letter is damage");
+        Check(CombineDanger(true, d, IntDanger::Minor, fromT) == IntDanger::Damage && fromT,
+              "the table raises a cast the runtime calls minor (a small known hit that kills in numbers)");
+        Check(!ThreatSpellDanger(&scorch, nullptr, 15232, d), "the same unit's spell with no such letter is judged by its effects");
+        IntDanger const raised = CombineDanger(true, IntDanger::Damage, IntDanger::Minor, fromT);
+        Check(PickInterrupters(alone, raised, false).primary == 0, "with one interrupt ready the raised cast is answered");
+        Check(PickInterrupters(alone, IntDanger::Minor, false).primary < 0, "and its minor twin is left to the class AI");
+    }
+
+    // a tank is chosen last
+    {
+        auto withTank = [&](uint32_t id, IntKind kind, bool ranged, uint32_t idle, bool tank) {
+            IntCandidate ic = cand(id, kind, ranged, idle);
+            ic.tank = tank;
+            return ic;
+        };
+        // the tank has waited longest and is ranged-equal: it is still last
+        std::vector<IntCandidate> mixed{withTank(1, IntKind::Interrupt, false, 99999, true), withTank(2, IntKind::Interrupt, false, 10, false)};
+        IntPick t = PickInterrupters(mixed, IntDanger::Damage, false);
+        Check(t.primary == 1 && t.backup == 0, "a tank is the backup, never the first, while another member can act");
+        t = PickInterrupters(mixed, IntDanger::Dangerous, true);
+        Check(t.primary == 1 && t.backup == 0, "also for a cast away from the tank's target");
+        std::vector<IntCandidate> melee{withTank(1, IntKind::Interrupt, false, 5, false), withTank(2, IntKind::Interrupt, true, 5, true)};
+        t = PickInterrupters(melee, IntDanger::Dangerous, true);
+        Check(t.primary == 0, "a tank that is ranged is no better for it than a melee member that is none");
+        std::vector<IntCandidate> onlyTank{withTank(7, IntKind::Interrupt, false, 5, true)};
+        Check(PickInterrupters(onlyTank, IntDanger::Damage, false).primary == 0 && PickInterrupters(onlyTank, IntDanger::Dangerous, false).primary == 0,
+              "the tank is named when no other member can act");
+        Check(PickInterrupters(onlyTank, IntDanger::Minor, false).primary < 0, "but a minor cast is still left alone with one interrupt ready");
+        std::vector<IntCandidate> stunNotTank{withTank(1, IntKind::Interrupt, false, 5, true), withTank(2, IntKind::Stun, false, 5, false)};
+        t = PickInterrupters(stunNotTank, IntDanger::Dangerous, false);
+        Check(t.primary == 1 && t.backup == 0, "another member's stun comes before the tank's interrupt for a dangerous cast");
+        std::vector<IntCandidate> two2{withTank(1, IntKind::Interrupt, false, 5, true), withTank(2, IntKind::Interrupt, false, 5, true),
+                                       withTank(3, IntKind::Interrupt, false, 1, false)};
+        t = PickInterrupters(two2, IntDanger::Damage, false);
+        Check(t.primary == 2 && t.backup == 0, "of several tanks the rotation decides among themselves, after the others");
+        // a tank that was passed over is the last resort twice over
+        std::vector<IntCandidate> lateTank{withTank(1, IntKind::Interrupt, false, 5, true), withTank(2, IntKind::Interrupt, false, 5, false)};
+        lateTank[1].late = true;
+        t = PickInterrupters(lateTank, IntDanger::Damage, false);
+        Check(t.primary == 0, "a member that was passed over is not named while a fresh candidate is left, tank or not");
+    }
+
+    // why a member cannot answer
+    {
+        Check(std::string(ToString(IntRefusal::Cooldown)) == "cooldown" && std::string(ToString(IntRefusal::Casting)) == "casting" &&
+                  std::string(ToString(IntRefusal::OutOfRange)) == "out_of_range" && std::string(ToString(IntRefusal::NoLos)) == "no_los" &&
+                  std::string(ToString(IntRefusal::Gcd)) == "gcd" && std::string(ToString(IntRefusal::Dead)) == "dead" &&
+                  std::string(ToString(IntRefusal::Cc)) == "cc" && std::string(ToString(IntRefusal::NoSpell)) == "no_spell",
+              "the short reasons of the telemetry");
+        std::vector<std::string> names;
+        for (uint8_t i = 0; i <= uint8_t(IntRefusal::Other); ++i)
+            names.push_back(ToString(IntRefusal(i)));
+        std::sort(names.begin(), names.end());
+        Check(std::adjacent_find(names.begin(), names.end()) == names.end(), "every refusal has a name of its own");
+        Check(IntRefusalCloser(IntRefusal::NoSpell, IntRefusal::Cooldown) == IntRefusal::Cooldown &&
+                  IntRefusalCloser(IntRefusal::OutOfRange, IntRefusal::Cooldown) == IntRefusal::OutOfRange &&
+                  IntRefusalCloser(IntRefusal::Cooldown, IntRefusal::NoSpell) == IntRefusal::Cooldown,
+              "of two spells of a member, the refusal of the one that got the farthest is told");
+    }
+
+    // a cast only a stun can stop
+    {
+        IntCastFacts both{true, true}, silenceOnly{true, false}, neither{false, false}, flagOnly{false, true};
+        Check(CastKickable(both) && CastKickable(silenceOnly) && !CastKickable(neither) && !CastKickable(flagOnly),
+              "an interrupt or a silence stops a cast of the silence prevention type; nothing but a stun stops the others");
+        Check(CastWorthJudging(neither, IntDanger::Dangerous) && !CastWorthJudging(neither, IntDanger::Damage) &&
+                  CastWorthJudging(both, IntDanger::Minor),
+              "a cast nothing but a stun stops is judged only when dangerous");
+    }
 }
 
 void TestBossFightTelemetry()
@@ -7190,6 +9828,169 @@ void TestBossFightTelemetry()
           "a unit that flickers is reported kBossPhaseMaxEvents times at most");
     Check(LivenessRepeatEvent("boss_fight_sample") && !LivenessCountsEvent("boss_fight_sample") &&
               LivenessRepeatEvent("boss_phase") && !LivenessCountsEvent("boss_phase"),
+          "neither record is progress of the session");
+}
+
+void TestScriptStall()
+{
+    // the one case: the Cathedral's Mograine and Whitemane
+    ScriptStallCase const* sc = FindScriptStallCase(189, 3976);
+    Check(sc && sc->helperEntry == 3977 && sc->helperField == 1 && sc->helperValue == 1 && sc->bossPoint == 1,
+          "Mograine on the Cathedral's map has Whitemane, her data message 1/1 and his point 1");
+    Check(!FindScriptStallCase(189, 3977) && !FindScriptStallCase(188, 3976) && !FindScriptStallCase(0, 0),
+          "no other boss or map has a case");
+
+    Check(FindScriptStallCaseOnMap(189) == sc && !FindScriptStallCaseOnMap(188) && !FindScriptStallCaseOnMap(0),
+          "the case of a map is found without the boss entry");
+    // outside a fight record: only while the party is in combat, the watch is on and no fight holds the boss
+    Check(ScriptPairWatchedOutsideFight(true, true, false), "in combat with no fight record of the boss: watched on its own");
+    Check(!ScriptPairWatchedOutsideFight(true, false, false), "no combat: not watched");
+    Check(!ScriptPairWatchedOutsideFight(true, true, true), "a fight record holds the boss: that one watches");
+    Check(!ScriptPairWatchedOutsideFight(false, true, false), "switched off: not watched");
+    // the state seen after a wipe: the boss feigning death for the whole wait, the helper at her floor,
+    // no victim, nothing cast; after the waits the decision is the helper's step, with fresh counters
+    {
+        ScriptStallFacts w;
+        w.bossAttackable = false;
+        w.bossHealthPct = 0.02f;
+        w.bossUnattackableMs = kScriptStallUnattackableMs;
+        w.helperAlive = true;
+        w.helperInCombat = true;
+        w.helperHealthPct = 0.02f;
+        w.helperIdleMs = kScriptStallHelperIdleMs;
+        Check(DecideScriptStall(w) == ScriptStallKind::HelperAsleep,
+              "feigning boss, helper at her floor in combat with nobody to hit: her step is sent");
+    }
+
+    // the state of a normal fight is no stall: a boss attackable with plenty of health
+    ScriptStallFacts f;
+    Check(DecideScriptStall(f) == ScriptStallKind::None, "an ordinary fight: nothing to do");
+
+    // HelperAsleep: the boss unattackable, the helper hurt and idle
+    ScriptStallFacts a;
+    a.bossAttackable = false;
+    a.bossHealthPct = 0.02f;
+    a.bossUnattackableMs = kScriptStallUnattackableMs;
+    a.helperAlive = true;
+    a.helperInCombat = true;
+    a.helperHealthPct = 0.5f;
+    a.helperIdleMs = kScriptStallHelperIdleMs;
+    Check(DecideScriptStall(a) == ScriptStallKind::HelperAsleep, "unattackable boss, a helper asleep at 0.5 %: the helper's step is sent again");
+    ScriptStallFacts a1 = a;
+    a1.bossUnattackableMs = kScriptStallUnattackableMs - 1;
+    Check(DecideScriptStall(a1) == ScriptStallKind::None, "99.999 s unattackable is not yet: the longest normal stretch is 95 s");
+    a1 = a;
+    a1.helperIdleMs = kScriptStallHelperIdleMs - 1;
+    Check(DecideScriptStall(a1) == ScriptStallKind::None, "a helper idle for less than 30 s is not asleep for good (the script's own sleep is about 10 s)");
+    a1 = a;
+    a1.helperHasVictim = true;
+    Check(DecideScriptStall(a1) == ScriptStallKind::None, "a helper with a victim is fighting");
+    a1 = a;
+    a1.helperCasting = true;
+    Check(DecideScriptStall(a1) == ScriptStallKind::None, "a helper that casts is at her step");
+    a1 = a;
+    a1.helperHealthPct = 51.0f;
+    Check(DecideScriptStall(a1) == ScriptStallKind::None, "a helper above half health has not reached her step");
+    a1.helperHealthPct = 50.0f;
+    Check(DecideScriptStall(a1) == ScriptStallKind::HelperAsleep, "at exactly half it has");
+    a1 = a;
+    a1.helperAlive = false;
+    Check(DecideScriptStall(a1) == ScriptStallKind::None, "a dead helper is another state (nothing to resend to)");
+    a1 = a;
+    a1.bossAttackable = true;
+    a1.bossHealthPct = 60.0f;
+    Check(DecideScriptStall(a1) == ScriptStallKind::None, "an attackable boss with health is no stall of this kind");
+
+    // BossInvincible: the boss attackable at its floor, nobody to lift it
+    ScriptStallFacts b;
+    b.bossAttackable = true;
+    b.bossHealthPct = 0.02f;
+    b.bossAtFloorMs = kScriptStallFloorMs;
+    Check(DecideScriptStall(b) == ScriptStallKind::BossInvincible, "attackable at 1 health for 45 s, no helper: his floor is lifted");
+    ScriptStallFacts b1 = b;
+    b1.bossAtFloorMs = kScriptStallFloorMs - 1;
+    Check(DecideScriptStall(b1) == ScriptStallKind::None, "44.999 s is not yet");
+    b1 = b;
+    b1.bossHealthPct = kScriptStallFloorPct;
+    Check(DecideScriptStall(b1) == ScriptStallKind::BossInvincible, "at the floor line it is the floor");
+    b1.bossHealthPct = kScriptStallFloorPct + 0.01f;
+    Check(DecideScriptStall(b1) == ScriptStallKind::None, "a boss with health above the line is not held by the floor");
+    b1 = b;
+    b1.helperAlive = true;
+    b1.helperInCombat = true;
+    Check(DecideScriptStall(b1) == ScriptStallKind::None, "a helper that fights on may still lift it herself: wait");
+    b1.bossAtFloorMs = kScriptStallFloorAnywayMs - 1;
+    Check(DecideScriptStall(b1) == ScriptStallKind::None, "also at 179.999 s");
+    b1.bossAtFloorMs = kScriptStallFloorAnywayMs;
+    Check(DecideScriptStall(b1) == ScriptStallKind::BossInvincible, "but not for ever: at 180 s it is lifted anyway");
+    b1 = b;
+    b1.helperAlive = true;
+    b1.helperInCombat = false;
+    Check(DecideScriptStall(b1) == ScriptStallKind::BossInvincible, "a helper that is alive but not in the fight does not help him");
+    b1 = b;
+    b1.bossAttackable = false;
+    Check(DecideScriptStall(b1) == ScriptStallKind::None, "an unattackable boss is not at a floor that the party hits");
+
+    // bounds: twice a fight, six times a run, 30 s apart
+    ScriptStallFacts c = b;
+    c.actsThisFight = 1;
+    c.msSinceAct = kScriptStallActGapMs - 1;
+    Check(DecideScriptStall(c) == ScriptStallKind::None, "a second act waits for the gap");
+    c.msSinceAct = kScriptStallActGapMs;
+    Check(DecideScriptStall(c) == ScriptStallKind::BossInvincible, "30 s after the first it may come");
+    c.actsThisFight = kScriptStallMaxActs;
+    Check(DecideScriptStall(c) == ScriptStallKind::None, "never a third in a fight");
+    c = b;
+    c.actsThisRun = kScriptStallMaxPerRun - 1;
+    Check(DecideScriptStall(c) == ScriptStallKind::BossInvincible, "the sixth act of a run is the last");
+    c.actsThisRun = kScriptStallMaxPerRun;
+    Check(DecideScriptStall(c) == ScriptStallKind::None, "no seventh in a run");
+    c = a;
+    c.actsThisFight = 1;
+    c.msSinceAct = 5000;
+    Check(DecideScriptStall(c) == ScriptStallKind::None, "the same gap holds for the helper's step");
+
+    // the normal sequence never reaches either bound: unattackable at most 95 s, a helper's sleep about
+    // 10 s, the floor for a moment
+    ScriptStallFacts n;
+    n.bossAttackable = false;
+    n.bossUnattackableMs = 95400;
+    n.helperAlive = true;
+    n.helperInCombat = true;
+    n.helperHealthPct = 30.0f;
+    n.helperIdleMs = 10000;
+    Check(DecideScriptStall(n) == ScriptStallKind::None, "the longest normal fake death with a sleeping helper is left alone");
+    n = ScriptStallFacts();
+    n.bossHealthPct = 0.02f;
+    n.bossAtFloorMs = 2000;
+    Check(DecideScriptStall(n) == ScriptStallKind::None, "a boss at its floor for 2 s (the moment before he feigns death) is left alone");
+
+    // the idle test of the helper
+    Check(ScriptHelperIdle(true, 0.5f, false, false), "alive, hurt, no victim, not casting: idle");
+    Check(!ScriptHelperIdle(false, 0.5f, false, false) && !ScriptHelperIdle(true, 80.0f, false, false) &&
+              !ScriptHelperIdle(true, 0.5f, true, false) && !ScriptHelperIdle(true, 0.5f, false, true),
+          "dead, healthy, with a victim or casting: not idle");
+
+    // the clock: 0 is "not running", and the tick may wrap
+    Check(ElapsedMs(0, 123456) == 0, "a clock that is not running has run for 0");
+    Check(ElapsedMs(1000, 46000) == 45000, "45 s after the start");
+    Check(ElapsedMs(4294967000u, 45000u) == 45296u, "over the wrap");
+
+    // the result of an act
+    Check(ScriptStallResolved(ScriptStallKind::HelperAsleep, true, true, 0.02f), "the boss can be attacked again: resolved");
+    Check(!ScriptStallResolved(ScriptStallKind::HelperAsleep, true, false, 0.02f), "still unattackable: not");
+    Check(ScriptStallResolved(ScriptStallKind::HelperAsleep, false, false, 0.0f), "dead: yes");
+    Check(ScriptStallResolved(ScriptStallKind::BossInvincible, false, true, 0.0f), "his floor lifted and the party killed him: resolved");
+    Check(ScriptStallResolved(ScriptStallKind::BossInvincible, true, true, 3.0f), "above the floor line: resolved");
+    Check(!ScriptStallResolved(ScriptStallKind::BossInvincible, true, true, 0.02f), "still at the floor: not");
+    Check(!ScriptStallResolved(ScriptStallKind::None, true, true, 50.0f), "no kind: nothing to resolve");
+
+    Check(std::string(ToString(ScriptStallKind::HelperAsleep)) == "helper_asleep" &&
+              std::string(ToString(ScriptStallKind::BossInvincible)) == "boss_invincible" &&
+              std::string(ToString(ScriptStallKind::None)) == "none",
+          "the kinds are named");
+    Check(LivenessRepeatEvent("encounter_nudge") && !LivenessCountsEvent("encounter_nudge") &&
+              LivenessRepeatEvent("encounter_nudge_result") && !LivenessCountsEvent("encounter_nudge_result"),
           "neither record is progress of the session");
 }
 
@@ -7377,6 +10178,1769 @@ void TestEnemyCasts()
     Check(CastTakeFight(twoFights, 651000, 640000).size() == 1 && twoFights.notes.size() == 1 && twoFights.notes[0].ts == 400000,
           "a fight takes its own notes");
     Check(LivenessRepeatEvent("enemy_casts") && !LivenessCountsEvent("enemy_casts"), "the record is no progress of the session");
+}
+
+// What a member can hold is judged by what it has, the crowd control of a fight that no pull plan covers, the pack's merge
+void TestCcReach()
+{
+    // an offer: the first thing against it names the refusal
+    CcOfferFacts f;
+    Check(JudgeCcOffer(f) == CcRefusal::None, "a member that knows the spell, has the mana and meets a unit it hits makes an offer");
+    f.spellKnown = false;
+    f.typeHit = false;
+    Check(JudgeCcOffer(f) == CcRefusal::NoSpell, "no spell: no_spell, whatever else is against it");
+    f = CcOfferFacts();
+    f.tableAllows = false;
+    f.typeHit = false;
+    Check(JudgeCcOffer(f) == CcRefusal::Table, "the table's refusal comes before the creature type");
+    f = CcOfferFacts();
+    f.typeHit = false;
+    f.immune = true;
+    Check(JudgeCcOffer(f) == CcRefusal::Type, "a creature type the spell does not hit (Hibernate on a humanoid) is refused");
+    f = CcOfferFacts();
+    f.immune = true;
+    f.onCooldown = true;
+    Check(JudgeCcOffer(f) == CcRefusal::Immune, "a unit that is immune to the spell is refused");
+    f = CcOfferFacts();
+    f.kindFits = false;
+    f.onCooldown = true;
+    Check(JudgeCcOffer(f) == CcRefusal::Trap, "a trap on a unit it does not hold (or switched off) is refused");
+    f = CcOfferFacts();
+    f.onCooldown = true;
+    f.manaEnough = false;
+    Check(JudgeCcOffer(f) == CcRefusal::Cooldown, "a spell on cooldown is refused");
+    f = CcOfferFacts();
+    f.manaEnough = false;
+    Check(JudgeCcOffer(f) == CcRefusal::Mana, "no mana for the spell is refused");
+    // where the member stands is no fact of an offer: the facts have no distance
+    for (uint32_t k = 0; k < kCcKinds; ++k)
+        Check(CcKindHitsType(k, 7) == (k == uint32_t(CcKind::Polymorph) || k == uint32_t(CcKind::Repentance) || k == uint32_t(CcKind::Sap) ||
+                                       k == uint32_t(CcKind::Trap) || k == uint32_t(CcKind::Hex) || k == uint32_t(CcKind::Roots)),
+              "the creature types of a humanoid: polymorph, repentance, sap, hex, roots and the trap hit it, shackle, hibernate and banish do not");
+    // Hex: a shaman's hold of humanoids and beasts, held by the table's hex bit, marked as polymorph is
+    {
+        uint32_t kind = kCcKinds;
+        Check(CcOpenKindForClass(7, kind) && kind == uint32_t(CcKind::Hex), "a shaman's kind is Hex");
+        Check(CcKindHitsType(kind, 1) && CcKindHitsType(kind, 7) && !CcKindHitsType(kind, 6) && !CcKindHitsType(kind, 3) &&
+                  !CcKindHitsType(kind, 2) && !CcKindHitsType(kind, 8),
+              "Hex hits humanoids and beasts, not undead, demons, dragonkin or critters");
+        Check(!std::strcmp(CcKindSpell(kind), "hex") && !std::strcmp(CcKindKey(kind), "hex") && !CcKindIsOpening(kind) && !CcKindIsTrap(kind) &&
+                  CcHoldBreaksOnDamage(kind),
+              "Hex is a hold that damage breaks");
+        CcMarkerTable const marks;
+        Check(marks.icon[kind] == kIconStar && marks.icon[kind] != marks.icon[uint32_t(CcKind::Polymorph)],
+              "the default marker of Hex is the star, not the moon every bot's own \"rti cc\" starts as");
+        CcMarkerTable custom;
+        Check(ParseCcMarkers("hex=circle", custom) == 1 && custom.icon[kind] == kIconCircle, "the markers setting names hex");
+        DungeonThreat::Row hexRow;
+        hexRow.ccMask = 1u << unsigned(DungeonThreat::Cc::Hex);
+        ThreatInfo const t = ThreatInfoOf(hexRow, nullptr, 1);
+        Check(ThreatKindAllowed(t, kind) && !ThreatKindAllowed(t, uint32_t(CcKind::Polymorph)) && CcKindOfThreat(DungeonThreat::Cc::Hex) == kind,
+              "the table's hex bit lets Hex be used, and only it");
+    }
+
+    // the reason a member is told by is the nearest of its tries
+    Check(CcNearerRefusal(CcRefusal::NoSpell, CcRefusal::Type) == CcRefusal::Type &&
+              CcNearerRefusal(CcRefusal::Mana, CcRefusal::Cooldown) == CcRefusal::Mana &&
+              CcNearerRefusal(CcRefusal::NoUnit, CcRefusal::NoSpell) == CcRefusal::NoSpell &&
+              CcNearerRefusal(CcRefusal::Immune, CcRefusal::Immune) == CcRefusal::Immune,
+          "a member is told by the refusal that came nearest to an offer");
+    Check(!std::strcmp(ToString(CcRefusal::NoSpell), "no_spell") && !std::strcmp(ToString(CcRefusal::LowMana), "low_mana") &&
+              !std::strcmp(ToString(CcRefusal::Tank), "tank") && !std::strcmp(ToString(CcRefusal::NoUnit), "no_unit") &&
+              !std::strcmp(ToString(CcRefusal::Table), "table") && !std::strcmp(ToString(CcRefusal::Type), "type") &&
+              !std::strcmp(ToString(CcRefusal::Immune), "immune") && !std::strcmp(ToString(CcRefusal::Trap), "trap") &&
+              !std::strcmp(ToString(CcRefusal::Cooldown), "cooldown") && !std::strcmp(ToString(CcRefusal::Mana), "mana"),
+          "the refusal names of the plan record");
+
+    // a plan of a pack the offers of members out of range would have lost: with offers it holds a unit
+    {
+        CcMarkerTable const table;
+        auto const unit = [](uint32_t id, bool pull)
+        {
+            CcCandidate c;
+            c.id = id;
+            c.facts = {true, false, id == 2, 100000, 100000};
+            c.pullTarget = pull;
+            return c;
+        };
+        std::vector<CcCandidate> const pack{unit(1, true), unit(2, false), unit(3, false), unit(4, false)};
+        CcPlan p = PlanCcOrders(pack, {{0, 2, uint32_t(CcKind::Polymorph)}}, uint32_t(pack.size()), table);
+        Check(p.why == CcPlanWhy::Planned && p.orders.size() == 1, "an offer of a member that stands far back plans the hold as any other");
+        p = PlanCcOrders(pack, {}, uint32_t(pack.size()), table);
+        Check(p.why == CcPlanWhy::NoCaster, "no offer at all is no_caster");
+        // who is the primary: of two members that can hold the unit, the one in reach casts, the far one stands by
+        p = PlanCcOrders(pack, {{0, 2, uint32_t(CcKind::Polymorph), false}, {1, 2, uint32_t(CcKind::Polymorph), true}},
+                         uint32_t(pack.size()), table);
+        Check(p.orders.size() == 2 && !p.orders[0].backup && p.orders[0].caster == 1 && p.orders[1].backup && p.orders[1].caster == 0,
+              "a member in range is the primary even when a far one is first in the group order; the far one is the backup");
+        p = PlanCcOrders(pack, {{0, 2, uint32_t(CcKind::Polymorph), true}, {1, 2, uint32_t(CcKind::Polymorph), false}},
+                         uint32_t(pack.size()), table);
+        Check(p.orders.size() == 2 && p.orders[0].caster == 0 && p.orders[1].caster == 1, "the primary in reach stays");
+        p = PlanCcOrders(pack, {{0, 2, uint32_t(CcKind::Polymorph), true}, {1, 2, uint32_t(CcKind::Polymorph), true}},
+                         uint32_t(pack.size()), table);
+        Check(p.orders.size() == 2 && p.orders[0].caster == 0 && p.orders[1].caster == 1, "two members in range: the group order stands");
+        p = PlanCcOrders(pack, {{0, 2, uint32_t(CcKind::Polymorph), false}, {1, 2, uint32_t(CcKind::Polymorph), false}},
+                         uint32_t(pack.size()), table);
+        Check(p.orders.size() == 2 && p.orders[0].caster == 0, "two members out of range: the group order stands");
+        // the fewest offers still decides between members that are both in range
+        p = PlanCcOrders(pack, {{0, 2, uint32_t(CcKind::Polymorph), true}, {0, 3, uint32_t(CcKind::Polymorph), true},
+                                {1, 2, uint32_t(CcKind::Polymorph), true}},
+                         uint32_t(pack.size()), table);
+        Check(!p.orders.empty() && p.orders[0].unit == 2 && p.orders[0].caster == 1,
+              "of two members in range the one that can hold the fewest units is asked first");
+        // the crossing case: a far druid can hold the first unit only, a near mage both; reach must not take the mage from the
+        // second unit, so two units are held (the druid walks into range, the mage holds the second)
+        {
+            std::vector<CcCandidate> four{pack[0], pack[1], pack[2], pack[3]};
+            four[2].facts.caster = true;
+            four[2].facts.maxHealth = 99000;
+            p = PlanCcOrders(four, {{0, 2, uint32_t(CcKind::Hibernate), false}, {1, 2, uint32_t(CcKind::Polymorph), true},
+                                    {1, 3, uint32_t(CcKind::Polymorph), true}},
+                             uint32_t(four.size()), table);
+            Check(p.orders.size() == 2 && p.orders[0].unit == 2 && p.orders[0].caster == 0 && !p.orders[0].backup &&
+                      p.orders[1].unit == 3 && p.orders[1].caster == 1 && !p.orders[1].backup,
+                  "a far member that can hold only one unit keeps it: the near member that can hold two is not taken from the second");
+        }
+        // the kind the pack plan names is shared out first; a primary out of reach still hands the hold to a backup in reach
+        {
+            std::vector<CcCandidate> named = pack;
+            ThreatInfo& t = named[1].threat;
+            t.known = true;
+            t.worth = true;
+            t.prio = uint8_t(DungeonThreat::Prio::Controller);
+            t.ccMask = ThreatKindBits(uint32_t(CcKind::Polymorph)) | ThreatKindBits(uint32_t(CcKind::Banish));
+            t.planRank = 0;
+            t.planKind = uint32_t(CcKind::Banish);
+            p = PlanCcOrders(named, {{0, 2, uint32_t(CcKind::Polymorph), true}, {1, 2, uint32_t(CcKind::Banish), true}},
+                             uint32_t(named.size()), table);
+            Check(!p.orders.empty() && p.orders[0].caster == 1 && p.orders[0].kind == uint32_t(CcKind::Banish) && p.orders[1].caster == 0,
+                  "the kind the pack plan names is the primary when both are in reach");
+            p = PlanCcOrders(named, {{0, 2, uint32_t(CcKind::Polymorph), true}, {1, 2, uint32_t(CcKind::Banish), false}},
+                             uint32_t(named.size()), table);
+            Check(p.orders.size() == 2 && p.orders[0].caster == 0 && p.orders[0].kind == uint32_t(CcKind::Polymorph) && !p.orders[0].backup &&
+                      p.orders[1].caster == 1 && p.orders[1].backup,
+                  "the planned kind from a member out of reach hands the hold to the backup in reach");
+        }
+    }
+
+    // the pack of a pull: the row's units and the target's chain, each once, the row's first
+    Check(CcMergePack({1, 2}, {2, 3, 4}) == std::vector<uint64_t>({1, 2, 3, 4}) &&
+              CcMergePack({}, {5, 5, 6}) == std::vector<uint64_t>({5, 6}) && CcMergePack({7}, {}) == std::vector<uint64_t>({7}) &&
+              CcMergePack({}, {}).empty(),
+          "the pack is the row's units and the chain, once each, the row's first");
+    Check(CcMergePack({1}, {1, 2, 3}).size() >= kCcOpenMinPack && CcMergePack({1}, {1}).size() < kCcOpenMinPack,
+          "a row that names one unit has a pack of three with its chain");
+
+    // a unit the party has hit is no candidate in a fight; one it has not is
+    Check(CcUnitHit(90, 100) && !CcUnitHit(100, 100) && !CcUnitHit(0, 0), "a unit that lost health has been hit");
+    {
+        CcCandidate c;
+        c.facts = {true, false, true, 100000, 100000};
+        c.fighting = CcUnitHit(100000, 100000);
+        Check(CcMayHold(c), "in a fight a unit the party has not hit may be held");
+        c.fighting = CcUnitHit(99000, 100000);
+        Check(!CcMayHold(c), "in a fight a unit the party has hit is not held");
+        c.fighting = false;
+        c.pullTarget = true;
+        Check(!CcMayHold(c), "the tank's victim, the skull and the cross are not held in a fight either");
+        c.pullTarget = false;
+        c.controlled = true;
+        Check(!CcMayHold(c), "a unit that a hold is on (the class AI's own) is left alone");
+        c.controlled = false;
+        c.facts.boss = true;
+        Check(!CcMayHold(c), "a boss is never held");
+    }
+
+    // the decision to plan in a fight
+    CcInFightFacts fight;
+    fight.covered = true;
+    fight.units = 3;
+    fight.fightAgeMs = 1000;
+    Check(DecideCcInFight(fight) == CcInFightVerdict::Plan, "a fight of three units with no plan is planned for");
+    fight.units = 5;
+    fight.fightAgeMs = kCcInFightWindowMs;
+    Check(DecideCcInFight(fight) == CcInFightVerdict::Plan, "... up to the end of the window");
+    fight.fightAgeMs = kCcInFightWindowMs + 1;
+    Check(DecideCcInFight(fight) == CcInFightVerdict::TooLate, "... not after it");
+    fight.fightAgeMs = 0;
+    fight.units = 2;
+    Check(DecideCcInFight(fight) == CcInFightVerdict::SmallPack, "two units: looked at again at the next pass");
+    fight.units = 4;
+    fight.covered = false;
+    Check(DecideCcInFight(fight) == CcInFightVerdict::NotCovered, "the setting off (the default) plans nothing");
+    fight.covered = true;
+    fight.tried = true;
+    Check(DecideCcInFight(fight) == CcInFightVerdict::Tried, "a fight is planned for once");
+    fight.tried = false;
+    fight.planExists = true;
+    Check(DecideCcInFight(fight) == CcInFightVerdict::PlanExists, "a fight that has a plan (a pull's, or live orders) gets none");
+    fight.planExists = false;
+    fight.bossAmong = true;
+    Check(DecideCcInFight(fight) == CcInFightVerdict::Boss, "a boss fight is not planned here");
+    Check(!std::strcmp(ToString(CcInFightVerdict::PlanExists), "plan_exists") && !std::strcmp(ToString(CcInFightVerdict::SmallPack), "small_pack"),
+          "the verdict names");
+    // the pull plan of the fight: made not longer before the fight than the look-back, or after it began
+    uint32_t const start = 100000;
+    Check(CcPlanCoversFight(start - 5000, start) && CcPlanCoversFight(start - kCcInFightPlanLookbackMs, start) &&
+              !CcPlanCoversFight(start - kCcInFightPlanLookbackMs - 1, start) && CcPlanCoversFight(start + 3000, start) &&
+              !CcPlanCoversFight(0, start),
+          "a pull plan covers the fight it leads to, an old one or none does not");
+    Check(CcPlanCoversFight(0xFFFFFF00u, 100u) && !CcPlanCoversFight(0xFFFF0000u, 100u), "the look-back holds over the clock's wrap");
+    // while the plan of a fight is awaited the target plan puts up no moon of its own
+    {
+        CcInFightFacts w;
+        w.covered = true;
+        w.fightAgeMs = 500;
+        Check(CcInFightPending(w), "a fresh fight that CcInFight covers waits for its plan: no moon meanwhile (also below three units)");
+        w.units = 4;
+        Check(CcInFightPending(w), "... and with its units seen");
+        w.fightAgeMs = kCcInFightWindowMs + 1;
+        Check(!CcInFightPending(w), "after the window the old moon may follow");
+        w.fightAgeMs = 500;
+        w.tried = true;
+        Check(!CcInFightPending(w), "once the plan was made (it may have held nothing) the old moon may follow");
+        w.tried = false;
+        w.planExists = true;
+        Check(!CcInFightPending(w), "a pull plan or live orders cover the fight: nothing is awaited");
+        w.planExists = false;
+        w.bossAmong = true;
+        Check(!CcInFightPending(w), "a boss fight is not planned, so nothing is awaited");
+        w.bossAmong = false;
+        w.covered = false;
+        Check(!CcInFightPending(w), "with CcInFight off (the default) the moon is the old one's at once");
+    }
+    // the plan of a fight: the units the party has not hit, never the kill targets
+    {
+        CcMarkerTable const table;
+        auto const unit = [](uint32_t id, bool kill, bool hit)
+        {
+            CcCandidate c;
+            c.id = id;
+            c.facts = {true, false, id == 2 || id == 3, 100000, 100000};
+            c.pullTarget = kill;
+            c.fighting = hit;
+            return c;
+        };
+        std::vector<CcCandidate> pack{unit(1, true, true), unit(2, false, false), unit(3, false, true), unit(4, false, false)};
+        CcPlan p = PlanCcOrders(pack, {{0, 2, uint32_t(CcKind::Polymorph)}, {0, 3, uint32_t(CcKind::Polymorph)},
+                                       {1, 4, uint32_t(CcKind::Polymorph)}}, uint32_t(pack.size()), table);
+        Check(p.orders.size() == 2 && p.orders[0].unit == 2 && p.orders[0].caster == 0 && p.orders[1].unit == 4 && p.orders[1].caster == 1,
+              "in a fight the units not hit are held (the hit one and the kill target are not), at most two of four");
+    }
+}
+
+void TestFleeGuard()
+{
+    // the guard: the setting, the unit, the party, running for help and the end of its health
+    FleeGuardFacts g;
+    g.enabled = true;
+    g.alive = true;
+    g.unitInCombat = true;
+    g.partyInCombat = true;
+    g.runningForHelp = true;
+    g.healthPct = 11;
+    Check(FleeGuardActive(g), "a unit that runs for help at 11 percent is guarded");
+    g.healthPct = kFleeGuardHealthPct;
+    Check(FleeGuardActive(g), "... at the limit itself");
+    g.healthPct = kFleeGuardHealthPct + 1;
+    Check(!FleeGuardActive(g), "... not above it");
+    g.healthPct = 11;
+    {
+        FleeGuardFacts off = g;
+        off.enabled = false;
+        Check(!FleeGuardActive(off), "the setting off: nothing is guarded");
+        FleeGuardFacts calm = g;
+        calm.runningForHelp = false;
+        Check(!FleeGuardActive(calm), "a unit that stands and fights is no flee target");
+        FleeGuardFacts out = g;
+        out.partyInCombat = false;
+        Check(!FleeGuardActive(out), "no fight of the party: no guard (a pull is not yet one)");
+        FleeGuardFacts idle = g;
+        idle.unitInCombat = false;
+        Check(!FleeGuardActive(idle), "a unit that is not in combat is not guarded");
+        FleeGuardFacts dead = g;
+        dead.alive = false;
+        Check(!FleeGuardActive(dead), "a dead unit is not guarded");
+    }
+
+    // the kill target: as far as the fight reaches, not only within the leash
+    Check(FleeGuardIsTarget(true, 36.0f, 40.0f) && !FleeGuardIsTarget(true, 41.0f, 40.0f), "a guarded unit is a target within the fight radius");
+    Check(!FleeGuardIsTarget(false, 5.0f, 40.0f), "an unguarded unit is none by this rule");
+    Check(FleeingIsTarget(true, 25.0f, 30.0f) && !FleeingIsTarget(true, 35.0f, 30.0f),
+          "the older rule (the leash) is as it was for a unit that is not guarded");
+
+    // the tank
+    Check(FleeGuardHoldsTank(true, true) && !FleeGuardHoldsTank(true, false) && !FleeGuardHoldsTank(false, true),
+          "the tank holds its place against a guarded unit while another enemy is on the party, and walks when it is the last");
+    {
+        float const leash = 30.0f, pickup = 40.0f;
+        LeashFacts follow = MakeLeashFacts(true, true, true, 22.0f, false, false, 0.0f, false);
+        Check(ChaseAllowed(follow, leash, pickup), "a fleeing unit 22 yards from the anchor is followed without the guard (within the leash)");
+        LeashFacts hold = MakeLeashFacts(true, true, true, 22.0f, false, false, 0.0f, true);
+        Check(!ChaseAllowed(hold, leash, pickup), "... and not with it");
+        LeashFacts near = MakeLeashFacts(true, true, true, 3.0f, false, false, 0.0f, true);
+        Check(!ChaseAllowed(near, leash, pickup), "the hold is for the unit, wherever it is");
+        LeashFacts onTank = MakeLeashFacts(true, true, true, 3.0f, true, true, 0.0f, true);
+        Check(ChaseAllowed(onTank, leash, pickup), "... but never for a unit that is on the tank");
+        LeashFacts none = MakeLeashFacts(true, true, false, 22.0f, false, false, 0.0f, true);
+        Check(ChaseAllowed(none, leash, pickup), "no target: nothing to hold");
+        Check(MakeLeashFacts(true, true, true, 1.0f, false, false, 0.0f).holdPosition == false, "the hold is off unless asked for");
+    }
+
+    // the member that stops it
+    FleeHoldFacts h;
+    h.guarded = true;
+    h.spellKnown = true;
+    h.manaEnough = true;
+    h.inReach = true;
+    Check(JudgeFleeHold(h) == FleeHoldVerdict::Cast, "a free member with a root in reach casts it");
+    {
+        FleeHoldFacts x = h;
+        x.guarded = false;
+        Check(JudgeFleeHold(x) == FleeHoldVerdict::NotGuarded, "no guarded unit: no cast");
+        x = h;
+        x.tankOrHealer = true;
+        Check(JudgeFleeHold(x) == FleeHoldVerdict::Role, "a tank or a healer holds its place");
+        x = h;
+        x.slowed = true;
+        Check(JudgeFleeHold(x) == FleeHoldVerdict::Slowed, "a unit that is rooted or slowed is not cast at again");
+        x = h;
+        x.throttled = true;
+        Check(JudgeFleeHold(x) == FleeHoldVerdict::Throttled, "one cast at the unit from the whole party in a short time");
+        x = h;
+        x.busy = true;
+        Check(JudgeFleeHold(x) == FleeHoldVerdict::Busy, "a member that casts does not start another");
+        x = h;
+        x.spellKnown = false;
+        Check(JudgeFleeHold(x) == FleeHoldVerdict::NoSpell, "no root or snare known");
+        x = h;
+        x.immune = true;
+        Check(JudgeFleeHold(x) == FleeHoldVerdict::Immune, "a unit that is immune to all of them");
+        x = h;
+        x.onCooldown = true;
+        Check(JudgeFleeHold(x) == FleeHoldVerdict::Cooldown, "a spell on cooldown");
+        x = h;
+        x.manaEnough = false;
+        Check(JudgeFleeHold(x) == FleeHoldVerdict::Mana, "not enough mana");
+        x = h;
+        x.inReach = false;
+        Check(JudgeFleeHold(x) == FleeHoldVerdict::Reach, "out of range or sight");
+    }
+    // an area root (Frost Nova) or snare (Piercing Howl): inside the radius with a margin, and no held unit in it for a spell with damage
+    Check(FleeAreaHoldOk(true, 8.0f, 10.0f, 0) && !FleeAreaHoldOk(true, 9.0f, 10.0f, 0) && !FleeAreaHoldOk(true, 12.0f, 10.0f, 0),
+          "an area spell is cast with the unit inside the radius by a margin");
+    Check(!FleeAreaHoldOk(true, 5.0f, 10.0f, 1) && FleeAreaHoldOk(false, 5.0f, 10.0f, 1) && !FleeAreaHoldOk(true, 1.0f, 0.0f, 0),
+          "a spell with damage waits for a held unit to be out of the area (it would break a Polymorph), one without does not; no radius, no area");
+    Check(!FleeAreaHoldOk(false, 5.0f, 10.0f, 0, 1) && FleeAreaHoldOk(false, 5.0f, 10.0f, 0, 0) && !FleeAreaHoldOk(true, 5.0f, 10.0f, 0, 2),
+          "an area spell is not cast with a creature near that has not noticed the party, whatever the spell does");
+    // why an area spell is held back: the reasons are read in this order
+    Check(JudgeFleeArea(true, 8.0f, 10.0f, 0) == FleeAreaVerdict::Ok && JudgeFleeArea(true, 9.0f, 10.0f, 0) == FleeAreaVerdict::OutOfRadius &&
+              JudgeFleeArea(true, 1.0f, 0.0f, 0) == FleeAreaVerdict::OutOfRadius,
+          "an area spell: the unit outside the radius less the margin, or no radius, is out of radius");
+    Check(JudgeFleeArea(true, 5.0f, 10.0f, 1) == FleeAreaVerdict::Held && JudgeFleeArea(false, 5.0f, 10.0f, 1) == FleeAreaVerdict::Ok &&
+              JudgeFleeArea(false, 5.0f, 10.0f, 0, 1) == FleeAreaVerdict::Idle && JudgeFleeArea(true, 5.0f, 10.0f, 1, 1) == FleeAreaVerdict::Held,
+          "an area spell: a held unit stops a damage spell, an idle creature stops any");
+    // the result of a recorded hold: written once the unit is looked at, never for a unit that is gone or an entry of an earlier fight
+    Check(JudgeFleeResult(true, true, false, false, 500) == FleeResultVerdict::Wait, "the window is open: no result yet");
+    Check(JudgeFleeResult(true, true, true, false, 500) == FleeResultVerdict::Landed, "the stop aura is on the unit: landed at once");
+    Check(JudgeFleeResult(true, false, false, false, 1200) == FleeResultVerdict::UnitDied,
+          "the unit died before the window passed: unit_died, not a miss");
+    Check(JudgeFleeResult(true, false, true, false, 1200) == FleeResultVerdict::Landed, "a landed cast stays landed");
+    Check(JudgeFleeResult(true, true, false, false, kFleeResultWaitMs) == FleeResultVerdict::Resisted &&
+              JudgeFleeResult(true, true, false, true, kFleeResultWaitMs) == FleeResultVerdict::Immune,
+          "the window passed with nothing on the unit: resisted or missed, or immune");
+    Check(JudgeFleeResult(false, false, false, false, 800) == FleeResultVerdict::Drop &&
+              JudgeFleeResult(true, true, false, false, kFleeResultStaleMs + 1) == FleeResultVerdict::Drop,
+          "a unit that is gone, or an entry too old to be this fight's: dropped without a result");
+    Check(std::string(ToString(FleeResultVerdict::UnitDied)) == "unit_died" &&
+              std::string(ToString(FleeResultVerdict::Resisted)) == "resisted_or_missed",
+          "the result words of the schema");
+    // the walk of an extras caster into reach: nobody woken on the way, the fight kept, the spot dry
+    {
+        std::vector<TrapWatcher> none;
+        std::vector<TrapWatcher> sleeper = {{20.f, 5.f, 10.f}};
+        Check(CcApproachWayClear(0.f, 0.f, 20.f, 0.f, none), "no idle enemy: the way is clear");
+        Check(!CcApproachWayClear(0.f, 0.f, 20.f, 0.f, sleeper), "the way passes an idle enemy's aggro range and the slack: no walk");
+        std::vector<TrapWatcher> far = {{20.f, 40.f, 10.f}};
+        Check(CcApproachWayClear(0.f, 0.f, 20.f, 0.f, far), "an idle enemy farther than its range and the slack from the way is no hindrance");
+        std::vector<TrapWatcher> aside = {{10.f, 22.f, 10.f}};
+        Check(CcApproachWayClear(0.f, 0.f, 20.f, 0.f, aside),
+              "an enemy 22 yards off the way with a range of 10 and a slack of 5 is clear of it");
+        std::vector<TrapWatcher> near = {{3.f, 4.f, 10.f}};
+        Check(CcApproachWayClear(0.f, 0.f, -10.f, -10.f, near) && !CcApproachWayClear(0.f, 0.f, 6.f, 8.f, near),
+              "the caster already inside an idle enemy's range may walk away, not nearer");
+        Check(CcApproachNearAnchor(false, 100.f, 0.f) && CcApproachNearAnchor(true, 20.f, 10.f) && CcApproachNearAnchor(true, 22.f, 10.f) &&
+                  !CcApproachNearAnchor(true, 22.5f, 10.f) && CcApproachNearAnchor(true, 5.f, 30.f),
+              "the spot is no more than 12 yards farther from the combat anchor than the caster is; with no anchor, no rule");
+    }
+    // Entangling Roots as a hold of the units that joined a fight
+    {
+        uint32_t const roots = uint32_t(CcKind::Roots);
+        Check(!std::strcmp(CcKindSpell(roots), "entangling roots") && !std::strcmp(CcKindKey(roots), "roots") && !CcKindIsOpening(roots) &&
+                  !CcKindIsTrap(roots) && CcHoldBreaksOnDamage(roots) && CcKindHitsType(roots, 7) && CcKindHitsType(roots, 1) &&
+                  CcKindHitsType(roots, 9),
+              "Entangling Roots is a hold that damage breaks and hits every creature type");
+        CcMarkerTable named;
+        Check(named.icon[roots] == kIconCircle && ParseCcMarkers("roots=star", named) == 1 && named.icon[roots] == kIconStar,
+              "the marker of a root: the circle by default, named by the markers setting");
+        ThreatInfo none;
+        ThreatInfo caged;
+        caged.known = true;
+        ThreatInfo hexOnly;
+        hexOnly.known = true;
+        hexOnly.ccMask = 1u << unsigned(DungeonThreat::Cc::Hex);
+        Check(ThreatKindAllowed(none, roots) && !ThreatKindAllowed(caged, roots) && ThreatKindAllowed(hexOnly, roots),
+              "a root is used where the table lets any hold be used, and on a unit the table does not know");
+        CcCandidate c;
+        Check(!c.facts.caster, "a candidate is no caster until the pack says so");
+    }
+    Check(!std::strcmp(ToString(FleeHoldVerdict::Cast), "cast") && !std::strcmp(ToString(FleeHoldVerdict::Reach), "reach") &&
+              !std::strcmp(ToString(FleeHoldVerdict::NoSpell), "no_spell"),
+          "the verdicts have names");
+    Check(LivenessRepeatEvent("flee_guard") && !LivenessCountsEvent("flee_guard"), "the guard's records are no progress of a route");
+}
+
+void TestCcExtras()
+{
+    // which unit of a fight is an extra that may be held
+    CcExtraFacts e;
+    Check(CcExtraEligible(e), "a living unit in combat that joined, untouched, is eligible");
+    {
+        CcExtraFacts x = e;
+        x.summoned = true;
+        Check(!CcExtraEligible(x), "a summoned unit is never held");
+        x = e;
+        x.boss = true;
+        Check(!CcExtraEligible(x), "a boss is never held");
+        x = e;
+        x.hit = true;
+        Check(!CcExtraEligible(x), "a unit the party has hit is being killed");
+        x = e;
+        x.seenBefore = true;
+        Check(!CcExtraEligible(x), "a unit that was planned for at an earlier pass is not planned for again");
+        x = e;
+        x.ownPack = true;
+        Check(!CcExtraEligible(x), "a unit of the pulled pack (or one the tracker has no verdict on) is no extra");
+        x = e;
+        x.inCombat = false;
+        Check(!CcExtraEligible(x), "a unit that does not fight is none");
+        x = e;
+        x.alive = false;
+        Check(!CcExtraEligible(x), "a dead unit is none");
+        x = e;
+        x.pet = true;
+        Check(!CcExtraEligible(x), "a pet or a totem is none");
+    }
+
+    // the decision to plan
+    CcExtrasFacts f;
+    f.covered = true;
+    f.units = 4;
+    f.extras = 1;
+    Check(DecideCcExtras(f) == CcExtrasVerdict::Plan, "an extra in a fight of four is planned for");
+    {
+        CcExtrasFacts x = f;
+        x.covered = false;
+        Check(DecideCcExtras(x) == CcExtrasVerdict::NotCovered, "the setting off: no plan");
+        x = f;
+        x.extras = 0;
+        Check(DecideCcExtras(x) == CcExtrasVerdict::NoExtras, "no extra: no plan");
+        x = f;
+        x.bossAmong = true;
+        Check(DecideCcExtras(x) == CcExtrasVerdict::Boss, "a boss fight is not planned here");
+        x = f;
+        x.units = kCcOpenMinPack - 1;
+        Check(DecideCcExtras(x) == CcExtrasVerdict::SmallFight, "two units are left to be killed");
+    }
+    Check(!std::strcmp(ToString(CcExtrasVerdict::Plan), "plan") && !std::strcmp(ToString(CcExtrasVerdict::SmallFight), "small_fight"),
+          "the verdicts have names");
+
+    // the units: only the ones that joined may be held, a summoner first, what is excluded never
+    {
+        auto const unit = [](uint32_t id)
+        {
+            CcCandidate c;
+            c.id = id;
+            c.facts.elite = true;
+            c.facts.maxHealth = 1347;
+            c.facts.packMaxHealth = 1347;
+            return c;
+        };
+        std::vector<CcCandidate> units = {unit(1), unit(2), unit(3), unit(4)};
+        units[0].excluded = true;      // a unit of the fight's start
+        units[1].excluded = false;     // joined
+        units[2].excluded = false;     // joined, summons
+        units[2].summoner = true;
+        units[3].excluded = true;      // a summoned unit (never held)
+        std::vector<CcCandidate const*> const order = CcOrdered(units);
+        Check(order.size() == 2 && order[0]->id == 3 && order[1]->id == 2, "the unit that summons is held first, the excluded ones never");
+        std::vector<CcCandidate> same = {unit(1), unit(2)};
+        std::vector<CcCandidate const*> const plain = CcOrdered(same);
+        Check(plain.size() == 2 && plain[0]->id == 1, "without a summoner the order is the rule's as it was");
+    }
+
+    // the plan for the joined units: the member that holds nothing yet, a unit its kind hits
+    {
+        CcCandidate eng;
+        eng.id = 1;
+        eng.facts.elite = true;
+        eng.facts.maxHealth = 1347;
+        eng.facts.packMaxHealth = 1347;
+        eng.summoner = true;
+        CcCandidate craft = eng;
+        craft.id = 2;
+        craft.summoner = false;
+        CcCandidate lead = eng;
+        lead.id = 3;
+        lead.summoner = false;
+        lead.excluded = true;
+        std::vector<CcCandidate> const units = {eng, craft, lead};
+        std::vector<CcOffer> const offers = {{0, 1, uint32_t(CcKind::Polymorph), true}, {0, 2, uint32_t(CcKind::Polymorph), true}};
+        CcPlan const plan = PlanCcOrders(units, offers, 5, CcMarkerTable(), 0, {}, kCcNoCap);
+        Check(!plan.orders.empty() && plan.orders[0].unit == 1, "one mage, two units that joined: the one that summons is held");
+        Check(plan.orders.size() == 1, "one member holds one unit");
+    }
+
+    // a pack whose units begin to attack a second or two apart, on a map no pull plan covers: the tracker calls them one pack, so
+    // nobody is an extra and no order is made; a unit from another pack is the extra
+    {
+        using namespace DungeonExtraPack;
+        auto const node = [](uint64_t id, float x, float y) { Node n; n.id = id; n.x = x; n.y = y; return n; };
+        std::vector<Node> const nodes = {node(1, 0, 0), node(2, 8, 0), node(3, 16, 0), node(4, 24, 0), node(9, 70, 0)};
+        auto const join = [&](uint64_t id, Node home, uint32_t ms)
+        {
+            JoinFacts j;
+            j.id = id;
+            j.hasSpawn = true;
+            j.home = home;
+            j.ms = ms;
+            return j;
+        };
+        Tracker t;
+        t.Open(nodes, 1, 0, -15);
+        t.Join(join(1, nodes[0], 0));
+        t.Join(join(2, nodes[1], 1200));
+        t.Join(join(3, nodes[2], 2000));
+        t.Join(join(4, nodes[3], 6000));  // late, but of the chain
+        t.Join(join(9, nodes[4], 9000));
+        auto const extraFacts = [&](uint64_t id)
+        {
+            CcExtraFacts e;
+            Role role = Role::OwnPack;
+            e.ownPack = !t.IsOpen() || !t.RoleOf(id, role) || role != Role::Extra;
+            return e;
+        };
+        uint32_t extras = 0;
+        for (uint64_t id : {1, 2, 3, 4})
+            extras += CcExtraEligible(extraFacts(id)) ? 1 : 0;
+        CcExtrasFacts f;
+        f.covered = true;
+        f.units = 4;
+        f.extras = extras;
+        Check(extras == 0 && DecideCcExtras(f) == CcExtrasVerdict::NoExtras, "own pack, staggered aggro: no extra orders");
+        Check(CcExtraEligible(extraFacts(9)), "a unit of another pack that joins is an extra");
+        Check(!CcExtraEligible(extraFacts(77)), "a unit the tracker never judged is none");
+        Tracker closed;
+        Role r = Role::OwnPack;
+        Check(!closed.RoleOf(1, r), "a tracker that was not opened knows no unit");
+        Check(t.RoleOf(9, r) && r == Role::Extra && t.RoleOf(2, r) && r == Role::OwnPack, "the tracker keeps the role a unit got");
+    }
+
+    // the moon's spells and the kinds
+    Check(CcKindOfSpellName("polymorph") == uint32_t(CcKind::Polymorph) && CcKindOfSpellName("banish") == uint32_t(CcKind::Banish) &&
+              CcKindOfSpellName("hibernate") == uint32_t(CcKind::Hibernate),
+          "a spell of the moon's list maps to its kind");
+    Check(CcKindOfSpellName("fear") == kCcKinds && CcKindOfSpellName("entangling roots") == kCcKinds, "a spell that works on any type has no kind");
+    Check(CcKindHitsType(uint32_t(CcKind::Polymorph), 7) && !CcKindHitsType(uint32_t(CcKind::Polymorph), 9),
+          "a humanoid can be polymorphed, a mechanical unit cannot");
+    Check(!std::strcmp(ToString(CcRefusal::Busy), "busy") && CcNearerRefusal(CcRefusal::Tank, CcRefusal::Busy) == CcRefusal::Busy &&
+              CcNearerRefusal(CcRefusal::Busy, CcRefusal::LowMana) == CcRefusal::LowMana,
+          "a member that holds a unit already is named in the plan record");
+}
+
+void TestCcOpen()
+{
+    // the settings
+    Check(!CcOpenCovers(kCcOpenOff, true) && CcOpenCovers(kCcOpenHeroic, true) && !CcOpenCovers(kCcOpenHeroic, false) &&
+              CcOpenCovers(kCcOpenAll, false) && CcHoldCovers(kCcOpenHeroic, true) && !CcHoldCovers(kCcOpenHeroic, false),
+          "crowd control is for heroic maps by default, every map with 2, never with 0");
+
+    // markers: the defaults, what the setting changes, what it cannot name
+    CcMarkerTable table;
+    Check(table.icon[uint32_t(CcKind::Polymorph)] == kIconMoon && table.icon[uint32_t(CcKind::Hibernate)] == kIconCircle &&
+              table.icon[uint32_t(CcKind::Banish)] == kIconDiamond && table.icon[uint32_t(CcKind::Sap)] == kIconStar &&
+              table.icon[uint32_t(CcKind::Trap)] == kIconTriangle,
+          "the default marker of each kind");
+    CcMarkerTable custom;
+    Check(ParseCcMarkers("polymorph = star, hibernate=skull, nonsense=moon, banish=cross, sap=nothing, trap=square", custom) == 2 &&
+              custom.icon[uint32_t(CcKind::Polymorph)] == kIconStar && custom.icon[uint32_t(CcKind::Trap)] == kIconSquare &&
+              custom.icon[uint32_t(CcKind::Hibernate)] == kIconCircle && custom.icon[uint32_t(CcKind::Banish)] == kIconDiamond &&
+              custom.icon[uint32_t(CcKind::Sap)] == kIconStar,
+          "the setting changes the kinds it names; skull, cross, unknown kinds and markers are left out");
+    Check(ParseCcMarkers("", custom) == 0 && ParseCcMarkers("garbage", custom) == 0, "an empty or broken setting changes nothing");
+    Check(CcIconFor(table, uint32_t(CcKind::Polymorph), {}) == kIconMoon &&
+              CcIconFor(table, uint32_t(CcKind::Polymorph), {kIconMoon}) == kIconSquare &&
+              CcIconFor(table, uint32_t(CcKind::Polymorph), {kIconMoon, kIconSquare}) == -1,
+          "the second unit of a kind gets the square, then no marker");
+
+    // classes and creature types
+    uint32_t kind = 0;
+    Check(CcOpenKindForClass(8, kind) && kind == uint32_t(CcKind::Polymorph) && CcOpenKindForClass(5, kind) &&
+              kind == uint32_t(CcKind::Shackle) && CcOpenKindForClass(11, kind) && kind == uint32_t(CcKind::Hibernate) &&
+              CcOpenKindForClass(9, kind) && kind == uint32_t(CcKind::Banish) && CcOpenKindForClass(2, kind) &&
+              kind == uint32_t(CcKind::Repentance) && CcOpenKindForClass(4, kind) && kind == uint32_t(CcKind::Sap) &&
+              CcOpenKindForClass(3, kind) && kind == uint32_t(CcKind::Trap) && !CcOpenKindForClass(1, kind) &&
+              !CcOpenKindForClass(6, kind) && CcOpenKindForClass(7, kind) && kind == uint32_t(CcKind::Hex),
+          "every class that holds has its kind, the others none");
+    Check(CcKindHitsType(uint32_t(CcKind::Shackle), 6) && !CcKindHitsType(uint32_t(CcKind::Shackle), 7) &&
+              CcKindHitsType(uint32_t(CcKind::Polymorph), 7) && !CcKindHitsType(uint32_t(CcKind::Polymorph), 6) &&
+              CcKindHitsType(uint32_t(CcKind::Hibernate), 2) && CcKindHitsType(uint32_t(CcKind::Banish), 4),
+          "a hold works on the creature types it works on");
+
+    // what may be held
+    CcCandidate base;
+    base.facts = {true, false, false, 100000, 100000};
+    Check(CcMayHold(base), "an elite of the pack's strength may be held");
+    CcCandidate weak = base;
+    weak.facts.maxHealth = 40000;
+    CcCandidate boss = base;
+    boss.facts.boss = true;
+    CcCandidate normal = base;
+    normal.facts.elite = false;
+    CcCandidate pulled = base;
+    pulled.pullTarget = true;
+    CcCandidate held = base;
+    held.controlled = true;
+    CcCandidate busy = base;
+    busy.fighting = true;
+    CcCandidate evading = base;
+    evading.evading = true;
+    Check(!CcMayHold(weak) && !CcMayHold(boss) && !CcMayHold(normal) && !CcMayHold(pulled) && !CcMayHold(held) &&
+              !CcMayHold(busy) && !CcMayHold(evading),
+          "a weak unit, a boss, a non-elite, the pulled unit, a held one, one already fighting or evading is never held");
+    CcCreatureFacts caster = base.facts, melee = base.facts;
+    caster.caster = true;
+    melee.maxHealth = 120000;
+    Check(CcPriority(caster) > CcPriority(melee), "a caster is held before a stronger melee unit");
+
+    // the plan
+    auto unit = [&](uint32_t id, uint32_t health, bool isCaster, bool elite, bool pull) {
+        CcCandidate c;
+        c.id = id;
+        c.facts = {elite, false, isCaster, health, 100000};
+        c.pullTarget = pull;
+        return c;
+    };
+    std::vector<CcCandidate> pack{unit(1, 100000, false, true, true), unit(2, 100000, true, true, false), unit(3, 90000, false, true, false),
+                                  unit(4, 30000, false, true, false), unit(5, 100000, false, false, false)};
+    CcPlan p = PlanCcOrders(pack, {{0, 2, uint32_t(CcKind::Polymorph)}, {0, 3, uint32_t(CcKind::Polymorph)},
+                                   {1, 3, uint32_t(CcKind::Shackle)}}, 5, table);
+    Check(p.why == CcPlanWhy::Planned && p.orders.size() == 2 && p.orders[0].unit == 2 && p.orders[0].caster == 0 &&
+              p.orders[0].icon == kIconMoon && !p.orders[0].backup && p.orders[1].unit == 3 && p.orders[1].caster == 1 &&
+              p.orders[1].kind == uint32_t(CcKind::Shackle) && p.orders[1].icon == kIconSquare,
+          "the caster first, the member that can hold the unit holds it, the second unit of a marker gets the square");
+    p = PlanCcOrders(pack, {{0, 2, uint32_t(CcKind::Polymorph)}, {1, 2, uint32_t(CcKind::Polymorph)}}, 5, table);
+    Check(p.orders.size() == 2 && !p.orders[0].backup && p.orders[1].backup && p.orders[1].unit == 2 && p.orders[1].caster == 1 &&
+              p.orders[1].icon == p.orders[0].icon,
+          "a second member that can hold the unit is its backup and shares its marker");
+    p = PlanCcOrders(pack, {{0, 2, uint32_t(CcKind::Polymorph)}, {0, 3, uint32_t(CcKind::Polymorph)}}, 5, table);
+    Check(p.orders.size() == 1 && p.orders[0].unit == 2, "one unit per member");
+    std::vector<CcCandidate> four{pack[0], pack[1], pack[2], pack[4]};
+    p = PlanCcOrders(four, {{0, 2, uint32_t(CcKind::Polymorph)}, {1, 3, uint32_t(CcKind::Shackle)}}, 4, table);
+    Check(p.orders.size() == 2, "a pack of four may have two held");
+    p = PlanCcOrders(four, {{0, 2, uint32_t(CcKind::Polymorph)}, {1, 3, uint32_t(CcKind::Shackle)}}, 4, table, 1);
+    Check(p.orders.size() == 1, "a unit a player's marker holds is one less to hold");
+    p = PlanCcOrders(pack, {}, 5, table);
+    Check(p.why == CcPlanWhy::NoCaster && p.orders.empty(), "no member that can hold: no order, so no marker");
+    p = PlanCcOrders({pack[0], pack[3], pack[4]}, {{0, 4, uint32_t(CcKind::Polymorph)}}, 3, table);
+    Check(p.why == CcPlanWhy::NoTarget && p.orders.empty(), "nothing worth holding: no order");
+    p = PlanCcOrders({pack[0], pack[1]}, {{0, 2, uint32_t(CcKind::Polymorph)}}, 2, table);
+    Check(p.why == CcPlanWhy::SmallPack && p.orders.empty(), "a pack of two is not planned");
+    p = PlanCcOrders(pack, {{0, 2, uint32_t(CcKind::Polymorph)}}, 5, table, 0, {kIconMoon});
+    Check(p.orders.size() == 1 && p.orders[0].icon == kIconSquare, "a marker that is taken by someone's makes the unit take the square");
+    p = PlanCcOrders(pack, {{0, 2, uint32_t(CcKind::Polymorph)}}, 5, table, 0, {kIconMoon, kIconSquare});
+    Check(p.orders.empty(), "no free marker: no order, so nothing waits for a hold that cannot be marked");
+
+    // the trap holds a unit only when no other kind is offered for it by a member that is free: a second unit, or the backup
+    p = PlanCcOrders(pack, {{0, 2, uint32_t(CcKind::Polymorph)}, {1, 2, uint32_t(CcKind::Trap)}}, 5, table);
+    Check(p.orders.size() >= 1 && p.orders[0].unit == 2 && p.orders[0].kind == uint32_t(CcKind::Polymorph) && !p.orders[0].backup,
+          "a unit that a polymorph is offered for is not given the trap");
+    bool trapBackup = false;
+    for (CcAssignment const& a : p.orders)
+        trapBackup = trapBackup || (a.backup && a.kind == uint32_t(CcKind::Trap) && a.unit == 2);
+    Check(trapBackup, "... the trap is its backup");
+    p = PlanCcOrders(pack, {{1, 2, uint32_t(CcKind::Trap)}, {0, 2, uint32_t(CcKind::Polymorph)}, {0, 3, uint32_t(CcKind::Polymorph)},
+                            {1, 3, uint32_t(CcKind::Trap)}}, 5, table);
+    bool polyOn2 = false, trapOn3 = false;
+    for (CcAssignment const& a : p.orders)
+    {
+        polyOn2 = polyOn2 || (!a.backup && a.unit == 2 && a.kind == uint32_t(CcKind::Polymorph));
+        trapOn3 = trapOn3 || (!a.backup && a.unit == 3 && a.kind == uint32_t(CcKind::Trap));
+    }
+    Check(polyOn2 && trapOn3, "the polymorph is used on the first unit and the trap holds the second");
+    p = PlanCcOrders(pack, {{1, 2, uint32_t(CcKind::Trap)}}, 5, table);
+    Check(p.orders.size() == 1 && p.orders[0].kind == uint32_t(CcKind::Trap), "a unit nothing else is offered for gets the trap");
+    {
+        CcCandidate row = unit(9, 100000, false, true, false);
+        row.threat.known = true;
+        row.threat.worth = true;
+        row.threat.ccMask = 0xFFFF;
+        Check(CcTrapMayHold(row), "the trap is offered for a melee unit the table calls worth a hold");
+        row.threat.ranged = true;
+        Check(!CcTrapMayHold(row), "the trap is not offered for a unit the table calls ranged");
+    }
+
+    // the caster's tick
+    CcStepFacts f;
+    f.targetAlive = true;
+    f.pullTaken = true;
+    Check(DecideCcStep(f) == CcStep::Cast, "an order with nothing in the way is cast once the pull has taken effect");
+    {
+        CcStepFacts early = f;
+        early.pullTaken = false;
+        Check(DecideCcStep(early) == CcStep::Wait, "no cast before the tank's pull has taken effect");
+        early.msSinceIssue = kCcOrderMaxMs * 3;
+        Check(DecideCcStep(early) == CcStep::Wait, "... and the wait is no timeout");
+        early.opening = true;
+        early.msSinceIssue = 0;
+        Check(DecideCcStep(early) == CcStep::Cast, "the opening of a pull (sap, trap) is cast before it");
+        early.pullTaken = false;
+        early.auraOn = true;
+        Check(DecideCcStep(early) == CcStep::Landed, "a hold that is on is judged as before");
+        CcStepFacts gone = f;
+        gone.pullTaken = false;
+        gone.targetAlive = false;
+        Check(DecideCcStep(gone) == CcStep::EndTargetDead, "a dead unit ends the order whatever the pull");
+        CcStepFacts renew = f;
+        renew.reapplies = 1;
+        renew.dotsTicking = true;
+        Check(DecideCcStep(renew) == CcStep::Wait, "a renewal waits while a damage over time is on the unit");
+        renew.msSinceIssue = kCcOrderMaxMs;
+        Check(DecideCcStep(renew) == CcStep::EndTimeout, "... for the order's time at most");
+        Check(!CcHoldBreaksOnDamage(uint32_t(CcKind::Banish)) && CcHoldBreaksOnDamage(uint32_t(CcKind::Polymorph)) &&
+                  CcHoldBreaksOnDamage(uint32_t(CcKind::Shackle)) && CcHoldBreaksOnDamage(uint32_t(CcKind::Trap)),
+              "a banish is not broken by damage, so its renewal does not wait for a damage over time");
+        renew.msSinceIssue = 0;
+        renew.dotsTicking = false;
+        Check(DecideCcStep(renew) == CcStep::Cast, "and casts when it is gone");
+        // the pull has taken effect when a unit of the pack is in combat with the leader
+        {
+            CcPackUnitFacts patrol;  // the pack's unit, not in combat with the leader: a patrol is on the tank
+            patrol.alive = true;
+            Check(!CcPullTaken({patrol, patrol}), "a patrol on the tank is no pull of the pack: the hold waits");
+            Check(!CcPullTaken({}), "a pack nothing is known of is not pulled");
+            CcPackUnitFacts pulled = patrol;
+            pulled.inCombatWithLeader = true;
+            Check(CcPullTaken({patrol, pulled}), "a unit of the pack that is in combat with the leader is the pull");
+            Check(CcPullTaken({pulled}), "also when it has gone for the healer (the combat reference stays)");
+            pulled.alive = false;
+            Check(!CcPullTaken({pulled}), "a dead unit is not");
+            // the pack was pulled, the others died, the held unit broke free and runs; a patrol is on the tank now
+            CcPackUnitFacts runner = patrol;
+            runner.inCombatWithLeader = false;
+            Check(!CcPullTaken({runner}, false, true) && CcPullTaken({runner}, true, true),
+                  "once the pull has been seen it stays taken: the step does not wait for a pull again (the unit is killed, not held back)");
+            Check(!CcPullTaken({runner}, true, false),
+                  "a pack that went home is not pulled any more, whatever the tank fights: the hold waits for the next pull");
+            // the pack goes for the healer before the first cast while the tank is on a patrol
+            CcPackUnitFacts onHealer = patrol;
+            onHealer.inCombatWithLeader = true;
+            Check(CcPullTaken({onHealer, patrol}), "a pack that went for the healer is pulled whatever the tank is doing");
+        }
+        // a free unit that is only ordered is not kept away from by anyone
+        Check(!CcUnitKeptAwayFrom(false, false, false), "an ordered, free unit is no held unit");
+        Check(CcUnitKeptAwayFrom(true, false, false) && CcUnitKeptAwayFrom(true, false, true), "a unit with a hold on it is");
+        Check(CcUnitKeptAwayFrom(false, true, false), "a unit a hold is being cast at is, for the cast");
+        Check(!CcUnitKeptAwayFrom(false, true, true), "... unless it is attacking a member that frees it");
+        Check(CcVictimFreesUnit(true, false) && !CcVictimFreesUnit(true, true) && !CcVictimFreesUnit(false, false),
+              "a unit beating a member that is no tank is loose; one on the tank is where the pull put it (the window applies), one on nobody too");
+        Check(CcUnitKeptAwayFrom(false, true, CcVictimFreesUnit(true, true)) && !CcUnitKeptAwayFrom(false, true, CcVictimFreesUnit(true, false)),
+              "the cast window of a hold applies to the unit that attacks the tank (the area veto, the damage dealers) and not to a loose one");
+
+        Check(CcCastUnderway(true, false, 500) && !CcCastUnderway(true, false, kCcCastWindowMs) && !CcCastUnderway(false, false, 0) &&
+                  !CcCastUnderway(true, true, 100),
+              "a cast is under way for two seconds from the cast, until the hold lands");
+        Check(!CcVetoLifted(true, true, kCcTankVetoMaxMs - 1) && CcVetoLifted(true, true, kCcTankVetoMaxMs) &&
+                  !CcVetoLifted(false, true, 99999) && !CcVetoLifted(true, false, 99999),
+              "the tank's area veto is lifted when it has lasted and a loose enemy beats a member");
+    }
+    CcStepFacts g = f;
+    g.targetAlive = false;
+    Check(DecideCcStep(g) == CcStep::EndTargetDead, "a dead unit ends the order");
+    g = f;
+    g.othersGone = true;
+    Check(DecideCcStep(g) == CcStep::EndKilledLast, "only held units left: the order ends, they are killed");
+    g = f;
+    g.targetOnly = true;
+    Check(DecideCcStep(g) == CcStep::EndKilledLast, "the unit is the last enemy: no hold is cast on it, the party kills it");
+    g.wasLanded = true;
+    g.auraOn = false;
+    g.partyFighting = true;
+    Check(DecideCcStep(g) == CcStep::EndKilledLast, "... and a hold that broke is not renewed (the banished last enemy is not banished again)");
+    g.auraOn = true;
+    Check(DecideCcStep(g) == CcStep::EndKilledLast, "... nor is it left held while it is the last enemy");
+    g.targetOnly = false;
+    Check(DecideCcStep(g) == CcStep::Held, "with another enemy about the hold goes on");
+    g.standby = true;
+    g.targetOnly = true;
+    Check(DecideCcStep(g) == CcStep::EndKilledLast, "a backup has nothing to stand by for either");
+    g = f;
+    g.auraOn = true;
+    Check(DecideCcStep(g) == CcStep::Landed, "the hold is on");
+    g.wasLanded = true;
+    Check(DecideCcStep(g) == CcStep::Held, "and stays on");
+    g = f;
+    g.wasLanded = true;
+    g.partyFighting = true;
+    Check(DecideCcStep(g) == CcStep::Lost, "a hold that broke in a fight is renewed");
+    g.reapplies = kCcReapplyMax;
+    Check(DecideCcStep(g) == CcStep::EndLostFinal, "renewed only so often");
+    g.partyFighting = false;
+    Check(DecideCcStep(g) == CcStep::EndFightOver, "a hold that broke when the fight is over is not renewed");
+    g = f;
+    g.msSinceIssue = kCcOrderMaxMs;
+    Check(DecideCcStep(g) == CcStep::EndTimeout, "nothing landed in time");
+    g = f;
+    g.casting = true;
+    Check(DecideCcStep(g) == CcStep::Wait, "a caster that casts something waits");
+    g = f;
+    g.healFirst = true;
+    Check(DecideCcStep(g) == CcStep::Wait, "the only healer heals first");
+    g = f;
+    g.everCast = true;
+    g.msSinceCast = 100;
+    Check(DecideCcStep(g) == CcStep::Wait, "after a cast the caster waits for it to land");
+    g.msSinceCast = kCcCastGapMs;
+    Check(DecideCcStep(g) == CcStep::Cast, "and casts again after the wait");
+    g.tries = kCcCastTries;
+    Check(DecideCcStep(g) == CcStep::EndNoLanding, "a few casts that do not land end the order");
+    g = f;
+    g.inRange = false;
+    Check(DecideCcStep(g) == CcStep::Wait, "out of range: wait");
+    g.msSinceIssue = kCcOutOfRangeGiveUpMs;
+    Check(DecideCcStep(g) == CcStep::EndOutOfRange, "out of range for good: the order ends");
+    g = f;
+    g.canCast = false;
+    g.msSinceIssue = kCcOutOfRangeGiveUpMs;
+    Check(DecideCcStep(g) == CcStep::EndCannotCast, "a spell that cannot be cast ends the order");
+    // an order for the units that joined a fight counts the time the free caster was blocked, and waits longer
+    g = f;
+    g.inRange = false;
+    g.msSinceIssue = kCcOutOfRangeGiveUpMs + 500;
+    g.msBlocked = 4000;
+    g.giveUpMs = kCcExtraGiveUpMs;
+    g.orderMaxMs = kCcExtraOrderMaxMs;
+    Check(DecideCcStep(g) == CcStep::Wait, "blocked for a few seconds only: the caster is still on its way");
+    g.msBlocked = kCcExtraGiveUpMs;
+    Check(DecideCcStep(g) == CcStep::EndOutOfRange, "blocked for the whole wait: out of range");
+    g.inRange = true;
+    g.canCast = false;
+    Check(DecideCcStep(g) == CcStep::EndCannotCast, "... or unable to cast");
+    g.msBlocked = 0;
+    Check(DecideCcStep(g) == CcStep::Wait, "a caster that was free only a moment ago is not given up on");
+    g.msSinceIssue = kCcOrderMaxMs + 1000;
+    Check(DecideCcStep(g) == CcStep::Wait, "an order for the units that joined a fight has more time than the others' nine seconds");
+    g.msSinceIssue = kCcExtraOrderMaxMs;
+    Check(DecideCcStep(g) == CcStep::EndTimeout, "... but not all the time there is");
+    g = f;
+    g.inRange = false;
+    g.msSinceIssue = kCcOutOfRangeGiveUpMs;
+    Check(DecideCcStep(g) == CcStep::EndOutOfRange && f.msBlocked == kCcBlockedUnset && f.giveUpMs == kCcOutOfRangeGiveUpMs,
+          "an order that counts no blocked time ends as before");
+    Check(CcApproachWanted(true, false, true) && CcApproachWanted(true, true, false) && !CcApproachWanted(true, true, true) &&
+              !CcApproachWanted(false, false, false),
+          "a free caster walks when the unit is out of range or sight, a busy one does not");
+    Check(CcApproachStandOffYd(40.f, 30.f, true) == 25.f && CcApproachStandOffYd(20.f, 30.f, true) == 20.f &&
+              CcApproachStandOffYd(20.f, 30.f, false) == 14.f && CcApproachStandOffYd(10.f, 30.f, false) == kCcApproachMinYd,
+          "the caster stands inside the range, no farther than it is, closer without sight, never closer than the minimum");
+    g = f;
+    g.standby = true;
+    Check(DecideCcStep(g) == CcStep::Wait, "a backup that is not called waits");
+    g.called = true;
+    Check(DecideCcStep(g) == CcStep::Call, "a backup that is called takes the order on");
+    g.heldByOther = true;
+    Check(DecideCcStep(g) == CcStep::EndHeldByOther, "a unit that somebody holds needs no backup");
+    Check(CcStepEnds(CcStep::EndKilledLast) && !CcStepEnds(CcStep::Call) && !CcStepEnds(CcStep::Lost), "which steps end an order");
+
+    // the backup
+    Check(CcBackupCalled(true, false, false, false, 1000, 5000, false) && !CcBackupCalled(true, true, false, false, 1000, 5000, false) &&
+              CcBackupCalled(false, false, true, false, 1000, 5000, false) && !CcBackupCalled(false, false, false, false, 1000, 5000, false),
+          "a backup is called when the first order ended without landing, or its caster is gone");
+    Check(!CcBackupCalled(false, false, false, true, 4999, 5000, false) && CcBackupCalled(false, false, false, true, 5000, 5000, false) &&
+              !CcBackupCalled(false, false, false, true, 9000, 5000, true),
+          "the backup of a player's marker is called after the delay when nobody holds the unit");
+
+    // the rest
+    Check(std::string(ClassifyCcLoss(5000, 8000, true)) == "damage" && std::string(ClassifyCcLoss(7000, 8000, false)) == "expired" &&
+              std::string(ClassifyCcLoss(2000, 8000, false)) == "unknown",
+          "why a hold broke");
+    Check(CcMarkerStays(1, true) && !CcMarkerStays(0, true) && !CcMarkerStays(1, false),
+          "a marker waits only for an order that lives, on a unit that lives");
+    // the icons: the skull always goes to the primary, the cross not to a unit a crowd control order is for
+    Check(!MarkRefused(true, false) && !MarkRefused(true, true),
+          "the skull goes to the primary whatever icon it carries: a player's star on the pull target or a boss, the moon of the last enemy");
+    Check(MarkRefused(false, true) && !MarkRefused(false, false),
+          "the cross is not put on a unit a crowd control order or marker is for, and on any other unit as it always was");
+    Check(MarkRefused(false, false, true) && !MarkRefused(true, false, true) && !MarkRefused(true, true, true) && !MarkRefused(false, false, false),
+          "a player's own icon on a unit stays for the cross and the square; the skull is never refused");
+    {
+        // with the crowd control plan off nothing is ordered: no icon is refused for a crowd control marker
+        std::vector<uint64_t> const ordered;
+        bool anyRefused = false;
+        for (bool primaryIcon : {true, false})
+            anyRefused = anyRefused || MarkRefused(primaryIcon, std::find(ordered.begin(), ordered.end(), uint64_t(77)) != ordered.end());
+        Check(!anyRefused, "with the crowd control plan off no icon is refused for the icon the unit carries");
+    }
+    Check(CcPlayerMarkerStays(true, 1000, true, false, false, false) && !CcPlayerMarkerStays(false, 1000, true, true, true, false),
+          "a player's marker stays on a living unit while the plan is young");
+    Check(!CcPlayerMarkerStays(true, 1000, true, true, true, true) && !CcPlayerMarkerStays(true, 20000, true, true, true, true),
+          "a player's marker comes down when only held units are left");
+    Check(!CcPlayerMarkerStays(true, kCcOrderMaxMs, true, false, false, false) && CcPlayerMarkerStays(true, kCcOrderMaxMs, true, true, false, false),
+          "after the order's time a backup's live order keeps the marker, and without one it comes down");
+    Check(CcPlayerMarkerStays(true, kCcOrderMaxMs, true, false, true, false), "a unit somebody holds keeps the marker");
+    Check(!CcPlayerMarkerStays(true, 20000, false, true, true, false) && !CcPlayerMarkerStays(true, kCcOrderLifeMs, true, true, true, false),
+          "the fight over, or the longest life, ends the marker");
+    // Sap as the opening of a pull
+    {
+        // the pull's wait: in Marking with the skull up it goes on to Initiating at once, except while a Sap is on its way
+        PullFacts f;
+        f.current = PullState::Marking;
+        f.pullablePack = f.packAlive = f.inPullRange = f.partyReady = f.targetMarked = true;
+        PullPolicy pol;
+        Check(DecidePull(f, pol) == PullState::Initiating, "sap opener: without a Sap on its way the pull goes on");
+        f.openerWaiting = true;
+        f.msInState = 1000;
+        Check(DecidePull(f, pol) == PullState::Marking, "sap opener: the pull waits for the Sap");
+        f.msInState = kSapOpenerWaitMs - 1;
+        Check(DecidePull(f, pol) == PullState::Marking, "sap opener: ... until the bound");
+        f.msInState = kSapOpenerWaitMs;
+        Check(DecidePull(f, pol) == PullState::Initiating, "sap opener: the bound ends the wait, whatever the Sap does");
+        f.msInState = 1000;
+        f.memberFights = true;
+        Check(DecidePull(f, pol) == PullState::Approaching, "sap opener: a member that fights (a discovery) ends the wait");
+        f.memberFights = false;
+        f.partyReady = false;
+        Check(DecidePull(f, pol) == PullState::WaitingParty, "sap opener: a party that is not ready still holds the pull");
+        f = PullFacts();
+        f.current = PullState::Marking;
+        f.pullablePack = f.packAlive = f.inPullRange = f.partyReady = true;
+        f.openerWaiting = true;
+        f.msInState = 1000;
+        Check(DecidePull(f, pol) == PullState::Marking, "sap opener: the skull that is not up yet is the old wait");
+
+        // the way
+        SapSpot const spot = SapBackSpot(30.f, 0.f, 0.f);  // the unit faces +x: the back is at x < 30
+        Check(std::fabs(spot.x - (30.f - kSapBackYd)) < 0.01f && std::fabs(spot.y) < 0.01f, "sap opener: the place is behind the unit");
+        Check(JudgeSapWay(0.f, 0.f, spot, {}, {}) == SapWay::Clear, "sap opener: an empty way is clear");
+        Check(JudgeSapWay(0.f, 0.f, spot, {{15.f, 5.f}}, {}) == SapWay::PackNear, "sap opener: another unit of the pack near the way");
+        Check(JudgeSapWay(0.f, 0.f, spot, {{29.f, 8.f}}, {}) == SapWay::PackNear, "sap opener: ... or near the place behind the unit");
+        Check(JudgeSapWay(0.f, 0.f, spot, {{15.f, 30.f}}, {}) == SapWay::Clear, "sap opener: a unit of the pack far from the way is no matter");
+        Check(JudgeSapWay(0.f, 0.f, spot, {}, {{15.f, 15.f}}) == SapWay::StrangerNear, "sap opener: an enemy that is not of the pack near the way");
+        Check(JudgeSapWay(0.f, 0.f, spot, {}, {{15.f, 25.f}}) == SapWay::Clear, "sap opener: ... and the same one 25 yards off is far enough");
+
+        // the decision, in the order of its checks
+        SapOpenFacts o;
+        o.covered = true;
+        o.packSize = 4;
+        o.rogue = true;
+        o.unit = true;
+        Check(DecideSapOpen(o) == SapOpen::Go, "sap opener: a pack row with a rogue and a unit, a clear way");
+        SapOpenFacts x = o; x.covered = false;
+        Check(DecideSapOpen(x) == SapOpen::NotCovered, "sap opener: not covered");
+        x = o; x.packSize = 2;
+        Check(DecideSapOpen(x) == SapOpen::SmallPack, "sap opener: a small pack is not opened");
+        x = o; x.anyFight = true;
+        Check(DecideSapOpen(x) == SapOpen::InCombat, "sap opener: nobody may fight");
+        x = o; x.patrolNear = true;
+        Check(DecideSapOpen(x) == SapOpen::PatrolNear, "sap opener: no patrol near the pack");
+        x = o; x.rogue = false;
+        Check(DecideSapOpen(x) == SapOpen::NoRogue, "sap opener: no rogue");
+        x = o; x.unit = false;
+        Check(DecideSapOpen(x) == SapOpen::NoUnit, "sap opener: no unit to hold");
+        x = o; x.verdict = SapVerdict::TypeNotHit;
+        Check(DecideSapOpen(x) == SapOpen::Verdict, "sap opener: a unit the Sap does not hold");
+        x = o; x.way = SapWay::PackNear;
+        Check(DecideSapOpen(x) == SapOpen::Way, "sap opener: the way is not clear");
+        x = o; x.unitMoves = true;
+        Check(DecideSapOpen(x) == SapOpen::UnitMoves, "sap opener: a unit that walks");
+        Check(std::string(ToString(SapOpen::Way)) == "way" && std::string(ToString(SapWay::StrangerNear)) == "stranger_near",
+              "sap opener: the record names");
+
+        // the rogue's tick
+        SapTickFacts t;
+        t.distToUnit = 20.f;
+        Check(DecideSapPhase(t) == SapPhase::Stealth, "sap opener: stealth first");
+        t.canStealth = false;
+        Check(DecideSapPhase(t) == SapPhase::EndNoStealth, "sap opener: no stealth, no opening");
+        t = SapTickFacts(); t.stealthOn = true; t.everStealthed = true; t.distToUnit = 20.f;
+        Check(DecideSapPhase(t) == SapPhase::Approach, "sap opener: in stealth the rogue walks up");
+        t.distToUnit = kSapCastYd;
+        Check(DecideSapPhase(t) == SapPhase::Cast, "sap opener: near enough the Sap is cast");
+        t.rogueFights = true;
+        Check(DecideSapPhase(t) == SapPhase::EndDiscovered, "sap opener: a fight ends the opening");
+        t.rogueFights = false; t.stealthOn = false;
+        Check(DecideSapPhase(t) == SapPhase::EndDiscovered, "sap opener: stealth that is gone is a discovery");
+        t = SapTickFacts(); t.stealthOn = true; t.unitMovedYd = kSapMovedYd; t.distToUnit = 9.f;
+        Check(DecideSapPhase(t) == SapPhase::EndMoved, "sap opener: a unit that walked off ends it");
+        t.landed = true; t.rogueFights = true;
+        Check(DecideSapPhase(t) == SapPhase::Cast, "sap opener: once it landed the hold machine judges the rest");
+        Check(kSapOpenerWaitMs == 12000 && kSapCastYd < 5.0f, "sap opener: the bound and the spell's reach");
+    }
+    // the trap: a hunter's own play
+    {
+        Check(CcKindIsOpening(uint32_t(CcKind::Sap)) && !CcKindIsOpening(uint32_t(CcKind::Trap)) && CcKindIsTrap(uint32_t(CcKind::Trap)) &&
+                  !CcKindIsTrap(uint32_t(CcKind::Sap)),
+              "trap: only Sap is cast before the pull; the trap is a kind of its own");
+        Check(std::string(CcKindCastSpell(uint32_t(CcKind::Trap))) == "distracting shot" &&
+                  std::string(CcKindSpell(uint32_t(CcKind::Trap))) == "freezing trap" &&
+                  std::string(CcKindCastSpell(uint32_t(CcKind::Polymorph))) == "polymorph",
+              "trap: the order's cast is the shot that brings the unit, the others cast their own spell");
+        CcCandidate melee;
+        melee.id = 1;
+        melee.facts.elite = true;
+        melee.facts.maxHealth = 100000;
+        melee.facts.packMaxHealth = 100000;
+        CcCandidate caster = melee;
+        caster.id = 2;
+        caster.facts.caster = true;
+        Check(CcTrapMayHold(melee) && !CcTrapMayHold(caster) && CcMayHold(caster),
+              "trap: a unit that fights from range does not run to the hunter, so the trap is not offered for it");
+
+        // the places: the trap lies in front of the hunter, the hunter waits behind it, farther from the unit
+        TrapSpot const sp = TrapSpotAt(24.f, 0.f, 0.f, 0.f);
+        Check(sp.ok && std::fabs(sp.trapX - (24.f - kTrapFrontYd)) < 0.01f && std::fabs(sp.trapY) < 0.01f &&
+                  std::fabs(sp.standX - (24.f - kTrapFrontYd + kTrapBackYd)) < 0.01f,
+              "trap: the trap is in front of the lay place and the waiting place is behind it, off the unit");
+        Check(!TrapSpotAt(3.f, 0.f, 0.f, 0.f).ok, "trap: no place at the unit's feet");
+        Check(std::hypot(sp.standX, sp.standY) <= 33.0f, "trap: the waiting place is within the shot's reach");
+        TrapSpot onWay = TrapSpotAt(24.f, 0.f, 0.f, 0.f);
+        Check(!TrapSpotClear(onWay, {{19.f, 3.f}}, 40.f, 0.f), "trap: another unit near the trap would trip it");
+        Check(!TrapSpotClear(onWay, {{0.f, 2.f}}, 21.f, 6.f), "trap: the trap on the way of another unit to the tank is turned down");
+        Check(TrapSpotClear(onWay, {{0.f, 2.f}}, 0.f, 30.f), "trap: a trap off every way to the tank is clear");
+        Check(!TrapSpotClear(onWay, {}, onWay.trapX + 4.f, onWay.trapY), "trap: not next to the tank");
+        auto const cands = TrapCandidates(0.f, 0.f, 20.f, 15.f, 25.f, 0.f);
+        bool sorted = !cands.empty();
+        for (size_t i = 1; i < cands.size(); ++i)
+            sorted = sorted && std::hypot(cands[i - 1].layX - 20.f, cands[i - 1].layY - 15.f) <=
+                                   std::hypot(cands[i].layX - 20.f, cands[i].layY - 15.f) + 0.001f;
+        Check(cands.size() == 9 && sorted, "trap: nine places, the one nearest the hunter first");
+        for (TrapSpot const& c : cands)
+            Check(std::fabs(std::hypot(c.layX, c.layY) - kTrapLayFromUnitYd) < 0.01f, "trap: every place is the lay distance from the unit");
+
+        // the arrow's place on the way to the hunter
+        std::vector<WayPoint> way{{0.f, 0.f, 0.f}, {10.f, 0.f, 1.f}, {10.f, 10.f, 2.f}};
+        WayPoint pt;
+        Check(PointBeforeEnd(way, 4.f, pt) && std::fabs(pt.x - 10.f) < 0.01f && std::fabs(pt.y - 6.f) < 0.01f, "arrow: the place is on the last leg");
+        Check(PointBeforeEnd(way, 14.f, pt) && std::fabs(pt.x - 6.f) < 0.01f && std::fabs(pt.y) < 0.01f, "arrow: ... or on an earlier one");
+        Check(!PointBeforeEnd(way, 25.f, pt) && !PointBeforeEnd({}, 1.f, pt), "arrow: a way that is too short has no place");
+
+        // the phases
+        TrapFacts t;
+        t.spotFound = true;
+        t.distToLay = 15.f;
+        Check(DecideTrapPhase(t) == TrapPhase::Walk, "trap: walk to the lay place first");
+        t.distToLay = 1.f;
+        Check(DecideTrapPhase(t) == TrapPhase::Lay, "trap: lay it at the place");
+        t.canLay = false;
+        Check(DecideTrapPhase(t) == TrapPhase::Wait, "trap: wait while the spell is not ready");
+        t.msSinceIssue = kTrapPrepMaxMs;
+        Check(DecideTrapPhase(t) == TrapPhase::EndNoTrap, "trap: no trap on the ground in time ends the order");
+        t = TrapFacts();
+        t.spotFound = false;
+        Check(DecideTrapPhase(t) == TrapPhase::EndNoSpot, "trap: no place ends the order");
+        t = TrapFacts(); t.spotFound = true; t.trapDown = true; t.distToStand = 6.f;
+        Check(DecideTrapPhase(t) == TrapPhase::StepBack, "trap: the hunter steps back after the lay");
+        t.distToStand = 1.f;
+        Check(DecideTrapPhase(t) == TrapPhase::Stand, "trap: and waits for the pull");
+        t.pullTaken = true;
+        Check(DecideTrapPhase(t) == TrapPhase::Shoot, "trap: the shot goes out when the pull has taken effect and the trap is down");
+        t = TrapFacts(); t.spotFound = true; t.pullTaken = true; t.distToUnit = 30.f;
+        Check(DecideTrapPhase(t) == TrapPhase::Lay, "trap: laid late where the hunter stands when the unit is far enough off");
+        t.distToUnit = 8.f;
+        Check(DecideTrapPhase(t) == TrapPhase::Wait, "trap: not late with the unit near");
+        t = TrapFacts(); t.spotFound = false; t.pullTaken = true; t.distToUnit = 30.f; t.canLay = true;
+        Check(DecideTrapPhase(t) == TrapPhase::EndNoSpot, "trap: the late lay needs the places to have been found too");
+        t = TrapFacts(); t.spotFound = true; t.lays = kTrapMaxLays;
+        Check(DecideTrapPhase(t) == TrapPhase::EndNoTrap, "trap: laid twice and none on the ground ends the order");
+        t = TrapFacts(); t.spotFound = true; t.shotCast = true; t.unitAtHunter = true;
+        Check(DecideTrapPhase(t) == TrapPhase::EndReached, "trap: the unit at the hunter without a hold got through");
+        t.auraOn = true;
+        Check(DecideTrapPhase(t) == TrapPhase::Shoot, "trap: held at the hunter is the hold machine's");
+        t = TrapFacts(); t.spotFound = true; t.shotCast = true;
+        Check(DecideTrapPhase(t) == TrapPhase::Shoot, "trap: after the shot the hold machine judges the rest");
+        Check(std::string(ToString(TrapPhase::EndReached)) == "reached" && std::string(ToString(TrapPhase::EndNoSpot)) == "no_spot",
+              "trap: the end names");
+
+        // the threat table's kinds: a unit's mask names the trap and the Sap as it names the other kinds
+        {
+            ThreatInfo ti;
+            ti.known = true;
+            ti.ccMask = 1u << static_cast<unsigned>(DungeonThreat::Cc::Trap);
+            Check(ThreatKindAllowed(ti, uint32_t(CcKind::Trap)) && !ThreatKindAllowed(ti, uint32_t(CcKind::Sap)) &&
+                      !ThreatKindAllowed(ti, uint32_t(CcKind::Polymorph)),
+                  "trap: the table's mask lets the trap be used only on a unit it names it for");
+            ti.ccMask = 1u << static_cast<unsigned>(DungeonThreat::Cc::SapLow);
+            Check(ThreatKindAllowed(ti, uint32_t(CcKind::Sap)) && !ThreatKindAllowed(ti, uint32_t(CcKind::Trap)),
+                  "sap: ... and the Sap on a unit it names it (either rank) for");
+            ti.known = false;
+            ti.ccMask = 0;
+            Check(ThreatKindAllowed(ti, uint32_t(CcKind::Trap)) && ThreatKindAllowed(ti, uint32_t(CcKind::Sap)),
+                  "trap: a unit without a row is left to the module's own rules");
+        }
+
+        // the front distance: the core lands the trap 2 yards ahead at the least (more for a hunter with a larger combat reach)
+        Check(kTrapFrontYd == 2.0f, "trap: the trap lands 2 yards in front of the caster at the least");
+        TrapSpot const wide = TrapSpotAt(24.f, 0.f, 0.f, 0.f, 3.5f);
+        Check(wide.ok && std::fabs(wide.trapX - 20.5f) < 0.01f && std::fabs(wide.standX - 26.5f) < 0.01f,
+              "trap: a larger combat reach moves the trap's place with it");
+
+        // the lay place is out of the aggro range of every watcher, the way to it too
+        std::vector<TrapWatcher> watch{{0.f, 0.f, 23.f}, {5.f, 30.f, 15.f}};
+        Check(!TrapPointClear(24.f, 0.f, watch) && TrapPointClear(28.f, 0.f, {{0.f, 0.f, 23.f}}),
+              "trap: the lay place keeps the unit's own aggro range and four yards");
+        Check(!TrapPointClear(20.f, 24.f, {{5.f, 30.f, 15.f}}) && TrapPointClear(40.f, 0.f, {{5.f, 30.f, 15.f}}),
+              "trap: ... and that of every other unit's, by its own range");
+        Check(TrapWayClear({{50.f, 0.f}, {30.f, 0.f}}, {{0.f, 0.f, 23.f}}) && !TrapWayClear({{50.f, 0.f}, {20.f, 0.f}}, {{0.f, 0.f, 23.f}}),
+              "trap: the walk stays out of the range as well");
+        Check(TrapWayClear({{20.f, 0.f}, {30.f, 0.f}}, {{0.f, 0.f, 23.f}}) && !TrapWayClear({{20.f, 0.f}, {15.f, 0.f}}, {{0.f, 0.f, 23.f}}),
+              "trap: a walk that starts inside the range only goes away from it");
+        Check(TrapWayClear({}, watch), "trap: no walk is clear");
+        // the lay distance follows the unit's range
+        auto const far = TrapCandidates(0.f, 0.f, 40.f, 0.f, 25.f, 0.f, 27.f, 2.f);
+        bool allFar = !far.empty();
+        for (TrapSpot const& c : far)
+            allFar = allFar && std::fabs(std::hypot(c.layX, c.layY) - 27.f) < 0.01f;
+        Check(allFar, "trap: a unit with a wide aggro range gets a lay place farther off");
+        Check(27.f + kTrapBackYd - 2.f <= kTrapShotMaxYd && 23.f + kTrapAggroSlackYd + kTrapBackYd - 2.f <= kTrapShotMaxYd,
+              "trap: the waiting place of a wide-range unit is still within the shot's reach");
+
+        // the shot is out, the freeze not yet: no second shot (the shot is on its cooldown), a bounded wait, then no landing
+        {
+            CcStepFacts sf;
+            sf.targetAlive = true;
+            sf.pullTaken = true;
+            sf.opening = false;
+            sf.everCast = true;
+            sf.holdWaitMs = kTrapRunMs;
+            sf.canCast = false;
+            sf.msSinceIssue = kCcOutOfRangeGiveUpMs + 5000;
+            sf.msSinceCast = 2600;
+            Check(DecideCcStep(sf) == CcStep::Wait, "trap: the unit still runs: wait, no cannot_cast and no second shot");
+            sf.msSinceCast = kTrapRunMs;
+            Check(DecideCcStep(sf) == CcStep::EndNoLanding, "trap: the freeze does not come within the run: no landing");
+            sf.everCast = false;
+            sf.holdWaitMs = 0;
+            sf.canCast = true;
+            sf.msSinceCast = 0;
+            Check(DecideCcStep(sf) == CcStep::Cast, "trap: the first shot goes out as any cast");
+        }
+        // got through: at the hunter for a while without a freeze, or no trap on the ground; a late trap may still catch it
+        {
+            TrapFacts g;
+            g.spotFound = true; g.shotCast = true; g.unitAtHunter = true; g.trapDown = true; g.msAtHunter = kTrapReachedMs - 1;
+            Check(DecideTrapPhase(g) == TrapPhase::Shoot, "trap: the unit that has just reached the hunter may still be caught");
+            g.msAtHunter = kTrapReachedMs;
+            Check(DecideTrapPhase(g) == TrapPhase::EndReached, "trap: ... but not for ever");
+            g.msAtHunter = 0; g.trapDown = false;
+            Check(DecideTrapPhase(g) == TrapPhase::EndReached, "trap: with no trap on the ground it got through at once");
+            g.unitAtHunter = false;
+            Check(DecideTrapPhase(g) == TrapPhase::Shoot, "trap: a unit that is still on its way is the hold machine's");
+        }
+        // the idle end of an order: 15 seconds from the order, but a trap and a Sap run from the moment the opener is ready
+        Check(!CcIdleOrderEnds(true, 100000, 0, kTrapStandMaxMs) && !CcIdleOrderEnds(false, kCcIdleOrderMs - 1, 0, kTrapStandMaxMs) &&
+                  CcIdleOrderEnds(false, kCcIdleOrderMs, 0, kTrapStandMaxMs),
+              "idle order: ends 15 seconds after it was given, never in a fight");
+        Check(!CcIdleOrderEnds(false, 20000, 8000, kTrapStandMaxMs) && CcIdleOrderEnds(false, 40000, kTrapStandMaxMs, kTrapStandMaxMs) &&
+                  !CcIdleOrderEnds(true, 40000, kTrapStandMaxMs, kTrapStandMaxMs) && !CcIdleOrderEnds(false, 20000, 1, kSapStandMaxMs),
+              "idle order: a trap that lies or a Sap that has landed keeps its order until its own life is over");
+        // the pull waits for the trap: the trap lies and the hunter stands behind it, or the order ends; a pull that comes
+        // too late finds the trap gone
+        {
+            TrapFacts g;
+            g.spotFound = true; g.trapDown = true; g.distToStand = 1.f;
+            Check(DecideTrapPhase(g) == TrapPhase::Stand, "trap: lying and the hunter behind it: the pull need not wait");
+            g.trapDown = false; g.everDown = true;
+            Check(DecideTrapPhase(g) == TrapPhase::EndExpired && std::string(ToString(TrapPhase::EndExpired)) == "expired",
+                  "trap: a trap that is gone before the pull took effect ends the order");
+            g.pullTaken = true; g.distToUnit = 30.f;
+            Check(DecideTrapPhase(g) != TrapPhase::EndExpired, "trap: after the pull the late lay is the exception that stays");
+        }
+
+        // at the place: the follow action's own stop distance counts when the hunter stands still there
+        Check(TrapAtSpot(1.5f, 0) && !TrapAtSpot(3.f, 0) && !TrapAtSpot(3.f, kTrapStillMs - 1) && TrapAtSpot(3.f, kTrapStillMs) &&
+                  !TrapAtSpot(kTrapStopYd + 0.5f, 100000),
+              "trap: a hunter that stopped about three yards short and stands still is at the place");
+        t = TrapFacts(); t.spotFound = true; t.distToLay = 3.f; t.msStill = kTrapStillMs;
+        Check(DecideTrapPhase(t) == TrapPhase::Lay, "trap: laid from where the follow action stopped");
+        t.msStill = 0;
+        Check(DecideTrapPhase(t) == TrapPhase::Walk, "trap: still walking at three yards");
+        t = TrapFacts(); t.spotFound = true; t.trapDown = true; t.distToStand = 3.f; t.msStill = kTrapStillMs;
+        Check(DecideTrapPhase(t) == TrapPhase::Stand, "trap: waits where it stopped behind the trap");
+
+        // the shot is judged from the live places
+        Check(TrapShotGood(30.f, true, true, 1.f) && !TrapShotGood(35.f, true, true, 1.f) && !TrapShotGood(30.f, false, true, 1.f) &&
+                  !TrapShotGood(30.f, true, false, 1.f) && !TrapShotGood(30.f, true, true, 4.f),
+              "trap: the shot needs reach, sight, a way and the trap on it");
+
+        // the unit on the taunt is kept away from until it is frozen, at the hunter, or the taunt is out
+        Check(CcRunningKept(true, false, false, 100) && !CcRunningKept(false, false, false, 100) && !CcRunningKept(true, true, false, 100) &&
+                  !CcRunningKept(true, false, true, 100) && !CcRunningKept(true, false, false, kTrapRunMs),
+              "trap: the party stays off the unit that runs to the trap, for a bounded time");
+    }
+    Check(CcMarkerMayTake(false, false, false) && CcMarkerMayTake(true, true, false) && CcMarkerMayTake(true, false, true) &&
+              !CcMarkerMayTake(true, false, false),
+          "a marker takes a free icon, its own, or our kill mark's, never another mark that lives");
+    Check(CcAoeVetoed(5.0f, 100.0f) && CcAoeVetoed(100.0f, 9.0f) && !CcAoeVetoed(20.0f, 30.0f), "an area attack near a held unit is kept away");
+    Check(CcExcludesHeld(0) && CcExcludesHeld(kCcOthersGoneMs - 1) && !CcExcludesHeld(kCcOthersGoneMs),
+          "held units are left alone while other enemies are about, and killed when they are the last");
+    Check(LivenessRepeatEvent("cc_open") && LivenessRepeatEvent("cc_open_plan") && LivenessRepeatEvent("sap_open") && LivenessRepeatEvent("trap_open") && !LivenessCountsEvent("cc_open"),
+          "the crowd control records are no progress of the session");
+    auto owned = WithCcOpen({}, true);
+    auto hold = WithCcHold({}, false);
+    Check(owned.size() == 1 && std::string(owned[0].name) == "dungeon lead cc" && owned[0].on && hold.size() == 1 &&
+              std::string(hold[0].name) == "dungeon lead cc hold" && !hold[0].on,
+          "the strategies are named and wanted by their settings");
+}
+
+void TestInterrupts()
+{
+    // how dangerous a cast is
+    IntSpellFacts f;
+    Check(InterruptDanger(f) == IntDanger::Minor, "a cast that does nothing worth noting is minor");
+    f.heal = true;
+    Check(InterruptDanger(f) == IntDanger::Dangerous, "a heal of the enemy is dangerous");
+    f = {};
+    f.holdsParty = true;
+    Check(InterruptDanger(f) == IntDanger::Dangerous, "a hold of a member is dangerous");
+    f = {};
+    f.damage = true;
+    f.damagePctOfHealth = kIntBigDamagePct - 1;
+    Check(InterruptDanger(f) == IntDanger::Minor, "a small hit is minor");
+    f.damagePctOfHealth = kIntBigDamagePct;
+    Check(InterruptDanger(f) == IntDanger::Damage, "a big hit is damage");
+    f.damagePctOfHealth = 1;
+    f.area = true;
+    Check(InterruptDanger(f) == IntDanger::Damage, "an area hit is damage");
+
+    // who
+    auto cand = [](uint32_t id, IntKind kind, bool ranged, uint32_t idle) {
+        IntCandidate c;
+        c.id = id;
+        c.kind = kind;
+        c.ranged = ranged;
+        c.idleMs = idle;
+        return c;
+    };
+    std::vector<IntCandidate> one{cand(1, IntKind::Interrupt, true, 1000)};
+    IntPick pick = PickInterrupters(one, IntDanger::Minor, false);
+    Check(pick.primary < 0, "a minor cast is left alone when only one interrupt is ready");
+    pick = PickInterrupters(one, IntDanger::Damage, false);
+    Check(pick.primary == 0 && pick.backup < 0, "a big hit is interrupted by the one that is ready, with no backup");
+    std::vector<IntCandidate> two{cand(1, IntKind::Interrupt, false, 5000), cand(2, IntKind::Interrupt, true, 3000),
+                                  cand(3, IntKind::Interrupt, true, 9000)};
+    pick = PickInterrupters(two, IntDanger::Minor, false);
+    Check(pick.primary == 2 && pick.backup == 0, "the member that has not interrupted for the longest goes first, the next is the backup");
+    pick = PickInterrupters(two, IntDanger::Dangerous, true);
+    Check(pick.primary == 2 && pick.backup == 1, "a caster away from the tank's target goes to a ranged member first");
+    std::vector<IntCandidate> melee{cand(1, IntKind::Interrupt, false, 9000), cand(2, IntKind::Interrupt, true, 100)};
+    pick = PickInterrupters(melee, IntDanger::Dangerous, true);
+    Check(pick.primary == 1 && pick.backup == 0, "the ranged member before the melee one, however long the melee one has waited");
+    pick = PickInterrupters(melee, IntDanger::Dangerous, false);
+    Check(pick.primary == 0, "near the tank the rotation decides");
+    std::vector<IntCandidate> stuns{cand(1, IntKind::Stun, true, 0)};
+    Check(PickInterrupters(stuns, IntDanger::Damage, false).primary < 0 && PickInterrupters(stuns, IntDanger::Minor, false).primary < 0,
+          "a stun is not used for a cast that is not dangerous");
+    Check(PickInterrupters(stuns, IntDanger::Dangerous, false).primary == 0, "a stun is the fallback for a dangerous cast");
+    std::vector<IntCandidate> mixed{cand(1, IntKind::Stun, true, 99999), cand(2, IntKind::Interrupt, false, 10)};
+    pick = PickInterrupters(mixed, IntDanger::Dangerous, false);
+    Check(pick.primary == 1 && pick.backup == 0, "an interrupt before a stun, the stun as the backup");
+    Check(PickInterrupters({}, IntDanger::Dangerous, false).primary < 0, "nobody ready: nobody assigned");
+
+    // a member busy with a cast of its own
+    {
+        IntCancelFacts cf;
+        cf.danger = IntDanger::Dangerous;
+        Check(IntMayCancelOwnCast(cf), "a caster may cancel its own cast for a cast that must be stopped");
+        cf.danger = IntDanger::Damage;
+        Check(!IntMayCancelOwnCast(cf), "never for a cast that need not be stopped (not for damage)");
+        cf.danger = IntDanger::Minor;
+        Check(!IntMayCancelOwnCast(cf), "and not for a minor one");
+        cf.danger = IntDanger::Dangerous;
+        cf.used = true;
+        Check(!IntMayCancelOwnCast(cf), "once per cast of the enemy");
+        cf.used = false;
+        cf.ownHeal = true;
+        cf.healTargetPct = kIntSafeHealPct - 1;
+        Check(!IntMayCancelOwnCast(cf), "a heal on a member below the safe health is never cancelled");
+        cf.healTargetPct = kIntSafeHealPct;
+        Check(IntMayCancelOwnCast(cf), "a heal on a member that is safe may be");
+        cf.ownUncancellable = true;
+        Check(!IntMayCancelOwnCast(cf), "never a crowd control, a resurrection or a summon");
+        cf.ownUncancellable = false;
+        cf.ownHeal = false;
+        cf.healTargetPct = 1;
+        Check(IntMayCancelOwnCast(cf), "the health of a member matters only for a heal");
+        Check(IntOwnCastHoldsGcd(0) && IntOwnCastHoldsGcd(kIntOwnCastGcdMs - 1) && !IntOwnCastHoldsGcd(kIntOwnCastGcdMs),
+              "the cancel gives back the global cooldown of a cast that began less than one ago");
+        std::vector<IntCandidate> bc{cand(1, IntKind::Interrupt, true, 9000), cand(2, IntKind::Interrupt, false, 10)};
+        bc[0].busy = true;
+        IntPick bp = PickInterrupters(bc, IntDanger::Dangerous, true);
+        Check(bp.primary == 1 && bp.backup < 0, "a member ready as it is goes before one that has to cancel a cast, which is never the backup");
+        bp = PickInterrupters({bc[0]}, IntDanger::Dangerous, false);
+        Check(bp.primary == 0 && bp.backup < 0, "a busy member is the first when nobody else can act");
+        std::vector<IntCandidate> bb{bc[0], bc[0]};
+        bb[1].id = 3;
+        bp = PickInterrupters(bb, IntDanger::Dangerous, false);
+        Check(bp.primary >= 0 && bp.backup < 0, "two busy members: one is asked, the other is no backup");
+    }
+
+    // a spell that takes the member to the unit
+    Check(IntOptionAllowed(true, IntDanger::Dangerous) && !IntOptionAllowed(true, IntDanger::Damage) && !IntOptionAllowed(true, IntDanger::Minor) &&
+              IntOptionAllowed(false, IntDanger::Minor),
+          "a charge is used only for a cast that must be stopped, every other spell as before");
+
+    // a warrior in the wrong stance
+    {
+        IntStanceFacts sf;
+        sf.danger = IntDanger::Dangerous;
+        sf.rage = 300;
+        sf.rageKept = 100;
+        sf.cost = 100;
+        Check(IntMaySwapStance(sf), "a warrior that keeps the rage the interrupt costs may change its stance for a cast that must be stopped");
+        sf.fromDefensive = true;
+        Check(!IntMaySwapStance(sf), "never out of the Defensive stance");
+        sf.fromDefensive = false;
+        sf.refusedForStance = false;
+        Check(!IntMaySwapStance(sf), "not when the refusal is not the stance");
+        sf.refusedForStance = true;
+        sf.rageKept = 99;
+        Check(!IntMaySwapStance(sf), "not when the stance change leaves it too little rage");
+        sf.rageKept = 150;
+        sf.rage = 99;
+        Check(!IntMaySwapStance(sf), "not when it has too little rage to begin with");
+        sf.rage = 300;
+        sf.danger = IntDanger::Damage;
+        Check(!IntMaySwapStance(sf), "not for a cast that need not be stopped (not for damage)");
+        sf.danger = IntDanger::Dangerous;
+        sf.tank = true;
+        Check(!IntMaySwapStance(sf), "never a tank");
+        sf.tank = false;
+        sf.swapped = true;
+        Check(!IntMaySwapStance(sf), "once per cast of the enemy");
+        std::vector<IntCandidate> sc{cand(1, IntKind::Interrupt, false, 9000), cand(2, IntKind::Interrupt, false, 10)};
+        sc[0].swap = true;
+        IntPick sp = PickInterrupters(sc, IntDanger::Dangerous, false);
+        Check(sp.primary == 1 && sp.backup < 0, "a member that has to change its stance goes after one that is ready, and is never the backup");
+        sp = PickInterrupters({sc[0]}, IntDanger::Dangerous, false);
+        Check(sp.primary == 0, "and is the first when nobody else can act");
+        std::vector<IntCandidate> mix{sc[0], cand(3, IntKind::Stun, false, 9000)};
+        sp = PickInterrupters(mix, IntDanger::Dangerous, false);
+        Check(sp.primary == 1 && sp.backup < 0, "another member's ready stun comes before a stance change, which is never the backup");
+        std::vector<IntCandidate> tk{sc[0], cand(4, IntKind::Interrupt, false, 10)};
+        tk[1].tank = true;
+        sp = PickInterrupters(tk, IntDanger::Dangerous, false);
+        Check(sp.primary == 1, "and so does a tank that is ready");
+        std::vector<IntCandidate> bt{sc[0], cand(5, IntKind::Stun, false, 10), cand(6, IntKind::Interrupt, false, 10)};
+        bt[0].swap = false;
+        bt[0].busy = true;
+        bt[2].tank = true;
+        sp = PickInterrupters(bt, IntDanger::Dangerous, false);
+        Check(sp.primary == 1 && sp.backup == 2, "a busy caster comes after a ready stun and a ready tank");
+    }
+
+    // the tick
+    IntStepFacts s;
+    s.primary = true;
+    s.canCast = true;
+    s.remainingMs = 1500;
+    Check(DecideIntStep(s) == IntStep::Cast, "the assigned member interrupts");
+    s.remainingMs = kIntMinRemainingMs - 1;
+    Check(DecideIntStep(s) == IntStep::Skip, "a cast that is nearly over is left");
+    s.danger = IntDanger::Dangerous;
+    s.instant = true;
+    s.remainingMs = kIntInstantMinRemainingMs;
+    Check(DecideIntStep(s) == IntStep::Cast, "a cast that must be stopped is answered by a member that needs no move or turn, with little left");
+    s.remainingMs = kIntInstantMinRemainingMs - 1;
+    Check(DecideIntStep(s) == IntStep::Skip, "but not with less than the order takes");
+    s.remainingMs = kIntMinRemainingMs - 1;
+    s.instant = false;
+    Check(DecideIntStep(s) == IntStep::Skip, "a member that has to move or turn first keeps the usual guard");
+    s.instant = true;
+    s.danger = IntDanger::Damage;
+    Check(DecideIntStep(s) == IntStep::Skip, "a cast that need not be stopped keeps the usual guard");
+    s.danger = IntDanger::Minor;
+    Check(DecideIntStep(s) == IntStep::Skip, "a minor cast keeps the usual guard");
+    Check(IntMustStop(IntDanger::Dangerous) && !IntMustStop(IntDanger::Damage) && !IntMustStop(IntDanger::Minor),
+          "which casts must be stopped is one decision");
+    s = {};
+    s.primary = true;
+    s.canCast = true;
+    s.remainingMs = 1500;
+    s.alreadyCast = true;
+    Check(DecideIntStep(s) == IntStep::Skip, "once per cast");
+    s.alreadyCast = false;
+    s.healFirst = true;
+    Check(DecideIntStep(s) == IntStep::Skip, "the only healer heals first");
+    s.healFirst = false;
+    s.canCast = false;
+    Check(DecideIntStep(s) == IntStep::Skip, "a member that cannot cast does not");
+    IntStepFacts b;
+    b.canCast = true;
+    b.remainingMs = 1500;
+    Check(DecideIntStep(b) == IntStep::Wait, "the backup waits");
+    b.primaryCast = true;
+    b.msSincePrimaryCast = kIntBackupAfterMs - 1;
+    Check(DecideIntStep(b) == IntStep::Wait, "the backup gives the first interrupt time to take");
+    b.msSincePrimaryCast = kIntBackupAfterMs;
+    Check(DecideIntStep(b) == IntStep::Cast, "and casts when the unit goes on casting");
+    b.primaryCast = false;
+    b.primaryCannot = true;
+    b.msSinceAssigned = kIntBackupAfterMs - 1;
+    Check(DecideIntStep(b) == IntStep::Wait, "a backup waits for a short while for a first member that cannot cast");
+    b.msSinceAssigned = kIntBackupAfterMs;
+    Check(DecideIntStep(b) == IntStep::Cast, "and casts in its place");
+
+    // a cast that must be stopped: the backup does not wait for a first member that has not acted
+    {
+        IntStepFacts bk;
+        bk.canCast = true;
+        bk.remainingMs = 1500;
+        bk.danger = IntDanger::Dangerous;
+        bk.msSincePrimaryNamed = kIntNamedGraceMs - 1;
+        Check(DecideIntStep(bk) == IntStep::Wait, "the backup gives the first member a moment to act");
+        bk.msSincePrimaryNamed = kIntNamedGraceMs;
+        Check(DecideIntStep(bk) == IntStep::Cast, "and casts when the first member, named for a cast that must be stopped, has not cast");
+        bk.canCast = false;
+        Check(DecideIntStep(bk) == IntStep::Skip, "a backup that cannot cast does not");
+        bk.canCast = true;
+        bk.danger = IntDanger::Damage;
+        Check(DecideIntStep(bk) == IntStep::Wait, "for a cast that need not be stopped it waits as before");
+        bk.danger = IntDanger::Dangerous;
+        bk.primaryCast = true;
+        bk.msSincePrimaryCast = kIntBackupAfterMs - 1;
+        Check(DecideIntStep(bk) == IntStep::Wait, "a first member that has cast is given its time");
+        IntStepFacts fm;
+        fm.primary = true;
+        fm.canCast = true;
+        fm.remainingMs = 1500;
+        fm.backupCast = true;
+        fm.msSinceBackupCast = 10;
+        Check(DecideIntStep(fm) == IntStep::Skip, "the first member leaves a cast alone that the backup has taken");
+        fm.msSinceBackupCast = kIntBackupAfterMs;
+        Check(DecideIntStep(fm) == IntStep::Cast, "unless the unit goes on casting");
+        Check(IntMemberLate(true, kIntLateMustStopMs, false, 0, true) && !IntMemberLate(true, kIntLateMustStopMs - 1, false, 0, true),
+              "a first member named for a cast that must be stopped is passed over after the short bound");
+        Check(!IntMemberLate(true, kIntLateMustStopMs, false, 0, false) && IntMemberLate(true, kIntLateMs, false, 0, false),
+              "any other cast keeps the long bound");
+        Check(!IntMemberLate(true, 5000, true, 0, true), "a first member that has cast is never passed over");
+        Check(!IntMemberLate(true, kIntLateMustStopTickMs - 1, false, 0, true, false) && IntMemberLate(true, kIntLateMustStopMs, false, 0, true, true),
+              "a member is passed over by the short bound only after a tick since it was named");
+        Check(IntMemberLate(true, kIntLateMs, false, 0, false, false), "the long bound does not wait for a tick");
+        Check(!IntMemberLate(true, kIntLateMustStopTickMs - 1, false, 0, true, false) &&
+                  IntMemberLate(true, kIntLateMustStopTickMs, false, 0, true, false),
+              "a member that has not ticked at all is passed over after a second, not waited for for ever");
+        Check(IntTickedSince(1000, 1000) && IntTickedSince(1000, 1500) && !IntTickedSince(1000, 999) && !IntTickedSince(1000, 0) &&
+                  IntTickedSince(0xFFFFFF00u, 100) && !IntTickedSince(100, 0xFFFFFF00u),
+              "a tick since the naming, across the wrap of the clock");
+        Check(IntSlowStepFits(2 * 250 + kIntSlowStepSlackMs, 250) && !IntSlowStepFits(2 * 250 + kIntSlowStepSlackMs - 1, 250) &&
+                  !IntSlowStepFits(500, 250),
+              "a member that needs two ticks needs a cast that lasts for them");
+    }
+
+    // the record and the class AI's own interrupts
+    auto result = [](bool cast, uint32_t left, bool assigned, bool gone = false, bool held = false) {
+        return std::string(InterruptResult(cast, left, assigned, gone, held));
+    };
+    Check(result(true, 900, true) == "stopped" && result(true, 100, true) == "completed", "what became of a cast that was answered");
+    Check(result(false, 100, true) == "not_cast" && result(false, 100, false) == "none",
+          "a cast that ran out with nobody to answer it, or nobody that did");
+    Check(result(false, 900, true) == "stopped_other" && result(false, 900, false) == "stopped_other",
+          "a cast that was stopped with time left and no cast of ours was stopped by somebody else (a real player's kick)");
+    Check(result(false, 900, true, false, true) == "held", "a cast that ended because the unit was held");
+    Check(result(false, 900, true, true) == "unit_gone" && result(false, 100, false, true) == "unit_gone",
+          "a cast that ended because the unit died or is gone");
+    Check(result(true, 900, true, true) == "stopped", "a cast of ours that stopped it counts, whatever became of the unit");
+    {
+        auto unseen = [](bool cast, uint32_t left, bool assigned, bool held = false) {
+            return std::string(InterruptResult(cast, left, assigned, false, held, false));
+        };
+        Check(unseen(false, 900, true) == "ended_unseen" && unseen(false, 900, false) == "ended_unseen",
+              "a cast last seen with time left and not seen to end is not called a stop by somebody else");
+        Check(unseen(false, 100, true) == "not_cast" && unseen(false, 100, false) == "none" && unseen(false, 900, true, true) == "held",
+              "what was left small, or the unit held, is told as before");
+        Check(unseen(true, 900, true) == "stopped" && unseen(true, 100, true) == "completed", "a cast of ours is told as before");
+        Check(IntRemainingAtEnd(1000, 300) == 700 && IntRemainingAtEnd(1000, 1000) == 0 && IntRemainingAtEnd(200, 900) == 0,
+              "the time left when the end was seen is the last look's less the time since it");
+        // a cast of 3 s last looked at with 1.2 s left, seen to have ended 600 ms later: it ran 600 ms short at least
+        Check(result(false, IntRemainingAtEnd(1200, 600), false) == "stopped_other", "an end seen with time left is a stop by somebody else");
+        // the same cast seen to end 1 s after the look that showed 1.2 s left: it ran out
+        Check(result(false, IntRemainingAtEnd(1200, 1000), false) == "none" && result(false, IntRemainingAtEnd(1200, 1000), true) == "not_cast",
+              "an end seen when the cast was due to end is no stop");
+    }
+    Check(IsStockInterruptAction("kick") && IsStockInterruptAction("counterspell") && IsStockInterruptAction("wind shear") &&
+              !IsStockInterruptAction("frostbolt") && !IsStockInterruptAction("sinister strike"),
+          "the class AI's interrupt actions are known by name");
+    // the judgement of a cast, effect by effect: what is not known counts as damage
+    auto danger = [](std::initializer_list<std::array<uint32_t, 4>> effects) {
+        // {effect, aura, positive, damage % (kIntPctUnknown when unknown)}
+        IntSpellFacts facts;
+        for (auto const& e : effects)
+            AddIntEffect(facts, e[0], e[1], e[2] != 0, e[3]);
+        return InterruptDanger(facts);
+    };
+    Check(danger({}) == IntDanger::Minor && danger({{0, 0, 0, 0}}) == IntDanger::Minor, "a cast with no effect is minor");
+    Check(danger({{kFxSchoolDamage, 0, 0, 5}}) == IntDanger::Minor, "a small known hit is minor");
+    Check(danger({{kFxSchoolDamage, 0, 0, kIntBigDamagePct}}) == IntDanger::Damage, "a big known hit is damage");
+    Check(danger({{kFxSchoolDamage, 0, 0, kIntPctUnknown}}) == IntDanger::Damage, "a hit that cannot be sized is damage");
+    Check(danger({{kFxSchoolDamage, 0, 0, 5}, {kFxApplyAura, kAuraModDecreaseSpeed, 0, 0}}) == IntDanger::Minor,
+          "a small hit with a slow is minor");
+    Check(danger({{64, 0, 0, 0}}) == IntDanger::Damage, "a trigger spell is not minor");
+    Check(danger({{32, 0, 0, 0}}) == IntDanger::Damage, "a trigger missile is not minor");
+    Check(danger({{3, 0, 0, 0}}) == IntDanger::Damage, "a dummy effect (it may heal) is not minor");
+    Check(danger({{77, 0, 0, 0}}) == IntDanger::Damage, "a script effect is not minor");
+    Check(danger({{28, 0, 0, 0}}) == IntDanger::Damage, "a summon is not minor");
+    Check(danger({{kFxApplyAura, 79, 1, 0}}) == IntDanger::Damage, "an enrage (a damage buff) is not minor");
+    Check(danger({{kFxApplyAura, 31, 1, 0}}) == IntDanger::Damage, "a speed buff is not the harmless slow");
+    {
+        IntSpellFacts g;
+        AddIntEffect(g, kFxPersistentAreaAura, 0, false, 0);
+        Check(g.area && InterruptDanger(g) == IntDanger::Damage, "a ground area is an area hit, not minor");
+    }
+    Check(danger({{kFxHealthLeech, 0, 0, 3}}) == IntDanger::Dangerous, "a leech heals the caster");
+    Check(danger({{kFxApplyAura, kAuraPeriodicLeech, 0, 3}}) == IntDanger::Dangerous, "a periodic leech heals the caster");
+    Check(danger({{kFxHeal, 0, 1, 0}}) == IntDanger::Dangerous && danger({{kFxHealPct, 0, 1, 0}}) == IntDanger::Dangerous &&
+              danger({{kFxHealMaxHealth, 0, 1, 0}}) == IntDanger::Dangerous,
+          "a heal is dangerous");
+    Check(danger({{kFxApplyAura, kAuraPeriodicHeal, 1, 0}}) == IntDanger::Dangerous && danger({{kFxApplyAura, kAuraSchoolAbsorb, 1, 0}}) == IntDanger::Dangerous,
+          "a heal over time and a shield on an enemy are dangerous");
+    Check(danger({{kFxApplyAura, kAuraModStun, 0, 0}}) == IntDanger::Dangerous && danger({{kFxApplyAura, kAuraModFear, 0, 0}}) == IntDanger::Dangerous &&
+              danger({{kFxApplyAura, kAuraModCharm, 0, 0}}) == IntDanger::Dangerous && danger({{kFxApplyAreaAuraEnemy, kAuraModSilence, 0, 0}}) == IntDanger::Dangerous,
+          "a hold of a member is dangerous");
+    Check(danger({{kFxApplyAura, kAuraModStun, 1, 0}}) == IntDanger::Damage, "a stun that is a buff is not a hold of the party");
+    Check(danger({{kFxApplyAura, kAuraPeriodicDamage, 0, 5}}) == IntDanger::Minor && danger({{kFxApplyAura, kAuraPeriodicDamage, 0, 50}}) == IntDanger::Damage &&
+              danger({{kFxApplyAura, kAuraPeriodicDamage, 0, kIntPctUnknown}}) == IntDanger::Damage,
+          "damage over time by its size");
+    f = {};
+    f.unknown = true;
+    Check(InterruptDanger(f) == IntDanger::Damage, "an effect nothing is known about counts as damage");
+
+    // what stops which cast (the core: an interrupt effect needs the silence prevention type and the interrupt flag,
+    // a silence only the prevention type, a stun nothing)
+    IntCastFacts open{true, true}, noFlag{true, false}, physical{false, true}, none{false, false};
+    Check(CastStoppable(IntMethod::Effect, open) && !CastStoppable(IntMethod::Effect, noFlag) && !CastStoppable(IntMethod::Effect, physical) &&
+              !CastStoppable(IntMethod::Effect, none),
+          "an interrupt effect stops a cast that can be interrupted by a silence");
+    Check(CastStoppable(IntMethod::Silence, open) && CastStoppable(IntMethod::Silence, noFlag) && !CastStoppable(IntMethod::Silence, physical),
+          "a silence stops a cast the silence prevention type holds");
+    Check(CastStoppable(IntMethod::Stun, none) && !CastStoppable(IntMethod::None, open), "a stun stops every cast");
+    Check(CastWorthJudging(open, IntDanger::Minor) && CastWorthJudging(noFlag, IntDanger::Minor) && !CastWorthJudging(none, IntDanger::Damage) &&
+              CastWorthJudging(none, IntDanger::Dangerous),
+          "a cast that cannot be interrupted is judged only when a stun may be used for it");
+    Check(IntKindOf(IntMethod::Stun) == IntKind::Stun && IntKindOf(IntMethod::Effect) == IntKind::Interrupt &&
+              IntKindOf(IntMethod::Silence) == IntKind::Interrupt,
+          "a silence is an interrupt, a stun is not");
+
+    // the same cast, or a new one: by the spell and the time the cast is due to end, however long it was not looked at
+    {
+        // a cast of 2.5 s seen at 10000 with 1.5 s left is due to end at 11500, and so at every later look
+        uint32_t const end = CastEndMs(10000, 1500);
+        Check(end == 11500 && CastEndMs(10400, 1100) == end, "the same cast is due to end at the same time at every look");
+        Check(CastEndMs(4294967000u, 1000) == 704u, "the clock may wrap");
+        Check(IsSameCast(100, 100, end, CastEndMs(10400, 1100)), "the same spell, run on by the time that passed");
+        Check(IsSameCast(100, 100, end, CastEndMs(10400, 1100 - kIntCastJitterMs)) &&
+                  IsSameCast(100, 100, end, CastEndMs(10400, 1100 + kIntCastJitterMs)) &&
+                  !IsSameCast(100, 100, end, CastEndMs(10400, 1100 - kIntCastJitterMs - 1)) &&
+                  !IsSameCast(100, 100, end, CastEndMs(10400, 1100 + kIntCastJitterMs + 1)),
+              "with a little jitter allowed");
+        Check(IsSameCast(100, 100, end, CastEndMs(11000, 500)),
+              "a cast not looked at for most of its time, found again near its end, is the same cast");
+        Check(IsSameCast(100, 100, end, CastEndMs(11450, 50)), "also a channel, whatever its total time: only the end counts");
+        Check(!IsSameCast(100, 100, end, CastEndMs(12600, 2500)), "the same spell cast again is a new cast (it ends later by its cast time)");
+        Check(!IsSameCast(100, 200, end, end), "another spell is a new cast");
+        Check(IsSameCast(100, 100, 0, 0), "a cast seen again at the same moment");
+        Check(IsSameCast(100, 100, 4294967200u, 100u), "also across the wrap of the clock");
+    }
+    // when a record is over
+    Check(!IntRecordOver(false, 0, kIntRecordGapMs, 1500) && !IntRecordOver(false, 0, 1500 + kIntRecordGapMs - 1, 1500) &&
+              IntRecordOver(false, 0, 1500 + kIntRecordGapMs, 1500),
+          "a cast that is not seen again is over a gap after it was due to end, not when it was only not looked at for a gap");
+    Check(IntRecordOver(false, 0, 0 + kIntRecordGapMs, 0) && !IntRecordOver(false, 0, kIntRecordGapMs - 1, 0),
+          "one that had nothing left is over a gap after the last look");
+    Check(IntRecordOver(false, 0, kIntRecordMaxWaitMs + kIntRecordGapMs, 600000) && !IntRecordOver(false, 0, kIntRecordMaxWaitMs, 600000),
+          "the wait for a cast that was due to run on for long is bounded");
+    Check(!IntRecordOver(true, kIntRecordGapMs - 1, 10, 5000) && IntRecordOver(true, kIntRecordGapMs, 10, 5000),
+          "a cast seen to have ended is over a gap after that look, whatever was left of it");
+
+    // the cast is judged again until the members have cast
+    Check(!IntRejudge(false, kIntRejudgeMs - 1) && IntRejudge(false, kIntRejudgeMs) && !IntRejudge(true, 10000),
+          "judged again every so often until the backup has cast too");
+    {
+        // first sight: the only kicker is busy, the other is on cooldown, nobody is ready; a moment later one is
+        std::vector<IntCandidate> first;
+        Check(PickInterrupters(first, IntDanger::Dangerous, false).primary < 0, "at first sight nobody can act");
+        std::vector<IntCandidate> later{cand(7, IntKind::Interrupt, false, 600000)};
+        pick = PickInterrupters(later, IntDanger::Dangerous, false);
+        Check(pick.primary == 0, "a member that is ready a moment later is named");
+    }
+
+    // the rotation keeps the long cooldowns for a dangerous cast
+    {
+        IntCandidate shortCd = cand(1, IntKind::Interrupt, true, 1000);
+        shortCd.cooldownMs = 10000;
+        IntCandidate longCd = cand(2, IntKind::Interrupt, true, 90000);
+        longCd.cooldownMs = 120000;
+        std::vector<IntCandidate> both{longCd, shortCd};
+        pick = PickInterrupters(both, IntDanger::Damage, false);
+        Check(pick.primary == 1 && pick.backup == 0, "a long cooldown goes last for a cast that is not dangerous");
+        pick = PickInterrupters(both, IntDanger::Dangerous, false);
+        Check(pick.primary == 0 && pick.backup == 1, "and the rotation decides for a dangerous cast");
+    }
+    {
+        std::vector<IntCandidate> c{cand(4, IntKind::Interrupt, true, 10), cand(5, IntKind::Interrupt, true, 20), cand(6, IntKind::Stun, true, 30)};
+        pick = PickInterrupters(c, IntDanger::Dangerous, false);
+        Check(PickBackupAfter(c, pick, c[pick.primary].id) == pick.backup, "the backup after the first has cast");
+        Check(PickBackupAfter(c, pick, c[pick.backup].id) == pick.primary, "not the member that has cast");
+        Check(PickBackupAfter({}, IntPick{}, 4) < 0, "none when nobody is left");
+    }
+
+    // the one check of who can act: the backup is told when the first cannot (the rogue with too little energy, the
+    // only healer with a member to heal)
+    s = IntStepFacts{};
+    s.remainingMs = 1500;
+    s.canCast = true;
+    s.primaryCannot = true;
+    s.msSinceAssigned = kIntBackupAfterMs;
+    Check(DecideIntStep(s) == IntStep::Cast, "the backup acts for a first member that cannot act");
+    s.primaryCannot = false;
+    Check(DecideIntStep(s) == IntStep::Wait, "and waits for one that can");
+
+    // the stock actions and the veto
+    Check(StockInterruptMethod("kick") == IntMethod::Effect && StockInterruptMethod("pummel") == IntMethod::Effect &&
+              StockInterruptMethod("shield bash") == IntMethod::Effect && StockInterruptMethod("counterspell") == IntMethod::Effect &&
+              StockInterruptMethod("wind shear") == IntMethod::Effect && StockInterruptMethod("mind freeze") == IntMethod::Effect &&
+              StockInterruptMethod("spell lock") == IntMethod::Effect,
+          "the class AI's interrupts by effect");
+    Check(StockInterruptMethod("silence") == IntMethod::Silence && StockInterruptMethod("strangulate") == IntMethod::Silence &&
+              StockInterruptMethod("silencing shot") == IntMethod::Silence,
+          "the class AI's silences");
+    Check(StockInterruptMethod("hammer of justice") == IntMethod::Stun && StockInterruptMethod("kidney shot") == IntMethod::Stun &&
+              StockInterruptMethod("bash") == IntMethod::Stun && StockInterruptMethod("concussion blow") == IntMethod::Stun,
+          "the class AI's stuns");
+    Check(StockInterruptMethod("kick on enemy healer") == IntMethod::Effect && StockInterruptMethod("counterspell on enemy healer") == IntMethod::Effect &&
+              StockInterruptMethod("mind freeze on enemy healer") == IntMethod::Effect && StockInterruptMethod("silence on enemy healer") == IntMethod::Silence &&
+              StockInterruptMethod("hammer of justice on enemy healer") == IntMethod::Stun && StockInterruptMethod("bash on enemy healer") == IntMethod::Stun,
+          "the class AI's \"on enemy healer\" actions are the same spells");
+    Check(StockInterruptMethod("earth shock") == IntMethod::None && StockInterruptMethod(" on enemy healer") == IntMethod::None &&
+              StockInterruptMethod("") == IntMethod::None && StockInterruptMethod("frostbolt on enemy healer") == IntMethod::None &&
+              !IsStockInterruptAction("earth shock"),
+          "earth shock is a damage spell in 3.3.5, and no other action is taken for an interrupt");
+    {
+        IntVetoFacts v;
+        v.method = IntMethod::Effect;
+        v.cast = open;
+        Check(!StockInterruptVetoed(v), "nobody named: the class AI is the fallback");
+        v.namedCanAct = true;
+        Check(StockInterruptVetoed(v), "a named member can act: the class AI keeps away (no double kick)");
+        v.namedCanAct = false;
+        v.cast = physical;
+        Check(StockInterruptVetoed(v), "a cast an interrupt effect does not stop is not kicked");
+        v.method = IntMethod::Silence;
+        v.cast = noFlag;
+        Check(!StockInterruptVetoed(v), "a silence stops a cast an interrupt effect would not");
+        v.cast = none;
+        Check(StockInterruptVetoed(v), "a cast no silence holds is not silenced");
+        v.method = IntMethod::Stun;
+        v.danger = IntDanger::Dangerous;
+        Check(!StockInterruptVetoed(v), "a stun stops any cast, for a dangerous one");
+        v.danger = IntDanger::Damage;
+        Check(StockInterruptVetoed(v), "but is kept for a dangerous cast");
+        v.danger = IntDanger::Minor;
+        Check(StockInterruptVetoed(v), "the class AI does not stun a minor cast either (the stun is kept for what follows)");
+        v.method = IntMethod::Effect;
+        v.cast = open;
+        Check(!StockInterruptVetoed(v), "its interrupt spell may answer a minor cast the module leaves alone");
+        v.method = IntMethod::Silence;
+        Check(!StockInterruptVetoed(v), "also its silence");
+        v.method = IntMethod::Stun;
+        v.danger = IntDanger::Dangerous;
+        v.namedCanAct = true;
+        Check(StockInterruptVetoed(v), "no class AI action while the module has an order out for the cast");
+        // a cast the module leaves alone is the class AI's: a minor cast with one interrupt ready names nobody, so nobody can act
+        std::vector<IntCandidate> lone;
+        IntCandidate ready;
+        ready.id = 1;
+        lone.push_back(ready);
+        IntPick const left = PickInterrupters(lone, IntDanger::Minor, false);
+        v = IntVetoFacts{};
+        v.method = IntMethod::Effect;
+        v.cast = open;
+        v.namedCanAct = left.primary >= 0;
+        Check(left.primary < 0 && !StockInterruptVetoed(v), "a minor cast left alone for lack of a second interrupt is left to the class AI, not vetoed");
+        v.namedCanAct = PickInterrupters(lone, IntDanger::Damage, false).primary >= 0;
+        Check(StockInterruptVetoed(v), "the same cast with an order out is the module's");
+        Check(!StockInterruptVetoed(IntVetoFacts{}), "an action that is no interrupt is never vetoed");
+    }
+
+    auto owned = WithInterrupts({}, true);
+    Check(owned.size() == 1 && std::string(owned[0].name) == "dungeon lead interrupt" && owned[0].on, "the strategy is named and wanted by its setting");
+
+    // a named member that does not act is passed over
+    Check(!IntMemberLate(true, kIntLateMs - 1, false, 0) && IntMemberLate(true, kIntLateMs, false, 0),
+          "the first member has its time from the moment it is named");
+    Check(!IntMemberLate(true, 5000, true, 100), "a first member that has cast is not late");
+    Check(!IntMemberLate(false, 5000, false, 0) && !IntMemberLate(false, 5000, true, kIntBackupAfterMs + kIntLateMs - 1) &&
+              IntMemberLate(false, 5000, true, kIntBackupAfterMs + kIntLateMs) &&
+              !IntMemberLate(false, kIntLateMs - 1, true, 5000),
+          "the backup's time runs from the moment it may cast, and not before it was named");
+    // only a member that was passed over is left: it is named again, it does not hold the class AI off
+    {
+        auto lateCand = [&](uint32_t id, IntKind kind, uint32_t idle) {
+            IntCandidate c;
+            c.id = id;
+            c.kind = kind;
+            c.idleMs = idle;
+            c.late = true;
+            return c;
+        };
+        IntCandidate fresh;
+        fresh.id = 2;
+        fresh.idleMs = 10;
+        IntPick one = PickInterrupters({lateCand(1, IntKind::Interrupt, 1000)}, IntDanger::Dangerous, false);
+        Check(one.primary == 0 && one.backup < 0, "only a late member left: it is named again");
+        one = PickInterrupters({lateCand(1, IntKind::Interrupt, 1000), fresh}, IntDanger::Dangerous, false);
+        Check(one.primary == 1 && one.backup < 0, "a late member is not named while another candidate is left, not even as the backup");
+        one = PickInterrupters({lateCand(1, IntKind::Interrupt, 1000), lateCand(2, IntKind::Interrupt, 5000)}, IntDanger::Dangerous, false);
+        Check(one.primary == 1 && one.backup == 0, "late members only: the rotation among them as before");
+        one = PickInterrupters({lateCand(1, IntKind::Stun, 1000)}, IntDanger::Dangerous, false);
+        Check(one.primary == 0, "also a stun of a late member, for a dangerous cast with nobody else");
+        one = PickInterrupters({lateCand(1, IntKind::Interrupt, 1000), lateCand(2, IntKind::Interrupt, 5000)}, IntDanger::Minor, false);
+        Check(one.primary == 1, "late members count as ready for a minor cast when nobody else is");
+        IntCandidate stun = fresh;
+        stun.kind = IntKind::Stun;
+        one = PickInterrupters({lateCand(1, IntKind::Interrupt, 1000), stun}, IntDanger::Dangerous, false);
+        Check(one.primary == 1, "a fresh stun is a candidate that leaves the late interrupt out");
+        // a candidate that cannot be picked for this cast is no "other candidate"
+        IntCandidate paladin = fresh;
+        paladin.kind = IntKind::Stun;
+        one = PickInterrupters({lateCand(1, IntKind::Interrupt, 1000), paladin}, IntDanger::Damage, false);
+        Check(one.primary == 0, "a damage cast, a late kicker and a fresh stun that is not used for it: the late kicker is named");
+        one = PickInterrupters({lateCand(1, IntKind::Interrupt, 1000), paladin}, IntDanger::Minor, false);
+        Check(one.primary < 0, "a minor cast with one interrupt ready is still left alone");
+        {
+            // a dangerous cast: the first kick missed, the same member has its next spell ready, the late member is the backup
+            IntCandidate dk = fresh;
+            dk.id = 3;
+            dk.cast = true;
+            one = PickInterrupters({lateCand(1, IntKind::Interrupt, 1000), dk}, IntDanger::Dangerous, false);
+            Check(one.primary == 0 || one.primary == 1, "the late member and the member that has cast are both left for the pick");
+            Check(PickBackupAfter({lateCand(1, IntKind::Interrupt, 1000), dk}, one, dk.id) == 0,
+                  "the member that has cast is no fresh candidate: the late member is the backup");
+        }
+        Check(IntNamedBlocksStock(true, false) && !IntNamedBlocksStock(true, true) && !IntNamedBlocksStock(false, false),
+              "a named member that can act holds the class AI off, one that was passed over does not");
+    }
+    // the core's aura numbers: 33 is the slow, 31 the speed buff
+    Check(kAuraModDecreaseSpeed == 33, "the harmless slow is the core's MOD_DECREASE_SPEED");
 }
 
 void TestEvadingUnits()
@@ -7676,6 +12240,12 @@ void TestSkipAfterWipe()
         Check(StandArriveYd(8.0f) == 3.0f, "ArriveDistance 8 -> the leader must be within 3 yd of the spot");
         Check(StandArriveYd(2.0f) == 2.0f, "ArriveDistance 2 stays 2");
         Check(StandReached(false, 99.0f, 8.0f), "a row without a spot has no reach condition");
+        Check(StandOpensOther(true, true, false, false, true), "at the spot, the first target out of reach, another unit of the row in it: that one opens");
+        Check(!StandOpensOther(true, true, false, true, true), "not while the first target is in reach");
+        Check(!StandOpensOther(true, false, false, false, true), "not on the way to the spot");
+        Check(!StandOpensOther(true, true, true, false, true), "not in a fight");
+        Check(!StandOpensOther(true, true, false, false, false), "not with nobody in reach: the patrol is waited for");
+        Check(!StandOpensOther(false, true, false, false, true), "a row without a spot is walked up to");
         Check(StandReached(true, 2.9f, 8.0f) && StandReached(true, 3.0f, 8.0f), "within 3 yd -> reached");
         Check(!StandReached(true, 3.1f, 8.0f) && !StandReached(true, 7.0f, 8.0f), "farther than 3 yd -> not reached, though within ArriveDistance");
 
@@ -7691,6 +12261,43 @@ void TestSkipAfterWipe()
         Check(!StandHoldsParty(true, true, true), "attackable -> no hold: a normal fight");
         Check(!StandHoldsParty(true, false, false), "unit not seen -> no hold");
         Check(!StandHoldsParty(false, true, false), "no spot -> no hold: nothing changes for other rows");
+        // a scripted boss that feigns death holds the pull, for a bounded time, on a clock of its own
+        {
+            ScriptHold h;
+            Check(ScriptHoldPass(h, true, 1000) && h.since == 1000, "scripted boss unattackable: held, the clock starts");
+            Check(ScriptHoldPass(h, true, 1000 + kScriptHoldMaxMs - 1) && !h.spent, "held just before the bound");
+            Check(!ScriptHoldPass(h, true, 1000 + kScriptHoldMaxMs) && h.spent, "at the bound the pull goes the old way");
+            // cycling through other pull states (their own clocks restart) does not start it again
+            bool again = false;
+            for (uint32_t t = 1000 + kScriptHoldMaxMs; t < 1000 + 5 * kScriptHoldMaxMs; t += 2000)
+                again = again || ScriptHoldPass(h, true, t);
+            Check(!again, "once spent it stays off while the condition holds");
+            Check(!ScriptHoldPass(h, false, 2000000) && h.since == 0 && !h.spent, "the condition false once: the clock is cleared");
+            Check(ScriptHoldPass(h, true, 2002000) && h.since == 2002000, "and it can hold again, with a new bound");
+            ScriptHold w;
+            Check(ScriptHoldPass(w, true, 4294967000u) && !ScriptHoldPass(w, true, 4294967000u + kScriptHoldMaxMs),
+                  "the bound holds over the wrap of the tick");
+            ScriptHold z;
+            Check(ScriptHoldPass(z, true, 0) && z.since == 1, "tick 0 is not read as a clock that is not running");
+        }
+        {
+            // the held pull stays in Approaching (no Marking, no order, no establishing timeout) and goes on when
+            // the boss can be attacked or the hold is over
+            PullPolicy pol;
+            PullFacts pf;
+            pf.pullablePack = true;
+            pf.packAlive = true;
+            pf.inPullRange = true;
+            pf.partyReady = true;
+            pf.current = PullState::Approaching;
+            pf.targetHeld = true;
+            Check(DecidePull(pf, pol) == PullState::Approaching, "held: stays approaching");
+            pf.current = PullState::Marking;
+            Check(DecidePull(pf, pol) == PullState::Approaching, "held in marking: back to approaching");
+            pf.targetHeld = false;
+            pf.current = PullState::Approaching;
+            Check(DecidePull(pf, pol) == PullState::Marking, "the hold over: the pull goes on");
+        }
 
         // the spot is the fight's anchor when the fight began at it and the unit is within the leash of it
         Check(StandHoldsFight(true, 1.0f, 22.3f, 25.0f), "pull from the spot, unit 22 yd away, boss leash 25 -> the spot holds the fight");
@@ -7783,6 +12390,16 @@ void TestSkipAfterWipe()
         Check(AdvanceStandIdle(5000, 15000, true) == 0, "a gap of 15 s (a fight in between) starts it over");
         Check(AdvanceStandIdle(5000, 1000, false) == 0, "a pull under way starts it over");
         Check(!StandIdleExpired(kStandIdleMaxMs - 1) && StandIdleExpired(kStandIdleMaxMs), "expires at the bound");
+        Check(StandIdleLimit(true, true, true, false) == kStandIdleStillMs, "a unit that stands still out of reach never comes");
+        Check(StandUnitStays(true, false, 0.f, false) && !StandUnitStays(true, false, 0.f, true), "standing, or pushed on its way");
+        Check(StandUnitStays(false, true, 3.f, true) && !StandUnitStays(false, true, 15.f, false), "a stroll round the spawn, a wide one");
+        Check(!StandUnitStays(false, false, 0.f, false), "a patrol at rest walks on");
+        Check(StandIdleLimit(true, true, false, false) == kStandIdleMaxMs, "a patrol comes back");
+        Check(StandIdleLimit(true, false, true, false) == kStandIdleMaxMs, "a unit that cannot be attacked yet is waited for");
+        Check(StandIdleLimit(true, true, true, true) == kStandIdleMaxMs, "a unit in reach is pulled");
+        Check(StandIdleLimit(false, true, true, false) == kStandIdleMaxMs, "a row the run needs is not given up early");
+        Check(StandIdleExpired(kStandIdleStillMs, kStandIdleStillMs) && !StandIdleExpired(kStandIdleStillMs), "the limit asked for counts");
+        Check(kStandIdleStillMs > kStandOpenOtherMs, "another unit of the row opens first");
         {
             // a leader that holds with the unit out of sight: 1 s ticks for 4 minutes
             uint32_t idle = 0;
@@ -8298,6 +12915,422 @@ namespace
     }
 }
 
+void TestGearSummary()
+{
+    auto item = [](uint8_t slot, uint32_t ilvl, uint8_t quality, uint8_t invType = 1)
+    {
+        GearItem g;
+        g.slot = slot;
+        g.itemLevel = ilvl;
+        g.quality = quality;
+        g.inventoryType = invType;
+        return g;
+    };
+    auto near = [](double a, double b) { return a > b - 0.001 && a < b + 0.001; };
+
+    GearSummary const none = SummarizeGear(nullptr, 0);
+    Check(none.items == 0 && none.weight == 0 && none.avgItemLevel == 0.0, "no items: empty summary, no division by zero");
+
+    // shirt (3) and tabard (18) never count, in no field
+    GearItem const sheet[] = {item(0, 200, 4), item(3, 999, 4), item(18, 999, 5), item(1, 100, 3)};
+    GearSummary const a = SummarizeGear(sheet, 4);
+    Check(a.items == 2 && a.weight == 2 && a.levelSum == 300, "shirt and tabard are left out");
+    Check(near(a.avgItemLevel, 150.0), "average of the counted items");
+    Check(a.epic == 1 && a.rare == 1 && a.higher == 0 && a.common == 0, "shirt and tabard are not in the quality counts");
+
+    // a two-hand weapon counts twice in the average, once in the item and quality counts
+    GearItem const two[] = {item(0, 100, 3), item(15, 200, 4, kInvTypeTwoHand)};
+    GearSummary const b = SummarizeGear(two, 2);
+    Check(b.items == 2 && b.weight == 3 && b.levelSum == 500, "two-hand weapon: weight 2, item count 1");
+    Check(near(b.avgItemLevel, 500.0 / 3.0), "two-hand weapon counts twice in the average");
+    Check(b.rare == 1 && b.epic == 1, "two-hand weapon counts once in the quality counts");
+
+    // a one-hand weapon in the main hand counts once
+    GearItem const one[] = {item(15, 200, 4, 13), item(16, 100, 4, 13)};
+    Check(near(SummarizeGear(one, 2).avgItemLevel, 150.0), "dual wield: both weapons once");
+
+    // quality buckets: poor and common together, legendary and up above
+    GearItem const q[] = {item(0, 10, 0), item(1, 10, 1), item(2, 10, 2), item(4, 10, 3), item(5, 10, 4), item(6, 10, 5), item(7, 10, 7)};
+    GearSummary const c = SummarizeGear(q, 7);
+    Check(c.common == 2 && c.uncommon == 1 && c.rare == 1 && c.epic == 1 && c.higher == 2, "quality buckets");
+
+    // a slot outside the equipment range is ignored
+    GearItem const bad[] = {item(19, 500, 4), item(255, 500, 4)};
+    Check(SummarizeGear(bad, 2).items == 0, "slot out of range is ignored");
+    Check(GearSlotCounts(0) && GearSlotCounts(17) && !GearSlotCounts(3) && !GearSlotCounts(18) && !GearSlotCounts(19),
+          "slots that count");
+}
+
+void TestPrePull()
+{
+    using namespace DungeonPrePull;
+    Policy const pol;   // max 4 units, slack 3 yd, wait 20 s, budget 30 s
+    auto cand = [](uint64_t id, float x, float y, float aggro = 20.0f, bool patrol = false, float speed = 2.5f)
+    {
+        Cand c;
+        c.id = id;
+        c.pos = {x, y, 0};
+        c.aggroYd = aggro;
+        c.patrol = patrol;
+        c.speedYdPerS = speed;
+        return c;
+    };
+    SightFn const clear = [](Pt const&, Pt const&) { return true; };
+    SightFn const blind = [](Pt const&, Pt const&) { return false; };
+    Pt const spot{0, -25, 0};
+
+    // the chain of the target: 5 yd and 9 yd links, a unit 11 yd from the chain is no member
+    std::vector<Cand> pack = {cand(1, 0, 0), cand(2, 5, 0), cand(3, 14, 0), cand(4, 40, 0)};
+    Check(PackChain(pack, 0).size() == 3, "the pack is the chain of units within the assistance radius");
+    Check(PackChain(pack, 9).empty(), "no target, no pack");
+
+    // a patrol is the target and passes a group of three that stands 12 yd apart from the end of its way
+    {
+        auto passer = [&](uint64_t id, Pt at, std::vector<WpNode> next)
+        {
+            Cand u = cand(id, at.x, at.y);
+            u.formation = 7;
+            u.atShot = ShotPlaces(at, next);
+            return u;
+        };
+        std::vector<Cand> const still = {cand(11, 0, 0), cand(12, 4, 0), cand(13, 13, 0)};
+        auto with = [&](Cand const& t, Cand const& follower)
+        {
+            std::vector<Cand> all{t, follower};
+            all.insert(all.end(), still.begin(), still.end());
+            return all;
+        };
+        WpNode const end{{0, -13, 0}, 2000, 2.5f}, back{{0, 30, 0}, 0, 2.5f};
+        Pt const far{0, -45, 0};
+        // beside the group now, at the end of its way when the shot lands
+        std::vector<Cand> in = with(passer(1, {0, -8.5f, 0}, {end, back}), passer(2, {1, -8.5f, 0}, {end, back}));
+        Check(PackChain(in, 0).size() == 2, "a group the patrol passes is no part of its pack");
+        Check(CountJoiners(in, 0, far, pol, clear).Joiners() == 0, "and does not join where the patrol is alone when the shot lands");
+        // at the end of its way now, beside the group when the shot lands
+        std::vector<Cand> out = with(passer(1, {0, -13, 0}, {back}), passer(2, {1, -13, 0}, {back}));
+        Count const p = CountJoiners(out, 0, far, pol, clear);
+        Check(p.pack == 2 && p.patrol == 3 && p.Static() == 0, "it joins, with the units its own call takes, when the patrol is beside it then");
+        Facts pf;
+        pf.covered = true;
+        pf.count = p;
+        Check(Decide(pf, pol).verdict == Verdict::Wait, "the pull waits for the patrol to walk on");
+        pf.waitedMs = pol.waitMaxMs;
+        Check(Decide(pf, pol).verdict == Verdict::PullAnyway, "for a time");
+        Check(CountJoiners(out, 0, far, pol, blind).Joiners() == 0, "not without sight");
+        // a patrol that walks out of the pull range before the shot lands
+        Pt const stand{0, -42, 0};
+        Cand const away = passer(1, {0, -13, 0}, {{{0, 30, 0}, 0, 4.0f}}), comes = passer(1, {0, -13, 0}, {{{0, -40, 0}, 0, 4.0f}});
+        Check(LeavesReach(away, stand, 32), "29 yd away and walking off at 4 yd/s: out of reach when the shot lands");
+        Check(!LeavesReach(away, stand, 46), "not with a longer reach");
+        Check(!LeavesReach(comes, stand, 32) && !LeavesReach(cand(1, 0, 30), stand, 32), "not when it comes nearer, not a target that stands");
+        Facts lf;
+        lf.covered = lf.targetLeaves = true;
+        Check(Decide(lf, pol).verdict == Verdict::Wait && Decide(lf, pol).why == Why::Leaving, "the pull waits, with no joiner too");
+        lf.waitedMs = pol.waitMaxMs;
+        Check(Decide(lf, pol).verdict == Verdict::PullAnyway, "for as long as it waits for any patrol");
+        lf.waitedMs = 0;
+        lf.memberFights = true;
+        Check(Decide(lf, pol).why == Why::MemberFight, "a fight in the party ends the wait");
+        // a target that stands still is taken with its neighbours as before
+        out[0].atShot.clear();
+        Check(PackChain({cand(1, 0, -8), cand(11, 0, 0), cand(12, 4, 0)}, 0).size() == 3, "a target that stands: the chain as before");
+    }
+
+    // nothing else around
+    Count c = CountJoiners({cand(1, 0, 0), cand(2, 5, 0)}, 0, spot, pol, clear);
+    Check(c.pack == 2 && c.Joiners() == 0, "a lone pack brings nothing");
+
+    // a unit whose detection range reaches the spot, with and without sight, and with the slack
+    c = CountJoiners({cand(1, 0, 0), cand(2, 40, -25, 20)}, 0, spot, pol, clear);
+    Check(c.aggro == 0, "40 yd from the spot, detection range 20: out of reach");
+    c = CountJoiners({cand(1, 0, 0), cand(2, 22, -25, 20)}, 0, spot, pol, clear);
+    Check(c.aggro == 1 && c.ids.size() == 1 && c.ids[0] == 2, "22 yd from the spot, 20 yd and the 3 yd slack: it joins");
+    c = CountJoiners({cand(1, 0, 0), cand(2, 22, -25, 20)}, 0, spot, pol, blind);
+    Check(c.Joiners() == 0, "without sight of the spot it does not");
+    c = CountJoiners({cand(1, 0, 0), cand(2, 27, -25, 20)}, 0, spot, pol, clear);
+    Check(c.aggro == 0, "27 yd is past range and slack");
+
+    // the server's aggro rate is in the range given: a short range (14 yd = 20 * 0.7) reaches less
+    c = CountJoiners({cand(1, 0, 0), cand(2, 22, -25, 14)}, 0, spot, pol, clear);
+    Check(c.aggro == 0, "the range handed in is the one used");
+
+    // assist: within 10 yd of the pack, out of range of the spot; and a chain through a joiner
+    c = CountJoiners({cand(1, 0, 0), cand(2, 6, 6, 5)}, 0, {0, -60, 0}, pol, clear);
+    Check(c.pack == 2, "a unit within 10 yd is of the pack, not a joiner");
+    c = CountJoiners({cand(1, 0, 0), cand(2, 5, 0), cand(3, 8, -9, 5), cand(4, 15, -25, 5)}, 0, {0, 30, 0}, pol, clear);
+    Check(c.pack == 3 && c.Joiners() == 0, "a unit 17 yd from the chain, out of reach, brings nothing");
+    // a unit 9 yd from the chain's edge is the chain; a unit 13 yd from the chain is not an assist
+    std::vector<Cand> chainOnly = {cand(1, 0, 0), cand(2, 9.5f, 0), cand(3, 19, 0)};
+    Check(CountJoiners(chainOnly, 0, spot, pol, clear).pack == 3, "links of 9.5 yd chain");
+    // assist through a joiner: 2 is in reach of the spot, 3 stands 8 yd from 2 and out of reach of the spot
+    c = CountJoiners({cand(1, 0, 0), cand(2, 0, -48, 30), cand(3, 6, -55, 5)}, 0, spot, pol, clear);
+    Check(c.aggro == 1 && c.assist == 1, "a joiner calls a neighbour of its own");
+    c = CountJoiners({cand(1, 0, 0), cand(2, 0, -48, 30), cand(3, 6, -55, 5)}, 0, spot, pol,
+                     [](Pt const& a, Pt const& b) { return !(a.y < -50 || b.y < -50); });
+    Check(c.assist == 0, "a call needs sight");
+    // depth is bounded at 3 links
+    std::vector<Cand> line = {cand(1, 0, 0), cand(2, 0, -48, 30), cand(3, 0, -57, 1), cand(4, 0, -66, 1), cand(5, 0, -75, 1), cand(6, 0, -84, 1)};
+    c = CountJoiners(line, 0, spot, pol, clear);
+    Check(c.aggro == 1 && c.assist == 3, "the call goes three links on");
+
+    // a patrol whose way is known: where it is within the look-ahead (8 s) decides, not how far it could walk
+    auto walker = [&](uint64_t id, Pt from, std::vector<WpNode> next, float aggro = 20.0f)
+    {
+        Cand u = cand(id, from.x, from.y, aggro, true, 2.5f);
+        u.path = PatrolTrack(from, next, kPatrolLookMs);
+        u.pathKnown = true;
+        return u;
+    };
+    // it comes towards the spot: 40 yd off at 2.5 yd/s, 20 yd in 8 s, ends 20 yd from the spot
+    c = CountJoiners({cand(1, 0, 0), walker(2, {40, -25, 0}, {WpNode{{0, -25, 0}, 0, 2.5f}})}, 0, spot, pol, clear);
+    Check(c.patrol == 1 && c.aggro == 0, "a patrol that walks to the spot is in its range within 8 s");
+    // the same unit walking away does not come within it
+    c = CountJoiners({cand(1, 0, 0), walker(2, {40, -25, 0}, {WpNode{{90, -25, 0}, 0, 2.5f}})}, 0, spot, pol, clear);
+    Check(c.Joiners() == 0, "a patrol that walks away from the spot is no joiner");
+    c = CountJoiners({cand(1, 0, 0), walker(2, {60, -25, 0}, {WpNode{{0, -25, 0}, 0, 2.5f}})}, 0, spot, pol, clear);
+    Check(c.Joiners() == 0, "one that is too far to arrive within 8 s is not");
+    // its way is a corner: it turns before it comes near
+    c = CountJoiners({cand(1, 0, 0), walker(2, {40, -25, 0}, {WpNode{{40, -85, 0}, 0, 2.5f}, WpNode{{0, -85, 0}, 0, 2.5f}})}, 0,
+                     spot, pol, clear);
+    Check(c.Joiners() == 0, "a way that bends away within the look-ahead");
+    // a delay at a node holds it there
+    c = CountJoiners({cand(1, 0, 0), walker(2, {40, -25, 0}, {WpNode{{30, -25, 0}, 20000, 2.5f}, WpNode{{0, -25, 0}, 0, 2.5f}})}, 0,
+                     spot, pol, clear);
+    Check(c.Joiners() == 0, "it waits at a node for longer than the look-ahead");
+    // near the pack: passes within 10 yd of a unit of it
+    c = CountJoiners({cand(1, 0, 0), walker(2, {0, 28, 0}, {WpNode{{0, 5, 0}, 0, 2.5f}}, 5)}, 0, {0, -60, 0}, pol, clear);
+    Check(c.patrol == 1, "a patrol that comes within 10 yd of the pack calls itself in");
+    c = CountJoiners({cand(1, 0, 0), walker(2, {0, 28, 0}, {WpNode{{0, 5, 0}, 0, 2.5f}}, 5)}, 0, {0, -60, 0}, pol, blind);
+    Check(c.patrol == 0, "... with sight of it only");
+    // a path that is not known: only near the pack within its walk, with sight
+    {
+        Cand u = cand(2, 0, 28, 5, true, 2.5f);
+        c = CountJoiners({cand(1, 0, 0), u}, 0, {0, -60, 0}, pol, clear);
+        Check(c.patrol == 1, "no way known: within 10 yd and its walk of the pack, in sight");
+        c = CountJoiners({cand(1, 0, 0), u}, 0, {0, -60, 0}, pol, blind);
+        Check(c.patrol == 0, "no way known and no sight of the pack");
+        u.pos = {40, -25, 0};
+        c = CountJoiners({cand(1, 0, 0), u}, 0, spot, pol, clear);
+        Check(c.patrol == 0, "no way known: far from the pack it is not guessed at");
+    }
+    {
+        // a patrol that stands where it is (path of one point) is looked at where it stands
+        Cand u = walker(2, {22, -25, 0}, {});
+        Check(CountJoiners({cand(1, 0, 0), u}, 0, spot, pol, clear).patrol == 1, "a patrol in range now counts");
+        Check(CountJoiners({cand(1, 0, 0), u}, 0, spot, pol, blind).patrol == 0, "not without sight");
+    }
+    // PatrolTrack: the points of a way
+    {
+        std::vector<Pt> t = PatrolTrack({0, 0, 0}, {WpNode{{10, 0, 0}, 1000, 2.0f}, WpNode{{10, 10, 0}, 0, 2.0f}}, 8000);
+        Check(t.size() == 3 && std::fabs(t[1].x - 10) < 0.01f && t[2].y > 3.9f && t[2].y < 4.1f,
+              "5 s to the first node, 1 s of delay there, 2 s up the second leg: 4 yd");
+        Check(PatrolTrack({0, 0, 0}, {WpNode{{10, 0, 0}, 0, 0.0f}}, 8000).size() == 1, "a leg with no speed is not walked");
+        t = PatrolTrack({0, 0, 0}, {WpNode{{100, 0, 0}, 0, 2.0f}}, 8000);
+        Check(t.size() == 2 && std::fabs(t[1].x - 16) < 0.01f, "the point it is at when the time is up");
+    }
+
+    // what the core asks of a creature to join (Creature::CanStartAttack, CanAssistTo)
+    {
+        Cand a = cand(2, 22, -25, 20);
+        a.aggressive = false;
+        Check(CountJoiners({cand(1, 0, 0), a}, 0, spot, pol, clear).Joiners() == 0, "a neutral or passive unit does not aggro");
+        a = cand(2, 20, -25, 20);
+        a.zReachYd = 3.5f;
+        a.pos.z = 8;
+        Check(CountJoiners({cand(1, 0, 0), a}, 0, spot, pol, clear).aggro == 0, "8 yd above the spot, 3.5 yd of reach: no aggro");
+        a.zReachYd = 1e9f;
+        Check(CountJoiners({cand(1, 0, 0), a}, 0, spot, pol, clear).aggro == 1, "a flier has no height limit");
+        a = cand(2, 22, -25, 20);
+        a.held = true;
+        Check(CountJoiners({cand(1, 0, 0), a}, 0, spot, pol, clear).Joiners() == 0, "a unit that is held takes no part");
+        // assist: the same faction and one that answers
+        Cand p1 = cand(1, 0, 0), n1 = cand(2, 0, -8, 5);
+        p1.faction = 7;
+        n1.faction = 7;
+        Check(CountJoiners({p1, n1}, 0, {0, 60, 0}, pol, clear).pack == 2, "the same faction within 10 yd is of the pack");
+        n1.faction = 9;
+        c = CountJoiners({p1, n1}, 0, {0, 60, 0}, pol, clear);
+        Check(c.pack == 1 && c.Joiners() == 0, "another faction does not answer a call: not the pack, no joiner");
+        n1.faction = 7;
+        n1.answers = false;
+        c = CountJoiners({p1, n1}, 0, {0, 60, 0}, pol, clear);
+        Check(c.pack == 1 && c.Joiners() == 0, "one that does not answer calls");
+        // the caller that does not call (the core's DONT_CALL_ASSISTANCE) brings nobody
+        Cand t1 = cand(1, 0, 0), far = cand(2, 0, -48, 30), tail = cand(3, 6, -55, 5);
+        far.calls = false;
+        c = CountJoiners({t1, far, tail}, 0, spot, pol, clear);
+        Check(c.aggro == 1 && c.assist == 0, "a joiner that does not call for help brings nobody");
+        // the row's own units are the pack, wherever they stand, and never joiners
+        Cand own = cand(2, 40, -25, 20);
+        own.inPack = true;
+        c = CountJoiners({cand(1, 0, 0), own}, 0, spot, pol, clear);
+        Check(c.pack == 2 && c.Joiners() == 0, "a unit of the row is of the pack, not a joiner");
+        Cand own2 = cand(2, 22, -25, 20);
+        own2.inPack = true;
+        c = CountJoiners({cand(1, 0, 0), own2}, 0, spot, pol, clear);
+        Check(c.aggro == 0 && c.pack == 2, "also when it stands in reach of the spot");
+    }
+
+    // bounded: no more creatures than the limit are looked at, no more ids than named
+    std::vector<Cand> crowd = {cand(1, 0, 0)};
+    for (int i = 0; i < 200; ++i)
+        crowd.push_back(cand(uint64_t(100 + i), 5, -25 + float(i % 3), 20));
+    c = CountJoiners(crowd, 0, spot, pol, clear);
+    Check(c.pack + c.Joiners() <= kMaxCands && c.ids.size() == kMaxIds, "the creatures looked at and the joiners named are bounded");
+
+    // the decision
+    auto facts = [](uint32_t pack, uint32_t aggro, uint32_t assist, uint32_t patrol)
+    {
+        Facts f;
+        f.covered = true;
+        f.count.pack = pack;
+        f.count.aggro = aggro;
+        f.count.assist = assist;
+        f.count.patrol = patrol;
+        f.backAllowed = true;
+        f.spotFound = true;
+        return f;
+    };
+    Decision d = Decide(Facts(), pol);
+    Check(d.verdict == Verdict::Pull && d.why == Why::Off, "not covered: the order as before");
+    d = Decide(facts(3, 0, 0, 0), pol);
+    Check(d.verdict == Verdict::Pull && d.why == Why::Clear, "nothing would join");
+    d = Decide(facts(3, 1, 0, 0), pol);
+    Check(d.verdict == Verdict::Pull && d.why == Why::Small, "3 and 1 is within 4");
+    d = Decide(facts(5, 1, 0, 0), pol);
+    Check(d.verdict == Verdict::Pull && d.why == Why::Large, "a pack that is above the limit alone is pulled as before");
+    d = Decide(facts(3, 2, 0, 0), pol);
+    Check(d.verdict == Verdict::Back && d.why == Why::Static, "3 and 2 is above 4: another spot");
+    Facts f = facts(3, 2, 0, 0);
+    f.spotFound = false;
+    d = Decide(f, pol);
+    Check(d.verdict == Verdict::PullAnyway && d.why == Why::NoSpot, "no spot found: the order, and the record says why");
+    f = facts(3, 2, 0, 0);
+    f.backAllowed = false;
+    d = Decide(f, pol);
+    Check(d.verdict == Verdict::PullAnyway && d.why == Why::NoSpot, "a place where the leader is not moved: the order");
+    f = facts(3, 2, 0, 0);
+    f.movesDone = 1;
+    d = Decide(f, pol);
+    Check(d.verdict == Verdict::PullAnyway && d.why == Why::NoSpot, "one move per row and round");
+    d = Decide(facts(3, 0, 0, 2), pol);
+    Check(d.verdict == Verdict::Wait && d.why == Why::Patrol, "a patrol alone: wait");
+    f = facts(3, 0, 0, 2);
+    f.waitedMs = pol.waitMaxMs;
+    d = Decide(f, pol);
+    Check(d.verdict == Verdict::PullAnyway && d.why == Why::WaitBound, "the wait is bounded");
+    f = facts(3, 0, 0, 2);
+    f.spentMs = pol.budgetMs;
+    d = Decide(f, pol);
+    Check(d.verdict == Verdict::PullAnyway && d.why == Why::Budget, "the whole decision is bounded");
+    f = facts(3, 2, 0, 0);
+    f.spentMs = pol.budgetMs;
+    d = Decide(f, pol);
+    Check(d.verdict == Verdict::PullAnyway && d.why == Why::Budget, "also before a spot is looked for");
+    // a static joiner that is within the limit and a patrol that is not: wait for the patrol, no move
+    d = Decide(facts(2, 1, 0, 2), pol);
+    Check(d.verdict == Verdict::Wait, "the static joiners are within the limit, the patrol is what makes it too many");
+    // the party's own affairs end the decision at once
+    f = facts(3, 2, 0, 0);
+    f.playerAhead = true;
+    d = Decide(f, pol);
+    Check(d.verdict == Verdict::PullAnyway && d.why == Why::PlayerAhead, "a real player ahead");
+    f = facts(3, 0, 0, 2);
+    f.memberFights = true;
+    d = Decide(f, pol);
+    Check(d.verdict == Verdict::PullAnyway && d.why == Why::MemberFight, "a member fights while waiting");
+    f = facts(3, 2, 0, 0);
+    f.leaderInCombat = true;
+    d = Decide(f, pol);
+    Check(d.verdict == Verdict::PullAnyway && d.why == Why::LeaderFight, "the leader is in combat");
+    Check(PlayerAhead(true, 50, 10) && PlayerAhead(false, 10, 20) && !PlayerAhead(false, 18, 20) && !PlayerAhead(false, 25, 20),
+          "a real player is ahead when in combat or more than 3 yd nearer the target");
+    Check(Covers(kHeroic, true) && !Covers(kHeroic, false) && Covers(kAll, false) && !Covers(kOff, true), "the switch");
+
+    // the walk to another spot ends at the spot or after its bound
+    Check(BackEnded(2.0f, 100) && !BackEnded(10.0f, 100) && BackEnded(10.0f, kBackWalkMaxMs), "the walk to a spot is bounded");
+    Check(FactsDue(kFactsEveryMs) && !FactsDue(kFactsEveryMs - 1), "the facts are read once a second at most");
+
+    // the clock starts at the first wait or walk, not at the first pass
+    {
+        Clock k;
+        Tick(k, 1000, false);
+        Tick(k, 9000, false);
+        Check(!k.Started() && k.waitedMs == 0, "passes that neither wait nor walk start no clock");
+        Start(k, 11000);
+        Check(k.Started() && k.startedMs == 11000, "the clock starts at the first wait");
+        Start(k, 12000);
+        Check(k.startedMs == 11000, "and only once");
+        Tick(k, 13000, true);
+        Tick(k, 15000, false);
+        Check(k.waitedMs == 2000, "the wait grows while the verdict was a wait");
+    }
+
+    // another spot to pull from: out of everybody's reach with the slack, the pack included, never nearer to the pack
+    {
+        // the pack at the origin, reach 20 yd, slack 3: the band is 20..23 yd
+        std::vector<Cand> cs = {cand(1, 0, 0), cand(2, 5, 0)};
+        std::vector<std::size_t> const ch = PackChain(cs, 0);
+        Pt const me{0, -30, 0};
+        Check(SpotClear(cs, ch, {0, -40, 0}, me, pol), "10 yd further from the pack than the leader: clear");
+        Check(!SpotClear(cs, ch, {0, -22, 0}, me, pol), "a spot nearer to the pack than the leader stands now");
+        Check(!SpotClear(cs, ch, {12, -18, 0}, me, pol), "inside the pack's detection range");
+        Check(SpotClear(cs, ch, {-8, -30, 0}, me, pol), "a spot to the side, no nearer to the pack");
+        // the slack: a spot 22 yd from the pack's edge unit, when the leader stands at 31 yd
+        Check(!SpotClear(cs, ch, {0, -22.5f, 0}, {0, -31, 0}, pol), "in the slack band and nearer than the leader: refused");
+        // a leader that already stands in the slack band may walk out of it
+        Check(SpotClear(cs, ch, {0, -30, 0}, {0, -21.5f, 0}, pol), "a leader in the band may walk away from the pack");
+        // the way: a straight walk that cuts through the pack's reach
+        Check(WalkClear(cs, {{0, -40, 0}, {0, -60, 0}}, pol), "a walk away");
+        Check(!WalkClear(cs, {{-30, -15, 0}, {30, -15, 0}}, pol), "a walk across the reach of the pack");
+        Check(WalkClear(cs, {{0, -21.5f, 0}, {0, -40, 0}}, pol), "a walk that starts in the band and leaves it");
+        Check(!WalkClear(cs, {{0, -30, 0}, {0, -21.5f, 0}}, pol), "a walk into the band is refused");
+        // the others: a stranger's reach with the slack
+        std::vector<Cand> cs2 = {cand(1, 0, 0), cand(9, 40, -30, 10)};
+        Check(!WalkClear(cs2, {{0, -30, 0}, {40, -30, 0}}, pol), "a walk through a stranger's reach");
+        cs2[1].aggressive = false;
+        Check(WalkClear(cs2, {{0, -30, 0}, {40, -30, 0}}, pol), "one that would not attack is no obstacle");
+        cs2[1].aggressive = true;
+        cs2[1].held = true;
+        Check(WalkClear(cs2, {{0, -30, 0}, {40, -30, 0}}, pol), "nor one that is held");
+        cs2[1].held = false;
+        cs2[1].zReachYd = 3.5f;
+        cs2[1].pos.z = 9;
+        Check(WalkClear(cs2, {{0, -30, 0}, {40, -30, 0}}, pol), "nor one that is 9 yd above the way");
+        // the order of spots: the one on the party's side first
+        Check(SpotCost(10, 5) < SpotCost(8, 20) && SpotCost(8, 20) < SpotCost(12, 30), "the side the party stands on is preferred");
+    }
+
+    // property: whatever the facts, passes with growing clocks end in a pull or an order within the budget
+    for (uint32_t pack = 1; pack <= 4; ++pack)
+        for (uint32_t st = 0; st <= 4; ++st)
+            for (uint32_t pa = 0; pa <= 3; ++pa)
+            {
+                Clock clock;
+                Verdict last = Verdict::Pull;
+                uint32_t now = 1000, moves = 0;
+                bool ended = false;
+                for (int pass = 0; pass < 100 && !ended; ++pass)
+                {
+                    Tick(clock, now, last == Verdict::Wait);
+                    Facts g = facts(pack, st, 0, pa);
+                    g.movesDone = moves;
+                    g.waitedMs = clock.waitedMs;
+                    g.spentMs = clock.Started() ? now - clock.startedMs : 0;
+                    Decision e = Decide(g, pol);
+                    if (e.verdict == Verdict::Wait || e.verdict == Verdict::Back)
+                        Start(clock, now);
+                    if (e.verdict == Verdict::Back)
+                        ++moves;
+                    last = e.verdict;
+                    ended = e.verdict == Verdict::Pull || e.verdict == Verdict::PullAnyway;
+                    now += 2000;
+                }
+                Check(ended, "every decision ends");
+                Check(!clock.Started() || now - clock.startedMs <= pol.budgetMs + 4000, "and within the budget");
+            }
+}
+
 void TestExtraPack()
 {
     using namespace DungeonExtraPack;
@@ -8384,8 +13417,2081 @@ void TestExtraPack()
           "names");
 }
 
+void TestPullTelemetry()
+{
+    using namespace DungeonLeadKernel;
+    // who broke a hold
+    Check(HoldBrokenByDamage(true, true, true, 0) && HoldBrokenByDamage(true, true, true, kHoldBreakDamageMs),
+          "hold break: the removal inside the damage's call is the damage's");
+    Check(!HoldBrokenByDamage(false, true, true, 0), "hold break: an expiry or a dispel names nobody");
+    Check(!HoldBrokenByDamage(true, false, true, 0), "hold break: a hold that damage does not break names nobody");
+    Check(!HoldBrokenByDamage(true, true, false, 0), "hold break: the damage of another unit is not the break");
+    Check(!HoldBrokenByDamage(true, true, true, kHoldBreakDamageMs + 1), "hold break: an old hit is not the break");
+    Check(HitSpellKnown(true, true, 0) && !HitSpellKnown(true, false, 0) && !HitSpellKnown(false, true, 0) &&
+              !HitSpellKnown(true, true, kHoldBreakSpellMs + 1),
+          "hold break: the spell is the one calculated just before for the same pair");
+    // the pull id: a decision opens a pull, its order takes the same one, the fight takes it once
+    PullIdBook book;
+    Check(book.Fight(1000) == 0, "pull id: a fight no pull record precedes has none");
+    uint32_t const decided = book.Decide(1000);
+    Check(decided == 1, "pull id: the first decision is pull 1");
+    Check(book.Order(5000) == decided, "pull id: the order takes the id of the decision before it");
+    Check(book.Fight(9000) == decided, "pull id: the fight takes the id");
+    Check(book.Fight(9100) == 0, "pull id: ... once");
+    Check(book.Order(20000) == 2, "pull id: an order with no decision before it is a pull of its own");
+    Check(book.Order(25000) == 3, "pull id: a second order (a retry) is another pull");
+    Check(book.Fight(25000 + kPullIdFightMs + 1) == 0, "pull id: a fight long after the last record is not that pull's");
+    book.Decide(30000);
+    Check(book.Order(30000 + kPullIdOrderMs + 1) == 5, "pull id: a decision long before the order is not the order's");
+    book.Decide(40000);
+    Check(book.Decide(41000) == 7, "pull id: a new decision replaces one never ordered");
+    Check(book.Fight(42000) == 7, "pull id: ... and the fight takes the newer");
+    book.Decide(0xFFFFFF00u);
+    Check(book.Order(0x100u) == 8, "pull id: the clock wrapping does not end it");
+    // the opener wait
+    OpenerWait wait;
+    Check(wait.WaitedMs(5000) == 0, "opener wait: none seen, none told");
+    wait.Note(false, 1000);
+    Check(!wait.seen, "opener wait: a pass without one starts nothing");
+    wait.Note(true, 2000);
+    wait.Note(true, 4000);
+    Check(wait.seen && wait.WaitedMs(8000) == 6000, "opener wait: from the first pass that saw it");
+    wait.Clear();
+    Check(!wait.seen && wait.WaitedMs(9000) == 0, "opener wait: cleared");
+}
+
+void TestJumpStep()
+{
+    // the token
+    StandNote n = ParseDropNote("authored jump; drop=530/553/288.5");
+    Check(n.kind == StandNoteKind::Spot && n.x == 530.0f && n.y == 553.0f && n.z == 288.5f, "drop=530/553/288.5 -> the landing");
+    Check(ParseDropNote("stand=1/2/3").kind == StandNoteKind::None, "a stand token is no drop token");
+    Check(ParseStandNote("drop=1/2/3").kind == StandNoteKind::None, "a drop token is no stand spot");
+    Check(ParseDropNote("drop=1/2").kind == StandNoteKind::Malformed, "two numbers -> malformed");
+    Check(ParseDropNote("redrop=1/2/3").kind == StandNoteKind::None, "a word ending in drop= is no token");
+    // placement
+    Check(CheckDropPlacement(525, 553, 645.6f, 530, 553, 288.5f) == DropPlacement::Ok, "the Azjol-Nerub jump is a placement");
+    Check(CheckDropPlacement(525, 553, 300.f, 530, 553, 288.5f) == DropPlacement::TooShort, "a fall of a dozen yards is the staged drop's");
+    Check(CheckDropPlacement(525, 553, 645.6f, 580, 553, 288.5f) == DropPlacement::TooWide, "a landing far off the take-off");
+    Check(CheckDropPlacement(525, 553, 645.6f, 530, 553, 1e6f) == DropPlacement::OutOfWorld, "outside the world");
+    // below the drop
+    Check(BelowDrop(288.5f, 288.5f) && BelowDrop(320.f, 288.5f) && !BelowDrop(400.f, 288.5f), "below the drop: within 40 yd of the landing");
+    Check(JumpLanded(288.5f, 288.5f) && JumpLanded(280.f, 288.5f) && !JumpLanded(300.f, 288.5f) && !JumpLanded(250.f, 288.5f),
+          "landed: at the surface or a little under it");
+    Check(PlayerHasJumped(500.f, 5.f, 645.6f) && !PlayerHasJumped(640.f, 5.f, 645.6f) && !PlayerHasJumped(500.f, 200.f, 645.6f),
+          "a player has jumped when well under the take-off and near it");
+    Check(AtJumpEdge(3.f, 1.f) && !AtJumpEdge(12.f, 0.f) && !AtJumpEdge(3.f, 20.f), "at the edge");
+    Check(MemberStaysBelow(290.f, 645.f, 288.5f) && !MemberStaysBelow(290.f, 290.f, 288.5f) && !MemberStaysBelow(645.f, 645.f, 288.5f),
+          "a member below stays while the leader is above");
+    Check(RunBackNeedsJump(645.f, 290.f, 288.5f) && !RunBackNeedsJump(645.f, 645.f, 288.5f) && !RunBackNeedsJump(290.f, 290.f, 288.5f),
+          "a run back above a leader below takes the jump");
+    // the gather
+    JumpGatherFacts g;
+    Check(DecideJumpGather(g) == JumpGather::Go, "everyone here, healed, quiet: go");
+    g.anyInCombat = true;
+    Check(DecideJumpGather(g) == JumpGather::Wait, "a fight: wait");
+    g.msGathering = kJumpGatherMaxMs + 1;
+    Check(DecideJumpGather(g) == JumpGather::Wait, "a fight is waited out whatever the clock says");
+    g.anyInCombat = false;
+    g.msGathering = 0;
+    g.minHealthPct = 60;
+    Check(DecideJumpGather(g) == JumpGather::Wait, "not healed: wait");
+    g.minHealthPct = 100;
+    g.botsNotAtEdge = 1;
+    Check(DecideJumpGather(g) == JumpGather::Wait, "a bot not at the edge: wait");
+    g.botsNotAtEdge = 0;
+    g.deadAbove = 1;
+    Check(DecideJumpGather(g) == JumpGather::Wait, "someone dead above: wait for the run back");
+    g.deadAbove = 0;
+    g.playersAway = 1;
+    Check(DecideJumpGather(g) == JumpGather::Wait, "a real player away from the edge: nobody is left behind");
+    g.msGathering = kJumpGatherMaxMs;
+    Check(DecideJumpGather(g) == JumpGather::GoTimeout, "the wait is bounded");
+    g.msGathering = 0;
+    g.playerJumped = true;
+    g.botsNotAtEdge = 2;
+    g.minHealthPct = 30;
+    Check(DecideJumpGather(g) == JumpGather::Wait, "the player went first: the bots come to the edge first");
+    g.msGathering = kJumpTurnMaxMs;
+    Check(DecideJumpGather(g) == JumpGather::GoPlayerJumped, "...for a turn's wait, then they follow, hurt or not");
+    g.msGathering = 0;
+    g.botsNotAtEdge = 0;
+    Check(DecideJumpGather(g) == JumpGather::GoPlayerJumped, "at the edge they follow at once");
+    g.anyInCombat = true;
+    Check(DecideJumpGather(g) == JumpGather::Wait, "a fight is waited out even then");
+    g.anyInCombat = false;
+    g = JumpGatherFacts();
+    g.leaderAtEdge = false;
+    Check(DecideJumpGather(g) == JumpGather::Wait, "the leader away from the edge: nothing starts");
+    g.playerJumped = true;
+    g.msGathering = kJumpGatherMaxMs;
+    Check(DecideJumpGather(g) == JumpGather::Wait, "...not for a player who went first, not after the wait either");
+    // who is left out of the party's facts: a living member below while the leader is above - a bot or a real player
+    Check(MemberLeftOut(true, true, 290.f, 645.f, 288.5f), "a living member below the drop, the leader above: left out");
+    Check(!MemberLeftOut(false, true, 290.f, 645.f, 288.5f) && !MemberLeftOut(true, false, 290.f, 645.f, 288.5f),
+          "a dead member and one on another map are not");
+    Check(!MemberLeftOut(true, true, 645.f, 645.f, 288.5f) && !MemberLeftOut(true, true, 290.f, 290.f, 288.5f),
+          "nor one on the leader's side");
+    // the follow holds
+    Check(MemberHeldByJump(false, false, true, false) && MemberHeldByJump(false, false, false, true),
+          "a bot on the other side of the drop from the leader is held, whatever the order does");
+    Check(!MemberHeldByJump(false, true, false, false) && !MemberHeldByJump(false, false, true, true),
+          "same side, no order running: it follows");
+    Check(MemberHeldByJump(true, true, false, false) && MemberHeldByJump(true, false, true, true),
+          "the order runs: a bot at the edge waits its turn, and every bot once the leader is down");
+    Check(MemberHeldByJump(true, false, false, false, true) && !MemberHeldByJump(false, false, false, false, true),
+          "the leader in the air counts as gone for a bot that follows it - while the order runs");
+    // in the air: sent, within the flight's bound and margin, not yet on the landing - the one condition every stop,
+    // clear and hold looks at (DungeonLead::JumpAirborne, DungeonLead::MidJump)
+    Check(JumpAirborne(true, 0, 645.f, 288.5f) && JumpAirborne(true, 12000, 450.f, 288.5f),
+          "sent and high above the landing: in the air");
+    Check(!JumpAirborne(false, 3000, 600.f, 288.5f), "never sent: not in the air");
+    Check(!JumpAirborne(true, 5000, 289.f, 288.5f) && !JumpAirborne(true, 5000, 280.f, 288.5f),
+          "on the landing (or sunk in the deep water): landed, an ordinary bot again");
+    Check(JumpAirborne(true, kJumpFlightMaxMs, 400.f, 288.5f) && !JumpAirborne(true, kJumpFlightMaxMs + kJumpFlightMarginMs, 400.f, 288.5f),
+          "the flight's bound plus its margin ends it, landed or not");
+    Check(!HoldStopsLeader(true, false, true, JumpAirborne(true, 4000, 500.f, 288.5f)) &&
+              HoldStopsLeader(true, false, true, JumpAirborne(false, 0, 645.f, 288.5f)),
+          "the hold stops a walking leader - not one in its jump");
+    // nothing new starts while paused, held for the player, or with the player gone
+    Check(!JumpStartHeld(false, false, false), "a bot-only session (no player hold, no master) is never held");
+    Check(JumpStartHeld(true, false, false) && JumpStartHeld(false, true, false) && JumpStartHeld(false, false, true),
+          "paused, on the player hold, or the master gone: held");
+    Check(!JumpStartHeld(false, true, true, true) && !JumpStartHeld(false, false, true, true),
+          "a master who lies dead below the drop is not waited for: the way to him is the jump");
+    Check(JumpStartHeld(true, true, true, true) && JumpStartHeld(true, false, false, false, true),
+          "...but a pause is always obeyed, whatever else lets the party go");
+    Check(!JumpStartHeld(false, true, true, false, true) && !JumpStartHeld(false, false, true, false, true) &&
+              JumpStartHeld(false, false, true, false, false),
+          "the leader goes to a bot below that fights although the master is dead or offline - not otherwise");
+    Check(!JumpStartHeld(false, true, true, false, false, true) && !JumpStartHeld(false, false, true, false, false, true),
+          "the leader is down or in the air: the bots above are not held for the player any more");
+    Check(JumpStartHeld(true, true, true, false, false, true) && JumpStartHeld(false, false, true, false, false, false),
+          "...a pause still holds, and a leader still above does hold for the player");
+    // a member's flight as its gate keeps it: it ends at the landing, at the bound, and with the member's death
+    Check(JumpFlightLive(true, 3000, 500.f, 288.5f) && !JumpFlightLive(false, 3000, 500.f, 288.5f),
+          "in the air: the flight stands; dead: it ends");
+    Check(!JumpFlightLive(true, 3000, 290.f, 288.5f) && !JumpFlightLive(true, kJumpFlightMaxMs + kJumpFlightMarginMs, 500.f, 288.5f),
+          "on the landing or past the bound (also with nothing that ends it): it ends");
+    // the recovery during the jump sees the missing player and nothing it would move anybody for
+    Check(JumpRecoveryObserved(true, RecoveryReason::MasterUnavailable) == RecoveryReason::MasterUnavailable &&
+              JumpRecoveryObserved(true, RecoveryReason::MasterTooFar) == RecoveryReason::MasterTooFar,
+          "while the party jumps the player's absence is still observed");
+    Check(JumpRecoveryObserved(true, RecoveryReason::PartyFragmented) == RecoveryReason::None &&
+              JumpRecoveryObserved(true, RecoveryReason::MemberLost) == RecoveryReason::None &&
+              JumpRecoveryObserved(true, RecoveryReason::MemberDead) == RecoveryReason::None &&
+              JumpRecoveryObserved(true, RecoveryReason::PersistentWait) == RecoveryReason::None,
+          "...and nothing else, so that no straggler is walked or brought");
+    Check(JumpRecoveryObserved(false, RecoveryReason::PartyFragmented) == RecoveryReason::PartyFragmented,
+          "off the jump nothing changes");
+    {
+        JumpGatherFacts eat;
+        eat.anyEating = true;
+        eat.leaderAtEdge = true;
+        eat.msGathering = 1000;
+        Check(DecideJumpGather(eat) == JumpGather::Wait, "a member at his meal is waited for");
+        eat.msGathering = kJumpGatherMaxMs;
+        Check(DecideJumpGather(eat) == JumpGather::GoTimeout, "...for the 3 minutes");
+        eat.anyEating = false;
+        eat.msGathering = 1000;
+        Check(DecideJumpGather(eat) == JumpGather::Go, "...and no longer than he eats");
+    }
+    Check(JumpGatherClockRuns(true, false) && !JumpGatherClockRuns(false, false) && !JumpGatherClockRuns(true, true),
+          "the gather's clock runs at the edge when nothing holds it - not while held, not away from the edge");
+    Check(!MemberHeldByJump(true, false, false, false), "a bot on its way to the edge follows the leader there while the leader is up");
+    Check(ClearsFollowGenerator(true, false, true) && !ClearsFollowGenerator(true, true, true) &&
+              !ClearsFollowGenerator(false, false, true) && !ClearsFollowGenerator(true, false, false),
+          "a held bot loses the core's follow movement - never in flight, never when it has none");
+    Check(LeaderFollowBlocked(true, false, false, false) && LeaderFollowBlocked(true, false, true, false) &&
+              !LeaderFollowBlocked(false, false, false, false) && LeaderFollowBlocked(false, true, false, false) &&
+              !LeaderFollowBlocked(false, true, true, false),
+          "the leader's follow action: held by the jump (also in a fight), by the dead player's hold out of combat only");
+    Check(LeaderFollowBlocked(false, false, false, true) && !LeaderFollowBlocked(false, false, true, true),
+          "a leader that prepares a pull does not go back to its master, unless a fight runs");
+    Check(StatePreparesPull(LeadState::PrePull) && StatePreparesPull(LeadState::Pulling) && StatePreparesPull(LeadState::BossPrep) &&
+              !StatePreparesPull(LeadState::Travelling) && !StatePreparesPull(LeadState::WaitingReady) &&
+              !StatePreparesPull(LeadState::Recovery) && !StatePreparesPull(LeadState::Combat),
+          "only the states between the arrival and the fight prepare a pull");
+    Check(std::string(ToString(JumpGather::GoTimeout)) == "timeout" && std::string(ToString(JumpPhase::Jumping)) == "jumping" &&
+              std::string(ToString(DropPlacement::TooWide)) == "too_wide",
+          "names");
+    // the order: tank first, the leader last
+    int waiting = -2;
+    std::vector<JumpMember> m(4);
+    m[0].leader = true;
+    m[1].tank = true;
+    for (auto& x : m)
+        x.alive = x.atEdge = true;
+    Check(NextJumper(m, waiting) == 1 && waiting == -1, "the tank goes first");
+    m[1].sent = true;
+    Check(NextJumper(m, waiting) == 2, "then the others in order");
+    m[2].sent = true;
+    Check(NextJumper(m, waiting) == 3, "...");
+    m[3].sent = true;
+    Check(NextJumper(m, waiting) == 0, "the leader goes last");
+    m[0].sent = true;
+    Check(NextJumper(m, waiting) == -1 && waiting == -1, "all have gone");
+    // a tank that is the leader goes first
+    m.assign(3, JumpMember());
+    for (auto& x : m)
+        x.alive = x.atEdge = true;
+    m[2].leader = m[2].tank = true;
+    Check(NextJumper(m, waiting) == 2, "a leader that tanks is the first");
+    Check(NextJumper(m, waiting, true) == 0, "with a real player in the party the leader goes last: the others first");
+    m[0].sent = m[1].sent = true;
+    Check(NextJumper(m, waiting, true) == 2, "...and then it does");
+    Check(LeaderMayJump(false, 0) && !LeaderMayJump(true, 0) && !LeaderMayJump(true, kJumpMarkerMaxMs - 1) &&
+              LeaderMayJump(true, kJumpMarkerMaxMs),
+          "the leader marks the hole for a player who has not jumped, for a bounded time");
+    Check(kJumpFlightMaxMs >= 20000 && kJumpFlightMaxMs > 357.f / kJumpSpeedXY * 1000.f, "a flight at the core's spline speed fits in its bound");
+    // a member not at the edge holds the line; one dead or already below is passed over
+    m.assign(3, JumpMember());
+    for (auto& x : m)
+        x.alive = x.atEdge = true;
+    m[0].tank = true;
+    m[0].atEdge = false;
+    Check(NextJumper(m, waiting) == -1 && waiting == 0, "the tank is not at the edge yet: its turn is waited for");
+    m[0].alive = false;
+    Check(NextJumper(m, waiting) == 1, "a dead tank is passed over");
+    m[1].below = true;
+    Check(NextJumper(m, waiting) == 2, "a member already below is passed over");
+    // the turns
+    Check(!JumpTurnReady(1000, true), "the spacing comes first");
+    Check(JumpTurnReady(kJumpSpacingMs, true), "the last jumper is down");
+    Check(!JumpTurnReady(kJumpSpacingMs, false), "...not yet down");
+    Check(JumpTurnReady(kJumpFlightMaxMs, false), "the flight's bound");
+    Check(JumpStepFinished(JumpPhase::Done, true) && JumpStepFinished(JumpPhase::None, true) &&
+              !JumpStepFinished(JumpPhase::Jumping, true) && !JumpStepFinished(JumpPhase::Done, false),
+          "the step is finished once the leader is down and the order has run");
+}
+
+// A living bot of a session is teleported out of its dungeon: the instance reset and a teleport that
+// keeps coming are let through, anything else is cancelled once.
+void TestForcedExit()
+{
+    // the reset shows as a live dungeon map without its instance save
+    Check(InstanceWasReset(true, false), "a dungeon map whose save is gone was reset");
+    Check(!InstanceWasReset(true, true), "a dungeon map with its save was not");
+    Check(!InstanceWasReset(false, false), "a map that is no dungeon has no instance save to lose");
+
+    // an ordinary stray teleport out of the dungeon is cancelled
+    SessionTeleportFacts f;
+    Check(DecideSessionTeleport(f) == SessionTeleport::Cancel, "a first teleport out is cancelled");
+    f.cancelsInRow = kTeleportCancelLimit - 1;
+    Check(DecideSessionTeleport(f) == SessionTeleport::Cancel, "still cancelled one short of the limit");
+
+    // the core's reset is let through at once, whatever came before
+    f = SessionTeleportFacts();
+    f.instanceReset = true;
+    Check(DecideSessionTeleport(f) == SessionTeleport::AllowInstanceReset, "the reset's teleport is let through");
+    f.cancelsInRow = 3;
+    Check(DecideSessionTeleport(f) == SessionTeleport::AllowInstanceReset, "the reset wins over the count");
+
+    // a teleport that comes every tick is cancelled a few times, then let through - never for ever
+    uint32_t cancels = 0;
+    uint32_t attempts = 0;
+    SessionTeleport verdict = SessionTeleport::Cancel;
+    while (verdict == SessionTeleport::Cancel && attempts < 1000)
+    {
+        SessionTeleportFacts g;
+        g.cancelsInRow = CancelsInRow(cancels, 100);  // one attempt every 100 ms
+        verdict = DecideSessionTeleport(g);
+        ++attempts;
+        if (verdict == SessionTeleport::Cancel)
+            cancels = g.cancelsInRow + 1;
+    }
+    Check(verdict == SessionTeleport::AllowRepeated, "a teleport that keeps coming is let through");
+    Check(attempts == kTeleportCancelLimit + 1, "after exactly the limit of cancels");
+
+    // the row is broken by a pause: a teleport that comes now and then is cancelled each time
+    Check(CancelsInRow(4, kTeleportRepeatGapMs - 1) == 4, "within the gap the row goes on");
+    Check(CancelsInRow(4, kTeleportRepeatGapMs) == 0, "after the gap a new row starts");
+    Check(CancelsInRow(0, 0) == 0, "no cancels, no row");
+    SessionTeleportFacts slow;
+    slow.cancelsInRow = CancelsInRow(kTeleportCancelLimit * 3, 30000);
+    Check(DecideSessionTeleport(slow) == SessionTeleport::Cancel, "a teleport every half minute is cancelled every time");
+
+    // what is noted for the session: the first reason stands, the reset is not hidden by a repeat
+    Check(MergeForcedExit(ForcedExit::None, ForcedExit::TeleportRepeated) == ForcedExit::TeleportRepeated, "first note");
+    Check(MergeForcedExit(ForcedExit::InstanceReset, ForcedExit::TeleportRepeated) == ForcedExit::InstanceReset,
+          "a later repeat does not replace the reset");
+    Check(MergeForcedExit(ForcedExit::TeleportRepeated, ForcedExit::InstanceReset) == ForcedExit::InstanceReset,
+          "the reset replaces an earlier repeat");
+    Check(MergeForcedExit(ForcedExit::InstanceReset, ForcedExit::InstanceReset) == ForcedExit::InstanceReset,
+          "the same note twice is one");
+
+    // the close-out
+    Check(DecideForcedExit(ForcedExit::None, false) == ForcedExitStep::Nothing, "nothing noted, nothing done");
+    Check(DecideForcedExit(ForcedExit::None, true) == ForcedExitStep::Nothing, "nothing noted, whatever the result");
+    Check(DecideForcedExit(ForcedExit::InstanceReset, false) == ForcedExitStep::End, "noted: the run ends with it");
+    Check(DecideForcedExit(ForcedExit::TeleportRepeated, false) == ForcedExitStep::End, "noted repeat: the run ends");
+    Check(DecideForcedExit(ForcedExit::InstanceReset, true) == ForcedExitStep::Forget,
+          "a run with its result written keeps it; the note is dropped");
+
+    // one line for a real player's party, none for bots
+    Check(!ForcedExitSay(ForcedExit::InstanceReset, true).empty(), "a real player is told of the reset");
+    Check(!ForcedExitSay(ForcedExit::TeleportRepeated, true).empty(), "a real player is told of the repeated teleport");
+    Check(ForcedExitSay(ForcedExit::InstanceReset, false).empty(), "a party of bots is told nothing");
+    Check(ForcedExitSay(ForcedExit::None, true).empty(), "no reason, no line");
+    Check(ForcedExitSay(ForcedExit::InstanceReset, true).find('\n') == std::string::npos, "one line");
+}
+
+void TestGearBand()
+{
+    // level tiers: numbers and min/mid/max of the dungeon's finder range (Deadmines 15-25)
+    uint32_t bad = 99;
+    auto tiers = ParseLevelTiers("15,20,25", 15, 25, &bad);
+    Check(tiers == std::vector<uint32_t>({15, 20, 25}) && bad == 0, "tiers by number");
+    tiers = ParseLevelTiers("min mid,max", 15, 25, &bad);
+    Check(tiers == std::vector<uint32_t>({15, 20, 25}) && bad == 0, "tiers by min, mid and max");
+    tiers = ParseLevelTiers("14,20,26,x,20,mid,0", 15, 25, &bad);
+    Check(tiers == std::vector<uint32_t>({20}) && bad == 4, "a level outside the finder range is no tier; none twice");
+    Check(ParseLevelTiers("", 15, 25, &bad).empty() && bad == 0, "no tiers: the dungeon's target level as before");
+    Check(ParseLevelTiers("max,min", 16, 26).front() == 26, "the order of the list is kept");
+    tiers = ParseLevelTiers("17,20,25", 15, 25, &bad);
+    Check(tiers == std::vector<uint32_t>({17, 20, 25}) && bad == 0, "a lowest tier above the finder's lowest level is a tier");
+
+    // tier of a run: every party of the set meets every tier equally often, whatever the sizes
+    {
+        std::vector<uint32_t> const t3 = {15, 20, 25};
+        std::map<std::pair<uint32_t, uint32_t>, int> grid;  // (party index, tier)
+        for (uint32_t pass = 1; pass <= 12; ++pass)
+            ++grid[{(pass - 1) % 4, TierForRun(t3, 4, pass, 0)}];
+        bool even = grid.size() == 12;
+        for (auto const& g : grid)
+            even = even && g.second == 1;
+        Check(even, "a set of four over three tiers: each pair once in 12 passes");
+        std::map<std::pair<uint32_t, uint32_t>, int> two;
+        for (uint32_t pass = 1; pass <= 8; ++pass)
+            ++two[{(pass - 1) % 4, TierForRun({15, 25}, 4, pass, 0)}];
+        bool evenTwo = two.size() == 8;
+        for (auto const& g : two)
+            evenTwo = evenTwo && g.second == 1;
+        Check(evenTwo, "four parties over two tiers: no party is tied to one tier");
+        Check(TierForRun({}, 4, 3, 0) == 0, "no tiers, no tier");
+        Check(TierForRun(t3, 0, 1, 0) == 15 && TierForRun(t3, 1, 2, 0) == 20, "an empty set counts as one slot");
+        Check(TierForRun(t3, 1, 1, 2) == 25, "the dungeon's place shifts the tier");
+    }
+
+    // roles by the facts of the class AI
+    Check(BandRoleFor(1, 2, true, false) == BandRole::Tank && BandRoleFor(1, 0, false, false) == BandRole::Melee, "warrior roles");
+    Check(BandRoleFor(2, 0, false, true) == BandRole::Healer && BandRoleFor(2, 2, false, false) == BandRole::Melee &&
+              BandRoleFor(2, 1, true, false) == BandRole::Tank, "paladin roles");
+    Check(BandRoleFor(11, 1, true, false) == BandRole::Tank && BandRoleFor(11, 1, false, false) == BandRole::Melee &&
+              BandRoleFor(11, 0, false, false) == BandRole::Caster && BandRoleFor(11, 2, false, true) == BandRole::Healer,
+          "druid roles");
+    Check(BandRoleFor(5, 2, false, false) == BandRole::Caster && BandRoleFor(5, 1, false, true) == BandRole::Healer, "priest roles");
+    Check(BandRoleFor(7, 1, false, false) == BandRole::Melee && BandRoleFor(7, 0, false, false) == BandRole::Caster, "shaman roles");
+    Check(BandRoleFor(3, 0, false, false) == BandRole::Hunter && BandRoleFor(4, 0, false, false) == BandRole::Melee &&
+              BandRoleFor(8, 0, false, false) == BandRole::Caster, "hunter, rogue, mage roles");
+
+    // the band file and the outfit
+    std::string const file =
+        "# comment\n#tier\t20\t12\t26\t4\t5\n#tier\t15\t7\t21\t2\t3\n"
+        "class\trole\ttier\tslot\trank\tpick\titem\tname\tilvl\treq\tquality\tsource\tfrom\tscore\n"
+        "priest\thealer\t15\thead\t1\t1\t90\tA Cap\t15\t10\t2\tloot\tx\t2.0\n"
+        "priest\thealer\t20\thead\t1\t1\t100\tA Hood\t22\t18\t2\tloot\tx\t5.0\n"
+        "priest\thealer\t20\thead\t2\t0\t101\tAn Alternate\t22\t18\t2\tloot\tx\t4.0\n"
+        "priest\thealer\t20\tfinger\t1\t1\t110\tRing One\t20\t15\t2\tquest\tx\t3.0\n"
+        "priest\thealer\t20\tfinger\t2\t1\t111\tRing Two\t21\t16\t3\tquest\tx\t3.0\n"
+        "priest\thealer\t20\tfinger\t3\t1\t112\tRing Three\t21\t16\t3\tquest\tx\t3.0\n"
+        "priest\thealer\t20\tchest\t1\t1\t120\tToo High\t25\t21\t2\tcraft\tx\t9.0\n"
+        "priest\thealer\t20\tback\t1\t1\t130\tAn Epic\t30\t18\t4\tloot\tx\t9.0\n"
+        "warrior\ttank\t20\tmainhand\t1\t1\t200\tA Sword\t21\t17\t2\tloot\tx\t9.0\n"
+        "warrior\ttank\t20\toffhand\t1\t1\t201\tA Shield\t21\t17\t3\tloot\tx\t9.0\n"
+        "nobody\ttank\t20\toffhand\t1\t1\t201\tA Shield\t21\t17\t3\tloot\tx\t9.0\n"
+        "short line\n";
+    uint32_t badLines = 99;
+    GearBands const bands = ParseGearBands(file, &badLines);
+    Check(!bands.Empty() && badLines == 2, "a class that does not exist and a short line are counted, not read");
+    Check(bands.Tier(20) && bands.Tier(20)->ilvlLo == 12 && bands.Tier(20)->ilvlHi == 26 && bands.Tier(20)->maxBlue == 4 &&
+              bands.Tier(20)->minItems == 5 && bands.Tier(15) && !bands.Tier(25),
+          "the tier lines are read in any order");
+    Check(bands.items.at(20).count(101) == 1 && bands.items.at(20).count(200) == 1, "every item of the tier is known");
+    auto const outfit = OutfitFor(bands, 5, BandRole::Healer, 20, 20);
+    std::set<uint32_t> got;
+    std::map<uint32_t, int> slotOf;
+    for (OutfitPiece const& p : outfit)
+    {
+        got.insert(p.item);
+        slotOf[p.item] = p.slot;
+    }
+    Check(got == std::set<uint32_t>({100, 110, 111, 130 * 0 + 0}) || got == std::set<uint32_t>({100, 110, 111}),
+          "the outfit is the marked rows within the level: no alternate, no third ring, nothing above the level, no epic");
+    Check(slotOf[100] == 0 && slotOf[110] == 10 && slotOf[111] == 11, "the second ring goes in the second finger slot");
+    Check(OutfitFor(bands, 5, BandRole::Healer, 18, 18).empty() && OutfitFor(bands, 9, BandRole::Caster, 20, 20).empty(),
+          "no rows, no outfit");
+    Check(OutfitFor(bands, 5, BandRole::Healer, 20, 15).size() == 1, "a character below the required levels takes what it can");
+    Check(OutfitFor(bands, 1, BandRole::Tank, 20, 20).size() == 2, "a warrior tank has its weapon and its shield");
+
+    // the fit of a member
+    BandTier const band = *bands.Tier(20);
+    auto facts = [](uint32_t level, double avg, uint32_t items, uint32_t uncommon, uint32_t rare, uint32_t epic,
+                    uint32_t maxReq, int off = -1) {
+        FitFacts f;
+        f.level = level;
+        f.gear.items = items;
+        f.gear.avgItemLevel = avg;
+        f.gear.uncommon = uncommon;
+        f.gear.rare = rare;
+        f.gear.epic = epic;
+        f.gear.common = items - uncommon - rare - epic;
+        f.maxReqLevel = maxReq;
+        f.offBand = off;
+        return f;
+    };
+    Check(Fits(facts(20, 20.0, 10, 8, 2, 0, 20, 0), 20, &band), "a member at the tier, in the band: fits");
+    Check(FitReasons(facts(21, 20.0, 10, 8, 2, 0, 20), 20, &band) == std::vector<std::string>({"level"}), "a level above the tier");
+    Check(FitReasons(facts(19, 20.0, 10, 8, 2, 0, 19), 20, &band) == std::vector<std::string>({"level"}), "a level below the tier");
+    Check(FitReasons(facts(20, 20.0, 10, 8, 2, 0, 21), 20, &band) == std::vector<std::string>({"req_level"}), "an item needs more than the level");
+    Check(FitReasons(facts(20, 20.0, 10, 8, 2, 1, 20), 20, &band) == std::vector<std::string>({"epic"}), "an epic item");
+    Check(FitReasons(facts(20, 20.0, 10, 4, 5, 0, 20), 20, &band) == std::vector<std::string>({"blue"}), "more blue than the band allows");
+    Check(FitReasons(facts(20, 20.0, 10, 3, 1, 0, 20), 20, &band) == std::vector<std::string>({"quality"}), "mostly white is no band");
+    Check(FitReasons(facts(20, 11.5, 10, 8, 2, 0, 20), 20, &band) == std::vector<std::string>({"item_level"}), "item level below the band");
+    Check(FitReasons(facts(20, 26.5, 10, 8, 2, 0, 20), 20, &band) == std::vector<std::string>({"item_level"}), "item level above the band");
+    Check(Fits(facts(20, 12.0, 10, 8, 2, 0, 20), 20, &band) && Fits(facts(20, 26.0, 10, 8, 2, 0, 20), 20, &band),
+          "the band's own limits are in it");
+    Check(FitReasons(facts(20, 20.0, 4, 4, 0, 0, 20), 20, &band) == std::vector<std::string>({"items"}), "too few slots filled");
+    Check(FitReasons(facts(20, 20.0, 10, 8, 2, 0, 20, 2), 20, &band) == std::vector<std::string>({"off_band"}), "items that no row names");
+    Check(FitReasons(facts(20, 20.0, 0, 0, 0, 0, 0), 20, &band) == std::vector<std::string>({"items"}), "a naked member has no gear");
+    Check(FitReasons(facts(15, 20.0, 10, 8, 2, 0, 15), 15, nullptr) == std::vector<std::string>({"no_band"}), "no band for the tier");
+    Check(FitReasons(facts(16, 20.0, 10, 8, 2, 0, 15), 15, nullptr).size() == 2, "a wrong level and no band are both said");
+    Check(FitReasons(facts(21, 11.0, 3, 0, 0, 3, 25), 20, &band).size() == 6, "every reason is listed");
+
+    // generated compositions
+    for (uint32_t level : {15u, 20u, 25u, 60u})
+    {
+        std::set<std::string> distinct;
+        bool valid = true, reproducible = true;
+        for (uint32_t pass = 1; pass <= 200; ++pass)
+        {
+            uint64_t const seed = MixSeed(7, pass % 5, pass);
+            std::vector<MixedSeat> const seats = MixComposition(seed, level);
+            valid = valid && seats.size() == 5 && seats[0].role == 0 && seats[1].role == 1 && seats[2].role == 2 &&
+                    seats[3].role == 2 && seats[4].role == 2;
+            std::map<uint8_t, int> perClass;
+            std::set<std::pair<uint8_t, int>> dps;
+            for (MixedSeat const& m : seats)
+            {
+                bool inCatalog = false;
+                for (MixSeat const& c : MixCatalog())
+                    inCatalog = inCatalog || (c.role == m.role && c.classId == m.classId && c.specNo == m.specNo && c.minLevel <= level);
+                valid = valid && inCatalog && ++perClass[m.classId] <= 2;
+                if (m.role == 2)
+                    valid = valid && dps.insert({m.classId, m.specNo}).second;
+            }
+            reproducible = reproducible && MixPartyId(seats) == MixPartyId(MixComposition(seed, level));
+            distinct.insert(MixPartyId(seats));
+        }
+        Check(valid, "every composition has a tank, a healer and three damage dealers the level can field");
+        Check(reproducible, "a composition is a function of its seed");
+        Check(distinct.size() > 20, "the seeds make many different compositions");
+    }
+    {
+        // the facts of the level: no paladin tank below 16, no death knight below 55, no Feral druid as damage
+        bool paladinTankAt15 = false, dkAt25 = false, feralDps = false, paladinTankAt20 = false;
+        for (uint32_t pass = 1; pass <= 300; ++pass)
+        {
+            for (MixedSeat const& m : MixComposition(MixSeed(1, 0, pass), 15))
+                paladinTankAt15 = paladinTankAt15 || (m.role == 0 && m.classId == 2);
+            for (MixedSeat const& m : MixComposition(MixSeed(1, 0, pass), 20))
+            {
+                paladinTankAt20 = paladinTankAt20 || (m.role == 0 && m.classId == 2);
+                feralDps = feralDps || (m.role == 2 && m.classId == 11 && m.specNo == 1);
+            }
+            for (MixedSeat const& m : MixComposition(MixSeed(1, 0, pass), 25))
+                dkAt25 = dkAt25 || m.classId == 6;
+        }
+        Check(!paladinTankAt15 && paladinTankAt20, "a Protection paladin tanks from 16, not at 15");
+        Check(!dkAt25 && !feralDps, "no death knight below 55, no Feral druid as a damage dealer");
+        Check(MixComposition(5, 9).empty(), "a level nobody can fill has no composition");
+        Check(MixPartyId(MixComposition(MixSeed(1, 0, 1), 20)).size() == 8 && MixPartyId({}).substr(0, 2) == "MX", "the id of a composition");
+        Check(!MixRun(0, 5) && MixRun(100, 5), "0 percent: never, 100 percent: always");
+        uint32_t taken = 0;
+        for (uint32_t pass = 1; pass <= 1000; ++pass)
+            taken += MixRun(30, MixSeed(3, 1, pass));
+        Check(taken > 240 && taken < 360, "30 percent of the runs take a generated composition");
+        Check(MixRun(30, MixSeed(3, 1, 9)) == MixRun(30, MixSeed(3, 1, 9)), "the choice is a function of the run");
+    }
+
+    // a tier line without a row is no band (the lookup of its items must not fail)
+    {
+        std::string const file =
+            "#tier\t15\t7\t21\t4\t8\n#tier\t20\t12\t26\t4\t9\n"
+            "class\trole\ttier\tslot\trank\tpick\titem\tname\tilvl\treq\tquality\tsource\tfrom\tscore\n"
+            "priest\thealer\t15\thead\t1\t1\t1001\tHat\t15\t10\t2\tquest\tq\t5\n";
+        uint32_t invalid = 0;
+        GearBands const b = ParseGearBands(file, &invalid);
+        Check(b.Tier(15) && !b.Tier(20) && b.items.count(15) && !b.items.count(20) && !b.Empty(),
+              "a tier with no rows is dropped, one with rows stays");
+    }
+    {
+        // a rank-two weapon of the same item for the other hand is not worn twice
+        std::string const file =
+            "#tier\t15\t7\t21\t4\t8\n"
+            "class\trole\ttier\tslot\trank\tpick\titem\tname\tilvl\treq\tquality\tsource\tfrom\tscore\n"
+            "rogue\tmelee\t15\tmainhand\t1\t1\t3848\tKnife\t15\t10\t2\tquest\tq\t5\n"
+            "rogue\tmelee\t15\toffhand\t1\t1\t3848\tKnife\t15\t10\t2\tquest\tq\t5\n";
+        GearBands const b = ParseGearBands(file);
+        auto const out = OutfitFor(b, 4, BandRole::Melee, 15, 15);
+        Check(out.size() == 1 && out[0].item == 3848, "an item is worn once");
+    }
+
+    // with every party fit setting off, the records are what they always were
+    {
+        std::string const base = JsonLine().Str("record", "run_result").Num("lfg_id", uint32_t(6)).Done();
+        JsonLine start;
+        start.Str("record", "run_result");
+        AddResultFit(start, PartyFitOn("", 0, false, false), 20, 20);
+        start.Num("lfg_id", uint32_t(6));
+        Check(start.Done() == base, "a run result is unchanged with the party fit off");
+        JsonLine camp;
+        camp.Str("record", "campaign_started");
+        AddCampaignFit(camp, PartyFitOn("", 0, false, false), "", 0, 0, false, false);
+        Check(camp.Done() == JsonLine().Str("record", "campaign_started").Done(), "a campaign start is unchanged with the party fit off");
+        JsonLine st;
+        st.Str("party_id", "P1");
+        AddStartFit(st, 0, "");
+        Check(st.Done() == JsonLine().Str("party_id", "P1").Done(), "a start event is unchanged without a tier or a fit");
+        JsonLine on;
+        AddStartFit(on, 20, "");
+        Check(on.Done().find("\"tier\":20") != std::string::npos && on.Done().find("\"fit\":null") != std::string::npos,
+              "a start event of a run at a tier carries it");
+        Check(PartyFitOn("15", 0, false, false) && PartyFitOn("", 10, false, false) && PartyFitOn("", 0, true, false) &&
+                  PartyFitOn("", 0, false, true),
+              "each party fit setting turns the fields on");
+        JsonLine camp2;
+        AddCampaignFit(camp2, true, "15,20", 30, 7, true, false);
+        Check(camp2.Done() == "{\"level_tiers\":\"15,20\",\"party_mix\":30,\"party_mix_seed\":7,\"gear_bands\":true,\"fit_check\":false}",
+              "the campaign fields with the party fit on");
+    }
+}
+
+// ---- capability table, route needs, spellbook check ---------------------------------------------------------------------
+namespace
+{
+    // A small table: a warrior tank (Protection is tree 2), a mage and a hunter, with the columns of the real file.
+    constexpr char const* kMiniTable =
+        "# comment\n"
+        "class\tspec\tcategory\tsubtype\ttag\tspell\trank\tchain\tname\tplayer\tpool\tpool_any\tplayer_source\tpool_source\tneeds\n"
+        "warrior\t*\ttaunt\tsingle\t\t355\t1\t355\tTaunt\t10-80\t10-80\t10-80\tquest:1498@10\tfactory\tform:defensive_stance\n"
+        "warrior\t*\tinterrupt\tmelee\t\t72\t1\t72\tShield Bash\t12-80\t12-80\t12-80\ttrainer:1@12\ttrainer:1@12\t-\n"
+        "warrior\t*\tinterrupt\tmelee\t\t1671\t2\t72\tShield Bash\t24-80\t24-80\t24-80\ttrainer:1@24\ttrainer:1@24\t-\n"
+        "mage\t*\tcc\thumanoid\tpolymorph\t118\t1\t118\tPolymorph\t8-80\t8-80\t8-80\ttrainer:8@8\ttrainer:8@8\t-\n"
+        "mage\t*\tcc\thumanoid\tpolymorph\t12824\t2\t118\tPolymorph\t14-80\t14-80\t14-80\ttrainer:8@14\ttrainer:8@14\t-\n"
+        "mage\t*\tcc\tany\troots\t122\t1\t122\tFrost Nova\t10-80\t10-80\t10-80\ttrainer:8@10\ttrainer:8@10\t-\n"
+        "mage\t1\taoe\tarea\t\t11113\t1\t11113\tBlast Wave\t30-80\t35-79\t35-79\ttalent:1.4.0\ttalent:1.4.0\t-\n"
+        "hunter\t*\tcc\tany\ttrap\t1499\t1\t1499\tFreezing Trap\t20-80\t20-80\t20-80\ttrainer:7@20\ttrainer:7@20\tvia:trap\n"
+        "warrior\t*\ttaunt\tsingle\t\t694\t1\t694\tMocking Blow\t16-80\t16-80\t16-80\ttrainer:1@16\ttrainer:1@16\tform:battle_stance|defensive_stance;melee_weapon\n"
+        "hunter\t*\ttaunt\tsingle\t\t20736\t1\t20736\tDistracting Shot\t40-80\t40-80\t40-80\ttrainer:7@40\ttrainer:7@40\tranged_weapon;ammo\n"
+        "priest\t*\theal\tdirect\t\t139\t1\t139\tRenew\t8-80\t8-80\t8-80\ttrainer:5@8\ttrainer:5@8\t-\n"
+        "priest\t*\theal\tdirect\t\t6074\t2\t139\tRenew\t14-80\t14-80\t12-80\ttrainer:5@14\ttrainer:5@14+learn_spells\t-\n"
+        "mage\t3\tcc\tany\troots\t122\t1\t122\tFrost Nova\t10-80\t10-80\t10-80\ttrainer:8@10\ttrainer:8@10\t-\n"
+        "broken line\n";
+
+    constexpr char const* kMiniNeeds =
+        "# comment\n"
+        "lfg_id\tmap\tstep\tkind\tboss\tcategory\tsubtype\tseverity\tfallback\tbecause\n"
+        "6\t36\t0\troute\t\ttaunt\tsingle\tmust\ttank_positioning\ta party\n"
+        "6\t36\t1\tboss\tX\tcc\thumanoid\twant\tkill_order\t1 A\n"
+        "6\t36\t2\tboss\tY\tcc\thumanoid\twant\tkill_order\t1 A\n"
+        "6\t36\t2\tboss\tY\tinterrupt\tranged\twant\tline_of_sight\t2 B\n"
+        "7\t36\t1\tboss\tZ\tcc\tundead\twant\tkill_order\t3 C\n";
+
+    std::function<bool(uint32_t)> Knows(std::set<uint32_t> spells)
+    {
+        return [spells](uint32_t s) { return spells.count(s) > 0; };
+    }
+
+    std::string FileText(std::string const& path)
+    {
+        std::ifstream in(path, std::ios::binary);
+        std::stringstream buf;
+        buf << in.rdbuf();
+        return buf.str();
+    }
+
+    char const* CapClassName(uint8_t id)
+    {
+        static std::pair<uint8_t, char const*> const names[] = {{1, "warrior"}, {2, "paladin"}, {3, "hunter"}, {4, "rogue"},
+                                                                 {5, "priest"}, {6, "death_knight"}, {7, "shaman"},
+                                                                 {8, "mage"}, {9, "warlock"}, {11, "druid"}};
+        for (auto const& n : names)
+            if (n.first == id)
+                return n.second;
+        return "?";
+    }
+
+    // The test pool bot of a class, tree and level as the table says it is: it knows what the pool column lists.
+    std::function<bool(uint32_t)> PoolBook(CapTable const& t, uint8_t classId, int tab, uint32_t level)
+    {
+        std::set<uint32_t> have;
+        for (CapRow const* r : CapAvailable(t, classId, tab, level, CapScope::Pool))
+            have.insert(r->spell);
+        return Knows(have);
+    }
+}
+
+void TestCapability()
+{
+    // levels
+    {
+        bool ok = false;
+        CapSpans s = ParseCapSpans("12-80,63-80", &ok);
+        Check(ok && s.Has(12) && s.Has(80) && !s.Has(11), "capability: a span is read");
+        s = ParseCapSpans("5", &ok);
+        Check(ok && s.Has(5) && !s.Has(6), "capability: a single level");
+        s = ParseCapSpans("-", &ok);
+        Check(ok && s.Empty() && !s.Has(1), "capability: never");
+        ParseCapSpans("3-2", &ok);
+        Check(!ok, "capability: a backwards span is refused");
+        ParseCapSpans("x", &ok);
+        Check(!ok, "capability: a word is no level");
+    }
+    // the table and the needs
+    uint32_t bad = 0;
+    CapTable const mini = ParseCapTable(kMiniTable, &bad);
+    Check(mini.rows.size() == 12 && bad == 2, "capability: a table of twelve rows and two lines left out (a short one, a tree 3)");
+    Check(CapAvailable(mini, 1, 2, 9, CapScope::Pool).empty(), "capability: a warrior of 9 has none of these");
+    Check(CapAvailable(mini, 1, 2, 10, CapScope::Pool, "taunt").size() == 1, "capability: Taunt from 10");
+    Check(CapAvailable(mini, 8, 0, 40, CapScope::Pool, "aoe").empty(), "capability: Blast Wave is the Fire tree's");
+    Check(CapAvailable(mini, 8, 1, 30, CapScope::Pool, "aoe").empty() && CapAvailable(mini, 8, 1, 30, CapScope::Player, "aoe").size() == 1,
+          "capability: a player has it at 30, a pool bot not before 35");
+    Check(CapAvailable(mini, 8, 1, 80, CapScope::PoolAny, "aoe").empty(), "capability: and none at 80 in the pool by the table's span");
+    std::vector<CapNeed> const needs = ParseCapNeeds(kMiniNeeds, &bad);
+    Check(needs.size() == 5 && bad == 0, "capability: five needs");
+    Check(CapNeedsOf(needs, 6).size() == 4 && CapNeedsOf(needs, 7).size() == 1, "capability: the needs of a dungeon");
+    Check(needs[0].must && needs[0].step == 0 && needs[1].fallback == "kill_order" && !needs[1].must, "capability: a need's fields");
+
+    // a pick: the highest rank, the spellbook decides, a root is the weak kind
+    CapNeed const polyNeed = needs[1];
+    CapRow const* pick = CapPick(mini, 8, 0, 20, polyNeed, Knows({118, 12824, 122}));
+    Check(pick && pick->spell == 12824, "capability: the highest rank of the spells it has");
+    pick = CapPick(mini, 8, 0, 20, polyNeed, Knows({118, 122}));
+    Check(pick && pick->spell == 118, "capability: the lower rank when that is what it has");
+    pick = CapPick(mini, 8, 0, 12, polyNeed, Knows({12824, 122}));
+    Check(pick && pick->spell == 122, "capability: a spell the table does not give it at the level is not used (a root is left)");
+    pick = CapPick(mini, 8, 0, 20, polyNeed, Knows({122}));
+    Check(pick && pick->tag == "roots", "capability: a root serves when nothing better is there");
+    Check(!CapPick(mini, 8, 0, 20, polyNeed, Knows({})), "capability: a spellbook without the spell has no pick");
+    Check(!CapPick(mini, 8, 0, 7, polyNeed, Knows({118, 12824, 122})), "capability: below its level the table has no Polymorph");
+    Check(!CapPick(mini, 1, 2, 20, polyNeed, Knows({118})), "capability: a warrior has no Polymorph");
+    CapNeed trap = polyNeed;
+    trap.subtype = "beast";
+    pick = CapPick(mini, 3, 0, 20, trap, Knows({1499}));
+    Check(pick && pick->spell == 1499, "capability: a trap holds a creature of any type");
+    Check(!CapPick(mini, 3, 0, 19, trap, Knows({1499})), "capability: no Freezing Trap at 19");
+
+    // the taunt: Taunt, not the melee-weapon Mocking Blow learned later
+    {
+        CapNeed taunt;
+        taunt.category = "taunt";
+        taunt.subtype = "single";
+        CapRow const* t = CapPick(mini, 1, 2, 20, taunt, Knows({355, 694}));
+        Check(t && t->spell == 355, "capability: Taunt is picked before Mocking Blow");
+        t = CapPick(mini, 1, 2, 20, taunt, Knows({694}));
+        Check(t && t->spell == 694, "capability: Mocking Blow serves when it is all there is");
+        Check(!CapNeedsUnchecked(*CapPick(mini, 1, 2, 20, taunt, Knows({355}))), "capability: Taunt has no need to check");
+        Check(!CapNeedsUnchecked(*CapPick(mini, 1, 2, 20, taunt, Knows({694}))), "capability: a melee weapon and a stance are the bot's own");
+        t = CapPick(mini, 3, 0, 40, taunt, Knows({20736}));
+        Check(t && CapNeedsUnchecked(*t), "capability: Distracting Shot wants a ranged weapon and ammunition: not checked");
+    }
+
+    // resolving a party's needs
+    {
+        CapMember tank{1, 2, 20, CapRole::Tank, Knows({355, 72})};
+        CapMember mage{8, 0, 20, CapRole::Dps, Knows({118, 12824})};
+        std::vector<CapResolution> const r = CapResolve(mini, needs, {mage, tank});
+        Check(r.size() == 5 && r[0].Resolved() && r[0].member == 1 && r[0].row->spell == 355, "capability: the tank takes the taunt");
+        Check(r[1].Resolved() && r[1].member == 0, "capability: the mage takes the control");
+        Check(!r[3].Resolved() || r[3].row->category == "interrupt", "capability: an interrupt is the warrior's Shield Bash");
+        Check(r[3].Resolved() && r[3].member == 1 && r[3].row->spell == 72, "capability: the rank 2 is not there at 20");
+        Check(!r[4].Resolved(), "capability: nothing holds an undead");
+        std::vector<CapNoTool> const none = CapNoTools(r);
+        Check(none.size() == 1 && none[0].category == "cc" && none[0].subtype == "undead" && none[0].fallback == "kill_order" &&
+                  !none[0].must && none[0].steps == std::vector<uint32_t>{1},
+              "capability: one no_tool with its fallback and step");
+        CapMember bare{8, 0, 20, CapRole::Dps, Knows({})};
+        CapMember healerWarrior{1, 2, 20, CapRole::Healer, Knows({355})};
+        std::vector<CapResolution> const r2 = CapResolve(mini, CapNeedsOf(needs, 6), {bare, healerWarrior});
+        Check(!r2[0].Resolved(), "capability: a taunt is the tank's: a healer's Taunt is no tool");
+        std::vector<CapNoTool> const none2 = CapNoTools(r2);
+        Check(none2.size() == 3 && none2[0].must, "capability: three kinds of need left, the taunt a must");
+        Check(none2[1].steps.size() == 2, "capability: the two steps of the control need are one entry");
+    }
+
+    // the spellbook check
+    {
+        SpellbookDiff d = DiffSpellbook(mini, 8, 0, 20, Knows({118, 12824, 122}));
+        Check(!d.Differs(), "capability: a mage with the table's spells has no difference");
+        Check(d.book["cc"] == std::vector<uint32_t>{122, 12824}, "capability: the book lists the highest rank of each chain");
+        d = DiffSpellbook(mini, 8, 0, 20, Knows({118, 122}));
+        Check(d.missing == std::vector<uint32_t>{12824} && d.extra.empty(), "capability: Polymorph rank 2 is missing");
+        d = DiffSpellbook(mini, 8, 0, 20, Knows({}));
+        Check(d.missing.size() == 2, "capability: an empty book misses Polymorph and Frost Nova");
+        d = DiffSpellbook(mini, 8, 0, 10, Knows({118, 12824, 122}));
+        Check(d.extra == std::vector<uint32_t>{12824} && d.missing.empty(), "capability: rank 2 at 10 is a spell too many");
+        d = DiffSpellbook(mini, 3, 0, 19, Knows({1499}));
+        Check(d.extra == std::vector<uint32_t>{1499}, "capability: Freezing Trap at 19 is a spell too many");
+        d = DiffSpellbook(mini, 8, 1, 36, Knows({118, 12824, 122, 11113}));
+        Check(!d.Differs(), "capability: Blast Wave is fine in the Fire tree at 36");
+        d = DiffSpellbook(mini, 8, 0, 36, Knows({118, 12824, 122, 11113}));
+        Check(d.extra == std::vector<uint32_t>{11113}, "capability: Blast Wave in the Arcane tree is not");
+        // a player of the tree can have it at 32, no pool bot has it before 35: listed, no difference
+        d = DiffSpellbook(mini, 8, 1, 32, Knows({118, 12824, 122, 11113}));
+        Check(!d.Differs() && d.extraKnown == std::vector<uint32_t>{11113}, "capability: what a player can have and the pool not is extra_known");
+        Check(SpellbookJson(d, 1) == "{\"tab\":1,\"aoe\":[11113],\"cc\":[122,12824],\"missing\":[],\"extra\":[],\"extra_known\":[11113]}",
+              "capability: extra_known is in the dump");
+        d = DiffSpellbook(mini, 1, 2, 10, Knows({355}));
+        Check(!d.Differs(), "capability: a warrior of 10 has Taunt");
+        Check(SpellbookJson(d, 2) == "{\"tab\":2,\"taunt\":[355],\"missing\":[],\"extra\":[],\"extra_known\":[]}", "capability: the book as JSON");
+        // a rank the level-up module gave on the way up: listed as extra_known, no difference
+        d = DiffSpellbook(mini, 5, 0, 13, Knows({139, 6074}));
+        Check(!d.Differs() && d.extraKnown == std::vector<uint32_t>{6074}, "capability: a rank the level-up module gave is extra_known");
+        d = DiffSpellbook(mini, 5, 0, 13, Knows({139}));
+        Check(!d.Differs() && d.extraKnown.empty(), "capability: and the rank below it is what the pool has");
+        d = DiffSpellbook(mini, 5, 0, 11, Knows({139, 6074}));
+        Check(d.extra == std::vector<uint32_t>{6074}, "capability: below the module's level the same rank is extra");
+        d = DiffSpellbook(mini, 8, 0, 20, Knows({118, 122}));
+        Check(SpellbookJson(d, 0) == "{\"tab\":0,\"cc\":[118,122],\"missing\":[12824],\"extra\":[],\"extra_known\":[]}", "capability: the book and the difference as JSON");
+    }
+    // the fit reasons carry the spellbook
+    {
+        FitFacts f;
+        f.level = 20;
+        f.spellbook = 2;
+        std::vector<std::string> const reasons = FitReasons(f, 20, nullptr);
+        Check(reasons == std::vector<std::string>{"spellbook", "no_band"}, "capability: spellbook is a reason of the fit");
+        f.spellbook = 0;
+        Check(FitReasons(f, 20, nullptr) == std::vector<std::string>{"no_band"}, "capability: no difference, no reason");
+        f.spellbook = -1;
+        Check(FitReasons(f, 21, nullptr)[0] == "level", "capability: not asked, no reason");
+    }
+
+#if defined(DL_DATA_DIR) && defined(DL_FIXTURE_DIR)
+    // the real table and the Deadmines route
+    CapTable const table = ParseCapTable(FileText(std::string(DL_DATA_DIR) + "/capabilities.tsv"), &bad);
+    Check(table.rows.size() > 1000 && bad == 0, "capability: the table file is read whole");
+    std::vector<CapNeed> const route = CapNeedsOf(ParseCapNeeds(FileText(std::string(DL_DATA_DIR) + "/route_needs.tsv"), &bad), 6);
+    Check(!route.empty() && bad == 0, "capability: the Deadmines needs are read whole");
+
+    // the edge cases, from the data
+    auto firstLevel = [&](uint8_t cls, int tab, uint32_t spell, CapScope scope) {
+        for (uint32_t lv = 1; lv <= 80; ++lv)
+            for (CapRow const* r : CapAvailable(table, cls, tab, lv, scope))
+                if (r->spell == spell)
+                    return lv;
+        return uint32_t(0);
+    };
+    for (int tab = 0; tab < 3; ++tab)
+    {
+        Check(firstLevel(3, tab, 1499, CapScope::Player) == 20 && firstLevel(3, tab, 1499, CapScope::Pool) == 20,
+              "capability: Freezing Trap from 20, for a player and for the pool");
+        Check(firstLevel(9, tab, 710, CapScope::Player) == 28 && firstLevel(9, tab, 710, CapScope::Pool) == 28,
+              "capability: Banish from 28");
+        Check(firstLevel(2, tab, 62124, CapScope::Player) == 16, "capability: Hand of Reckoning from 16");
+    }
+    Check(firstLevel(11, 1, 16857, CapScope::Player) == 18 && firstLevel(11, 1, 16857, CapScope::Pool) == 18,
+          "capability: Faerie Fire (Feral) from 18");
+    Check(firstLevel(11, 1, 6795, CapScope::Pool) == 10 && firstLevel(1, 2, 355, CapScope::Pool) == 10,
+          "capability: a pool bear and a pool warrior have Growl and Taunt at 10");
+    Check(firstLevel(11, 1, 8946, CapScope::Pool) == 0 && firstLevel(11, 1, 8946, CapScope::Player) != 0,
+          "capability: Cure Poison is a quest spell: a player's and not the pool's");
+    {
+        CapNeed beast;
+        beast.category = "cc";
+        beast.subtype = "beast";
+        beast.fallback = "kill_order";
+        CapRow const* hib = CapPick(table, 11, 1, 25, beast, PoolBook(table, 11, 1, 25));
+        Check(hib && hib->tag == "hibernate", "capability: a druid holds a beast with Hibernate at 25");
+        Check(CapPick(table, 11, 1, 17, beast, PoolBook(table, 11, 1, 17)) == nullptr ||
+                  CapPick(table, 11, 1, 17, beast, PoolBook(table, 11, 1, 17))->tag == "roots",
+              "capability: not before 18");
+    }
+
+    // a pool bot of every class, tree and level has exactly the table's pool spells: no difference
+    for (uint8_t cls : {1, 2, 3, 4, 5, 6, 7, 8, 9, 11})
+        for (int tab = 0; tab < 3; ++tab)
+            for (uint32_t lv = 1; lv <= 80; lv += 1)
+            {
+                SpellbookDiff const d = DiffSpellbook(table, cls, tab, lv, PoolBook(table, cls, tab, lv));
+                if (d.Differs() || !d.extraKnown.empty())
+                {
+                    Check(false, "capability: a pool bot of the table differs from the table");
+                    std::printf("  class %u tab %d level %u: %zu missing, %zu extra\n", unsigned(cls), tab, lv, d.missing.size(),
+                                d.extra.size());
+                    cls = 99, tab = 3, lv = 81;
+                }
+            }
+    Check(true, "capability: no pool bot of the table differs");
+    {
+        // a druid of 20 who did the Cure Poison quest: listed as extra_known, no difference
+        std::set<uint32_t> book;
+        for (CapRow const* r : CapAvailable(table, 11, 1, 20, CapScope::Pool))
+            book.insert(r->spell);
+        book.insert(8946);
+        SpellbookDiff const d = DiffSpellbook(table, 11, 1, 20, Knows(book));
+        Check(!d.Differs() && d.extraKnown == std::vector<uint32_t>{8946}, "capability: Cure Poison of a druid is extra_known");
+    }
+    {
+        // a death knight taunts with Death Grip from 55 (a spell the core's script completes, not the DBC), Dark Command from 65
+        CapNeed taunt;
+        taunt.category = "taunt";
+        taunt.subtype = "single";
+        Check(!CapPick(table, 6, 2, 54, taunt, Knows({49576, 56222})), "capability: no Death Grip before 55");
+        CapRow const* dg = CapPick(table, 6, 2, 55, taunt, PoolBook(table, 6, 2, 55));
+        Check(dg && dg->spell == 49576, "capability: Death Grip taunts from 55");
+        dg = CapPick(table, 6, 2, 70, taunt, PoolBook(table, 6, 2, 70));
+        Check(dg && (dg->spell == 49576 || dg->spell == 56222), "capability: a death knight of 70 has a taunt");
+    }
+    {
+        // one spell off the book is missing; one above the pool's is extra
+        std::set<uint32_t> book;
+        for (CapRow const* r : CapAvailable(table, 3, 0, 22, CapScope::Pool))
+            book.insert(r->spell);
+        book.erase(1499);
+        SpellbookDiff d = DiffSpellbook(table, 3, 0, 22, Knows(book));
+        Check(d.missing == std::vector<uint32_t>{1499} && d.extra.empty(), "capability: a hunter of 22 without Freezing Trap");
+        book.insert(1499);
+        d = DiffSpellbook(table, 3, 0, 19, Knows(book));
+        Check(std::find(d.extra.begin(), d.extra.end(), 1499) != d.extra.end(), "capability: a hunter of 19 with Freezing Trap");
+    }
+
+    // Deadmines: every need of the route against P1-P4 at 15, 17, 20 and 25 resolves to a spell or an explicit no_tool; the
+    // result is the one the Python tool wrote (tests/fixtures/capability_plan.tsv)
+    {
+        std::vector<std::string> got;
+        std::set<std::string> fallbacks = {"kill_order", "line_of_sight", "tank_positioning", "none"};
+        for (int party = 1; party <= 4; ++party)
+            for (uint32_t level : {15u, 17u, 20u, 25u})
+            {
+                if (!PartyUsableAt(party, level))
+                    continue;
+                std::vector<PartySeat> const seats = PartySeats(party);
+                for (CapNeed const& n : route)
+                {
+                    int seat = -1;
+                    CapRow const* row = nullptr;
+                    for (size_t i = 0; i < seats.size() && seat < 0; ++i)
+                    {
+                        PartySeat const& s = seats[i];
+                        CapRole const role = s.role == SeatRole::Tank ? CapRole::Tank : s.role == SeatRole::Healer ? CapRole::Healer : CapRole::Dps;
+                        if (!CapRoleFits(n.category, role))
+                            continue;
+                        // a seat that keeps the randomizer's spec fills a need only if every spec it can roll does
+                        std::vector<int> tabs = s.specNo == kKeepSpec ? std::vector<int>{0, 1, 2} : std::vector<int>{s.specNo};
+                        CapRow const* best = nullptr;
+                        bool all = true;
+                        for (int tab : tabs)
+                        {
+                            CapRow const* p = CapPick(table, s.classId, tab, level, n, PoolBook(table, s.classId, tab, level));
+                            if (!p)
+                                all = false;
+                            else if (!best || (tabs.size() > 1 ? CapPreference(*p) < CapPreference(*best) : false))
+                                best = p;
+                        }
+                        if (all && best)
+                        {
+                            seat = int(i);
+                            row = best;
+                        }
+                    }
+                    Check(row || fallbacks.count(n.fallback), "capability: an unresolved need names its fallback");
+                    if (n.must)
+                        Check(row != nullptr, "capability: a must need of the Deadmines route is resolved");
+                    std::string who = "-";
+                    if (seat >= 0)
+                        who = std::string(CapClassName(seats[size_t(seat)].classId)) + ":" + std::to_string(seats[size_t(seat)].specNo);
+                    got.push_back(std::to_string(party) + "\t" + std::to_string(level) + "\t" + std::to_string(n.step) + "\t" +
+                                  n.category + "\t" + n.subtype + "\t" + (n.must ? "must" : "want") + "\t" + who + "\t" +
+                                  (row ? std::to_string(row->spell) : "no_tool:" + n.fallback));
+                }
+            }
+        std::vector<std::string> want;
+        {
+            std::istringstream in(FileText(std::string(DL_FIXTURE_DIR) + "/capability_plan.tsv"));
+            std::string line;
+            while (std::getline(in, line))
+                if (!line.empty() && line[0] != '#')
+                    want.push_back(line);
+        }
+        Check(got.size() == want.size() && !got.empty(), "capability: the Deadmines plan has as many lines as the fixture");
+        for (size_t i = 0; i < std::min(got.size(), want.size()); ++i)
+            if (got[i] != want[i])
+            {
+                Check(false, "capability: a line of the Deadmines plan differs from the fixture");
+                std::printf("  got  %s\n  want %s\n", got[i].c_str(), want[i].c_str());
+                break;
+            }
+    }
+
+    // generated compositions: at 15, 17, 20 and 25 every need of the route is resolved or has its fallback, and the taunt and
+    // the heal are found whenever the composition has a tank and a healer (they always do)
+    {
+        uint32_t compositions = 0, unresolvedMust = 0;
+        for (uint32_t level : {15u, 17u, 20u, 25u})
+            for (uint32_t pass = 0; pass < 60; ++pass)
+            {
+                std::vector<MixedSeat> const mix = MixComposition(MixSeed(7, 0, pass), level);
+                if (mix.size() != 5)
+                    continue;
+                ++compositions;
+                std::vector<CapMember> members;
+                for (MixedSeat const& s : mix)
+                {
+                    CapMember m;
+                    m.classId = s.classId;
+                    m.tab = s.specNo < 0 ? 0 : s.specNo;
+                    m.level = level;
+                    m.role = s.role == 0 ? CapRole::Tank : s.role == 1 ? CapRole::Healer : CapRole::Dps;
+                    m.has = PoolBook(table, s.classId, m.tab, level);
+                    members.push_back(std::move(m));
+                }
+                for (CapResolution const& r : CapResolve(table, route, members))
+                {
+                    if (!r.Resolved() && r.need.must)
+                        ++unresolvedMust;
+                    Check(r.Resolved() || !r.need.fallback.empty(), "capability: a mixed party's need has a spell or a fallback");
+                }
+            }
+        Check(compositions >= 100, "capability: enough generated compositions were tried");
+        Check(unresolvedMust == 0, "capability: every generated composition has its taunt and its heal at 15, 17, 20 and 25");
+    }
+#endif
+}
+
+void TestDrownGuard()
+{
+    // the spots are tried from the nearest, height counts double, and the floor of a pool (the nearest of all) is no dry ground
+    {
+        float const from[3] = {0.f, -30.f, 0.f};
+        float const pool[3] = {0.f, -30.2f, 0.f}, shore[3] = {10.f, -8.f, 0.f}, ledge[3] = {0.f, -5.f, 30.f}, far[3] = {39.f, -8.f, 39.f};
+        std::vector<DrySpot> spots = {MakeDrySpot(from, far), MakeDrySpot(from, ledge), MakeDrySpot(from, shore), MakeDrySpot(from, pool)};
+        SortDrySpots(spots);
+        auto const dry = [](DrySpot const& d) { return d.pt[1] > -9.f; };
+        Check(spots[0].pt[1] == pool[1], "the pool floor under the bot is the nearest spot");
+        int const pick = FirstDrySpot(spots, dry);
+        Check(pick == 1 && spots[size_t(pick)].pt[1] == shore[1] && spots[size_t(pick)].pt[0] == shore[0], "the shore is the nearest dry spot");
+        Check(FirstDrySpot(spots, [](DrySpot const&) { return false; }) == -1, "water everywhere: no spot");
+        Check(FirstDrySpot({}, dry) == -1, "no spots: no spot");
+        float const up[3] = {0.f, -20.f, 0.f}, side[3] = {15.f, -30.f, 0.f};
+        Check(MakeDrySpot(from, side).score < MakeDrySpot(from, up).score, "15 yd along the ground come before 10 yd up");
+    }
+    // a bot under the water for 15 seconds is moved; one that comes up is not
+    {
+        DrownTrack t;
+        DrownVerdict v = DrownVerdict::None;
+        for (int i = 0; i < 14; ++i)
+            v = StepDrownTrack(t, 1000, true);
+        Check(v == DrownVerdict::None && t.underMs == 14000, "14 seconds under the water: not yet");
+        Check(WaterStep(3, 5) == 3 && WaterStep(5, 5) == 4 && WaterStep(9, 5) == 4 && WaterStep(0, 0) == 0,
+              "the step whose note counts: the one the party is on, the last one of a route that is done");
+        v = StepDrownTrack(t, 1000, true);
+        Check(v == DrownVerdict::Move, "15 seconds under the water: moved");
+        DrownTrackMoved(t);
+        Check(StepDrownTrack(t, 1000, true) == DrownVerdict::None, "just moved: the clock of the move holds the next one back");
+        // breaking the surface starts the count again
+        DrownTrack u;
+        for (int i = 0; i < 10; ++i)
+            StepDrownTrack(u, 1000, true);
+        Check(StepDrownTrack(u, 1000, false) == DrownVerdict::None && u.underMs == 0, "at the surface: nothing, the count starts over");
+        for (int i = 0; i < 14; ++i)
+            v = StepDrownTrack(u, 1000, true);
+        Check(v == DrownVerdict::None, "a new dive: 14 seconds, not yet");
+    }
+    // the breath: down to 30 seconds is enough, however the dives were cut up; it comes back ten times as fast at the surface
+    {
+        DrownTrack t;
+        t.breathMs = kDrownBreathLowMs + 2000;
+        Check(StepDrownTrack(t, 1000, true) == DrownVerdict::None && t.breathMs == kDrownBreathLowMs + 1000, "breath above the limit: nothing");
+        Check(StepDrownTrack(t, 1000, true) == DrownVerdict::Move && t.breathMs == kDrownBreathLowMs, "breath at the limit under the water: moved");
+        DrownTrack r;
+        r.breathMs = 1000;
+        StepDrownTrack(r, 1000, false);
+        Check(r.breathMs == 1000 + kDrownBreathRegen * 1000, "breath comes back at the surface");
+        for (int i = 0; i < 100; ++i)
+            StepDrownTrack(r, 1000, false);
+        Check(r.breathMs == kDrownBreathMaxMs, "breath is capped");
+        DrownTrack z;
+        z.breathMs = 0;
+        Check(StepDrownTrack(z, 1000, true) == DrownVerdict::Move && z.breathMs == 0, "no breath left: moved, no underflow");
+        Check(StepDrownTrack(z, 1000, false) == DrownVerdict::None, "a bot at the surface is never moved, however low its breath is");
+    }
+    // a step under the water on purpose: only the breath counts
+    {
+        DrownTrack t;
+        DrownVerdict v = DrownVerdict::None;
+        for (int i = 0; i < 40; ++i)
+            v = StepDrownTrack(t, 1000, true, false);
+        Check(v == DrownVerdict::None && t.underMs == 40000, "40 seconds under the water on a step that goes under: not moved by the time");
+        for (int i = 0; i < 200 && v == DrownVerdict::None; ++i)
+            v = StepDrownTrack(t, 1000, true, false);
+        Check(v == DrownVerdict::Move && t.breathMs <= kDrownBreathLowMs, "the low breath still moves it");
+        Check(NoteMarksUnderwater("underwater") && NoteMarksUnderwater("swim, underwater, then up"),
+              "a note with the word underwater marks the step");
+        Check(!NoteMarksUnderwater("") && !NoteMarksUnderwater("kill the boss") && !NoteMarksUnderwater("underwaterlike") &&
+                  !NoteMarksUnderwater("preunderwater"),
+              "other notes do not");
+    }
+    // records and chat lines at most once in their time
+    {
+        Check(ThrottleOpen(false, 0, 30000), "the first one is made");
+        Check(!ThrottleOpen(true, 29999, 30000) && ThrottleOpen(true, 30000, 30000), "the next one comes at the limit");
+        Check(WaterHoldSettled(false, true, true, 4999), "a hold ends no sooner than 5 seconds after it began");
+        Check(WaterHoldSettled(true, true, true, 0), "a hold that goes on goes on");
+        Check(!WaterHoldSettled(false, true, true, 5000), "the end comes after 5 seconds");
+        Check(!WaterHoldSettled(true, false, true, 4000), "a new start waits as long after an end");
+        Check(WaterHoldSettled(true, false, false, 0), "the first start is not held back");
+        Check(WaterHoldSettled(true, false, true, 5000), "a start after 5 seconds is made");
+        Check(kDrownMovesPerPass >= 1, "at least one bot is moved in a pass");
+    }
+    // a bot is moved again only after kDrownRepeatMs
+    {
+        DrownTrack t;
+        t.breathMs = 0;
+        DrownTrackMoved(t);
+        uint32_t ms = 0;
+        DrownVerdict v = DrownVerdict::None;
+        while (ms < 20000 && (v = StepDrownTrack(t, 1000, true)) == DrownVerdict::None)
+            ms += 1000;
+        Check(v == DrownVerdict::Move && ms + 1000 >= kDrownRepeatMs, "moved again no sooner than the repeat time");
+    }
+    // the water hold: a real player in the water out of the soft range; it ends when he is out of the water or 10 yards nearer
+    {
+        Check(!WaterHoldNext(false, false, 80.f, 40.f), "a player on dry ground: no water hold, whatever the distance");
+        Check(!WaterHoldNext(false, true, 35.f, 40.f), "in the water but near: no hold");
+        Check(WaterHoldNext(false, true, 41.f, 40.f), "in the water beyond the soft range: hold");
+        Check(WaterHoldNext(true, true, 35.f, 40.f), "a hold that is on lasts a little nearer than it began");
+        Check(!WaterHoldNext(true, true, 29.f, 40.f), "and ends when the player is 10 yards inside the soft range");
+        Check(!WaterHoldNext(true, false, 80.f, 40.f), "and when he is out of the water");
+        PartyFacts f;
+        ReadinessPolicy p;
+        f.master.assigned = true;
+        f.master.alive = true;
+        f.master.online = true;
+        f.master.sameMap = true;
+        f.master.distance = 45.f;
+        Check(!MasterTooFar(f, p), "45 yards is inside the leash");
+        f.waterHold = true;
+        Check(MasterTooFar(f, p), "with the water hold the player counts as too far: nobody swims out, the walk waits");
+        f.master.alive = false;
+        Check(!MasterTooFar(f, p), "a dead player is the dead-player hold's business");
+    }
+    // after a session: the bots hold on the ground for up to 2 minutes, less when no player has been in the water for 5 seconds
+    Check(WaterTailHolds(0, 0) && WaterTailHolds(kWaterTailHoldMs - 1, kWaterTailDryMs - 1), "the tail hold lasts");
+    Check(!WaterTailHolds(kWaterTailHoldMs, 0) && !WaterTailHolds(1000, kWaterTailDryMs), "it ends at 2 minutes, or when the player has been dry for 5 seconds");
+}
+
+void TestQueueFill()
+{
+    // the account list
+    {
+        uint32_t bad = 0;
+        std::vector<uint32_t> ids = ParseAccountIdList("", &bad);
+        Check(ids.empty() && bad == 0, "empty list: nobody");
+        ids = ParseAccountIdList(" 1001, 1002;1003 ,1001", &bad);
+        Check(ids.size() == 3 && ids[0] == 1001 && ids[1] == 1002 && ids[2] == 1003 && bad == 0, "list parsed, duplicate dropped");
+        ids = ParseAccountIdList("12,abc,0,-5,99999999999,7x,8", &bad);
+        Check(ids.size() == 2 && ids[0] == 12 && ids[1] == 8 && bad == 5, "bad entries are left out and counted");
+    }
+
+    // who the player is, what the bots are
+    FillPlan p = PlanFill(kFillRoleHealer);
+    Check(p.playerRole == kFillRoleHealer && p.tanks == 1 && p.healers == 0 && p.dps == 3 && p.Bots() == 4,
+          "healer: 1 tank and 3 damage dealers");
+    p = PlanFill(kFillRoleTank | kFillRoleLeader);
+    Check(p.playerRole == kFillRoleTank && p.tanks == 0 && p.healers == 1 && p.dps == 3, "tank: 1 healer and 3 damage dealers");
+    p = PlanFill(kFillRoleDamage);
+    Check(p.playerRole == kFillRoleDamage && p.tanks == 1 && p.healers == 1 && p.dps == 2, "damage: tank, healer and 2 damage dealers");
+    p = PlanFill(kFillRoleHealer | kFillRoleDamage);
+    Check(p.playerRole == kFillRoleHealer && p.Bots() == 4, "several roles: the healer before the damage dealer");
+    p = PlanFill(kFillRoleTank | kFillRoleHealer | kFillRoleDamage);
+    Check(p.playerRole == kFillRoleTank, "several roles: the tank first");
+    p = PlanFill(0);
+    Check(p.playerRole == kFillRoleDamage && p.Bots() == 4, "no role: damage dealer");
+    for (uint8_t mask : {uint8_t(2), uint8_t(4), uint8_t(8), uint8_t(6), uint8_t(14), uint8_t(0)})
+        Check(PlanFill(mask).Bots() == 4, "a party of five: the player and four bots");
+
+    std::vector<FillSeat> const seats = FillSeats(PlanFill(kFillRoleHealer));
+    Check(seats.size() == 4 && seats[0].role == kFillRoleTank && seats[1].role == kFillRoleDamage &&
+              seats[1].classId == 8 && seats[2].classId == 4 && seats[3].classId == 1,
+          "seats: the tank, then damage dealers of mage, rogue, warrior");
+    std::vector<FillSeat> const dseats = FillSeats(PlanFill(kFillRoleDamage));
+    Check(dseats.size() == 4 && dseats[0].role == kFillRoleTank && dseats[1].role == kFillRoleHealer && dseats[2].classId == 8 &&
+              dseats[3].classId == 4,
+          "seats: tank, healer, 2 damage dealers");
+
+    // the level
+    Check(FillLevel(18, 15, 25, 10, 80) == 18, "the player's own level");
+    Check(FillLevel(30, 15, 25, 10, 80) == 25, "above the dungeon: its top");
+    Check(FillLevel(12, 15, 25, 10, 80) == 15, "below the dungeon: its bottom");
+    Check(FillLevel(5, 1, 25, 10, 80) == 10, "below what the pool prepares: the pool's lowest");
+    Check(FillLevel(85, 70, 0, 10, 80) == 80, "no top on the dungeon: the pool's highest");
+    Check(FillLevel(60, 90, 100, 10, 80) == 90, "an empty range: the dungeon's bottom");
+
+    // who gets a fill
+    FillFacts f;
+    f.queued = true;
+    f.dungeons = 1;
+    f.specificDungeon = true;
+    f.routeKnown = true;
+    Check(JudgeFill(f) == FillVerdict::Start, "queued alone for one dungeon with a route: a fill");
+    FillFacts g = f;
+    g.filling = true;
+    Check(JudgeFill(g) == FillVerdict::Busy, "a fill is running");
+    g = f;
+    g.queued = false;
+    Check(JudgeFill(g) == FillVerdict::NotQueued, "not queued");
+    g = f;
+    g.inGroup = true;
+    Check(JudgeFill(g) == FillVerdict::NotSolo, "in a group");
+    g = f;
+    g.dungeons = 2;
+    Check(JudgeFill(g) == FillVerdict::NotOneDungeon, "several dungeons");
+    g = f;
+    g.specificDungeon = false;
+    Check(JudgeFill(g) == FillVerdict::NotOneDungeon, "a random dungeon");
+    g = f;
+    g.routeKnown = false;
+    Check(JudgeFill(g) == FillVerdict::NoRoute, "no route");
+    g = f;
+    g.failedThisJoin = true;
+    Check(JudgeFill(g) == FillVerdict::AlreadyTried, "a fill of this queue join failed: not again");
+    g.queued = false;
+    Check(JudgeFill(g) == FillVerdict::NotQueued, "after he left the queue the verdict is the plain one again");
+
+    // what a queueing fill does
+    FillQueueFacts q;
+    q.playerQueued = true;
+    q.botsExpected = 4;
+    q.botsQueued = 4;
+    Check(JudgeFillQueue(q) == FillStep::Wait, "all queued: wait");
+    FillQueueFacts r = q;
+    r.queuedMs = kFillQueueMaxMs;
+    Check(JudgeFillQueue(r) == FillStep::TimedOut, "no group in time");
+    r = q;
+    r.playerQueued = false;
+    r.playerProposal = true;
+    r.botsQueued = 2;
+    Check(JudgeFillQueue(r) == FillStep::Wait, "a proposal in the making is left alone");
+    r = q;
+    r.playerQueued = false;
+    r.playerGrouped = true;
+    Check(JudgeFillQueue(r) == FillStep::Grouped, "the finder made the group");
+    r = q;
+    r.playerQueued = false;
+    Check(JudgeFillQueue(r) == FillStep::PlayerLeft, "the player left the queue");
+    r = q;
+    r.playerGone = true;
+    Check(JudgeFillQueue(r) == FillStep::PlayerLeft, "the player is gone");
+    r = q;
+    r.botsQueued = 3;
+    Check(JudgeFillQueue(r) == FillStep::Requeue, "a bot is out of the queue: queue again");
+    r.retries = kFillMaxRetries;
+    Check(JudgeFillQueue(r) == FillStep::GiveUp, "out of retries: give up");
+    r = q;
+    r.playerQueued = false;
+    r.playerTeleporting = true;
+    Check(JudgeFillQueue(r) == FillStep::Wait, "the player on his way into the dungeon (not queued, not yet grouped as far as he can be read): wait");
+    r.playerGone = true;
+    Check(JudgeFillQueue(r) == FillStep::PlayerLeft, "a connected player is gone only when he is gone");
+    r = q;
+    r.playerQueued = false;
+    r.playerTeleporting = true;
+    r.playerGrouped = true;
+    Check(JudgeFillQueue(r) == FillStep::Grouped, "the group made in the finder counts also while he is between maps");
+    r = q;
+    r.playerQueued = false;
+    r.playerTeleporting = true;
+    r.queuedMs = kFillQueueMaxMs - 1;
+    Check(JudgeFillQueue(r) == FillStep::Wait, "a teleport window is waited out");
+    r.queuedMs = kFillQueueMaxMs;
+    Check(JudgeFillQueue(r) == FillStep::TimedOut, "a player who stays between maps does not hold the bots for ever");
+    r.playerGrouped = true;
+    Check(JudgeFillQueue(r) == FillStep::Grouped, "a group made in the finder still wins at the time limit");
+    // the run of the group
+    FillRunningFacts run;
+    Check(FillIntruder(false, true, true, false, true), "a random bot waiting alone for the dungeon of the fill is in the way");
+    Check(!FillIntruder(true, true, true, false, true), "a bot of the fill is not");
+    Check(!FillIntruder(false, false, true, false, true), "one that is not in the finder is not");
+    Check(!FillIntruder(false, true, false, false, true), "one that queues for another dungeon is not");
+    Check(!FillIntruder(false, true, true, true, true), "one in a group is left alone");
+    Check(!FillIntruder(false, true, true, false, false), "a bot of the pool or a player is left alone");
+    Check(FillRunningDone(run), "no bot in the group (the default): done");
+    run.botsInGroup = 4;
+    Check(!FillRunningDone(run), "a running fill: the player and 4 bots in the group");
+    FillRunningFacts runG = run;
+    runG.playerGone = true;
+    Check(FillRunningDone(runG), "the player logged out: done");
+    runG = run;
+    runG.groupGone = true;
+    Check(FillRunningDone(runG), "the group is gone: done");
+    runG = run;
+    runG.playerInGroup = false;
+    Check(FillRunningDone(runG), "the player left the group: done");
+    runG = run;
+    runG.botsInGroup = 0;
+    Check(FillRunningDone(runG), "no bot left in the group: done");
+    runG = run;
+    runG.runningMs = kFillRunningMaxMs - 1;
+    Check(!FillRunningDone(runG), "a long run is still a run");
+    runG.runningMs = kFillRunningMaxMs;
+    Check(FillRunningDone(runG) && kFillRunningMaxMs == 90u * 60u * 1000u, "a run is let go after 90 minutes");
+    Check(FillFailed(FillResult::PoolShort) && FillFailed(FillResult::ProposalFailed) && !FillFailed(FillResult::PlayerLeft) &&
+              !FillFailed(FillResult::Grouped),
+          "a failure counts against the join, the player's own leaving and a group do not");
+    Check(std::string(ToString(FillResult::Grouped)) == "grouped" && std::string(ToString(FillResult::QueueRefused)) == "queue_refused",
+          "result names");
+}
+
+void TestBuffUp()
+{
+    constexpr uint32_t kMax = 20000;
+    // who gets the hold: a player's session with the key on; bots alone never
+    Check(BuffUpApplies(20, false, false, false, true), "a player's session gets the hold");
+    Check(!BuffUpApplies(0, false, false, false, true), "key 0 = off");
+    Check(!BuffUpApplies(20, true, false, false, true), "a test run of bots has none");
+    Check(!BuffUpApplies(20, false, true, false, true), "a validation campaign has none: its timing stays");
+    Check(!BuffUpApplies(20, false, false, true, true), "an unattended canary has none");
+    Check(!BuffUpApplies(20, false, false, false, false), "a party that a bot leads (no real player as its master) has none either");
+
+    BuffUpHold h;
+    Check(StepBuffUp(h, true, false, false, 1000, kMax) == BuffUpEnd::None && !h.running, "not armed: nothing");
+    ArmBuffUp(h);
+    Check(h.armed && !h.running, "armed");
+    // the clock waits for the readiness
+    Check(StepBuffUp(h, false, true, false, 3000, kMax) == BuffUpEnd::None && !h.running && h.heldMs == 0,
+          "the party is not ready: the clock does not run, and the readiness decides");
+    Check(StepBuffUp(h, true, false, false, 1000, kMax) == BuffUpEnd::None && h.running && h.heldMs == 1000,
+          "ready: the clock runs");
+    // quiet from the start, but not before the shortest hold
+    Check(StepBuffUp(h, true, false, false, 3000, kMax) == BuffUpEnd::None,
+          "4 s of quiet before the shortest hold: held");
+    Check(StepBuffUp(h, true, false, false, 1000, kMax) == BuffUpEnd::Quiet && !h.armed,
+          "the shortest hold passed and quiet for 4 s: ends");
+    Check(StepBuffUp(h, true, false, false, 1000, kMax) == BuffUpEnd::None, "an ended hold stays ended");
+
+    // a buff cast keeps it
+    ArmBuffUp(h);
+    StepBuffUp(h, true, false, false, 2000, kMax);
+    StepBuffUp(h, true, true, false, 2000, kMax);
+    Check(StepBuffUp(h, true, false, false, 3000, kMax) == BuffUpEnd::None && h.heldMs == 7000 && h.quietMs == 3000,
+          "a buff 3 s ago: past the shortest hold, not quiet long enough");
+    Check(h.buffs == 1, "one pass saw a buff");
+    Check(StepBuffUp(h, true, true, false, 1000, kMax) == BuffUpEnd::None && h.quietMs == 0, "another buff restarts the quiet");
+    Check(StepBuffUp(h, true, false, false, 4000, kMax) == BuffUpEnd::Quiet, "4 s without one: ends");
+
+    // the bound
+    ArmBuffUp(h);
+    BuffUpEnd end = BuffUpEnd::None;
+    uint32_t passes = 0;
+    while (end == BuffUpEnd::None && passes < 100)
+    {
+        end = StepBuffUp(h, true, true, false, 1000, kMax);  // buffs without end
+        ++passes;
+    }
+    Check(end == BuffUpEnd::Bound && passes == 20, "a party that buffs for ever is held to the bound");
+    ArmBuffUp(h);
+    Check(StepBuffUp(h, true, true, false, 3000, 2000) == BuffUpEnd::Bound, "a bound below the shortest hold wins");
+
+    // the bound counts from the first ready pass, not from the arming
+    ArmBuffUp(h);
+    StepBuffUp(h, false, true, false, 60000, kMax);
+    Check(StepBuffUp(h, true, true, false, 1000, kMax) == BuffUpEnd::None, "time spent waiting for the readiness is not the hold's");
+
+    // the player's word
+    ArmBuffUp(h);
+    BuffUpPlayerReady(h);
+    Check(StepBuffUp(h, false, false, false, 0, kMax) == BuffUpEnd::PlayerReady && !h.armed,
+          "\"ready\" ends it at once, before the party is ready too");
+    BuffUpPlayerReady(h);
+    Check(!h.playerReady, "a word with no hold on is not kept");
+    ArmBuffUp(h);
+    Check(!h.playerReady, "a new hold starts without the word");
+
+    // something else takes the party
+    ArmBuffUp(h);
+    StepBuffUp(h, true, true, false, 1000, kMax);
+    Check(StepBuffUp(h, true, true, true, 1000, kMax) == BuffUpEnd::Interrupted && !h.armed, "a fight ends the hold");
+
+    // the chat word: "ready" is heard while the start hold is on, and "oom" is not refused for it
+    ChatWordFacts c;
+    c.word = ChatWord::Ready;
+    c.senderIsSessionPlayer = true;
+    c.sessionHasPlayer = true;
+    Check(DecideChatWord(c) == ChatWhy::NoHold, "ready with no hold: nothing to release");
+    c.buffHoldOn = true;
+    Check(DecideChatWord(c) == ChatWhy::Accepted, "ready while the start hold is on: accepted");
+    c.senderIsSessionPlayer = false;
+    Check(DecideChatWord(c) == ChatWhy::OtherPlayer, "another player's ready does not count");
+    c.senderIsSessionPlayer = true;
+    c.word = ChatWord::Rest;
+    Check(DecideChatWord(c) == ChatWhy::Accepted, "oom during the start hold is not 'already holding'");
+
+    // the state machine: held while ready, then on its way
+    ActiveFacts f = Active(LeadState::WaitingReady);
+    f.buffHold = true;
+    Transition t = DecideActive(f);
+    Check(t.next == LeadState::WaitingReady && t.reason == TransitionReason::BuffUp, "ready, hold on: stands, reason buff_up");
+    Check(std::string(ToString(t.reason)) == "buff_up", "the reason's name");
+    f.walkReady = false;
+    t = DecideActive(f);
+    Check(t.next == LeadState::WaitingReady && t.reason == TransitionReason::PartyNotReady, "not ready: the readiness's reason");
+    f.walkReady = true;
+    f.anyInCombat = true;
+    Check(DecideActive(f).next == LeadState::Combat, "a fight is a fight, hold or none");
+    f.anyInCombat = false;
+    f.paused = true;
+    Check(DecideActive(f).reason == TransitionReason::Paused, "paused stays paused");
+    f.paused = false;
+    f.buffHold = false;
+    f.buffHoldEnded = true;
+    t = DecideActive(f);
+    Check(t.next == LeadState::Travelling && t.reason == TransitionReason::BuffUpDone &&
+              std::string(ToString(t.reason)) == "buff_up_done",
+          "the hold ended: walks on, reason buff_up_done");
+    f.buffHoldEnded = false;
+    Check(DecideActive(f).reason == TransitionReason::PartyReady, "no hold: as before");
+}
+
+void TestDrinkOrderLiveness()
+{
+    Check(kDrinkOrderMs == 5000, "at most one order to drink in 5 seconds for a bot");
+    Check(!LivenessCountsEvent("drink_order"), "the order is no progress for the stall watch");
+    Check(!LivenessCountsEvent("water_hold") && !LivenessCountsEvent("drown_guard"), "water holds and drown moves are no progress for the stall watch");
+}
+
+void TestAutostart()
+{
+    // the slots held, with and without the solo queue fills
+    Check(CanarySlotsHeld(1, 2, 1, true) == 4 && CanarySlotsHeld(1, 2, 1, false) == 3, "a queue fill holds a slot of the budget, but is no test session");
+    Check(CanarySlotsHeld(0, 0, 1, false) == 0 && CanarySlotsHeld(0, 0, 1, true) == 1, "a fill alone does not stop a campaign");
+
+    // the autostart tries again
+    Check(JudgeAutostart(false, 0, 0) == AutostartStep::Try, "the first try is made at once");
+    Check(JudgeAutostart(true, 5000, 5000) == AutostartStep::Wait, "inside 30 seconds it waits");
+    Check(JudgeAutostart(true, 30000, 30000) == AutostartStep::Try, "after 30 seconds it tries again");
+    Check(JudgeAutostart(true, 600000, 10000) == AutostartStep::Wait, "ten minutes in, a try 10 seconds ago: wait");
+    Check(JudgeAutostart(true, 600000, 30000) == AutostartStep::Try, "and every 30 seconds for 15 minutes");
+    Check(JudgeAutostart(true, 15 * 60 * 1000, 30000) == AutostartStep::GiveUp && JudgeAutostart(true, 20 * 60 * 1000, 0) == AutostartStep::GiveUp,
+          "after 15 minutes from the first try it gives up");
+}
+
+void TestDryGround()
+{
+    // the slope a client can walk
+    {
+        PathPoint const flat[] = {{0.f, 0.f, 0.f}, {4.f, 0.f, 0.f}, {8.f, 0.f, 0.5f}, {12.f, 0.f, 1.f}};
+        Check(PathClimbable(flat, 4) && PathClimbable(flat, 0) && PathClimbable(flat, 1), "a path on the flat or almost, or with no segment, is walkable");
+        PathPoint const cliff[] = {{0.f, 0.f, 0.f}, {2.f, 0.f, 3.f}};
+        Check(!PathClimbable(cliff, 2), "a segment steeper than 50 degrees is not");
+        PathPoint const wall[] = {{0.f, 0.f, 0.f}, {0.f, 0.f, 3.f}};
+        Check(!PathClimbable(wall, 2), "straight up is not");
+        PathPoint const step[] = {{0.f, 0.f, 0.f}, {0.5f, 0.f, 0.6f}};
+        Check(PathClimbable(step, 2), "a step of under a yard is left alone");
+        PathPoint const down[] = {{0.f, 0.f, 10.f}, {2.f, 0.f, 0.f}, {20.f, 0.f, 0.f}};
+        Check(PathClimbable(down, 3), "going down is not judged");
+        PathPoint const ramp[] = {{0.f, 0.f, 0.f}, {10.f, 0.f, 5.f}, {20.f, 0.f, 10.f}};
+        Check(PathClimbable(ramp, 3), "a ramp of 27 degrees is walkable however long");
+        // the cove's climb: segments of about 40 degrees that go on for eight yards and more
+        PathPoint const cove[] = {{9.2f, -785.9f, 4.5f}, {5.8f, -783.7f, 8.0f}, {2.5f, -781.5f, 11.0f}};
+        Check(!PathClimbable(cove, 3), "40 degrees held for eight yards of run is not walkable");
+        PathPoint const hill[] = {{0.f, 0.f, 0.f}, {4.f, 0.f, 3.f}, {8.f, 0.f, 3.2f}, {12.f, 0.f, 3.4f}, {16.f, 0.f, 6.f}};
+        Check(PathClimbable(hill, 5), "a short steep rise followed by a flat is walkable");
+    }
+}
+
+void TestControlledOpening()
+{
+    using namespace DungeonLeadKernel;
+    auto unit = [](uint64_t id, bool held, bool elite = false)
+    {
+        TargetCandidate c;
+        c.id = id;
+        c.controlled = held;
+        c.elite = elite;
+        return c;
+    };
+    // one enemy left and it is a sheep: the plan names it, and it is the one to open on
+    std::vector<TargetCandidate> one{unit(1, true)};
+    TargetPlan const plan = PickTargetPlan(one, TargetPlan(), true);
+    Check(plan.primary == 1 && plan.cc == 0, "a lone held unit is the plan's primary");
+    Check(ControlledOpening(one, plan, false) == 1, "every enemy held: open on the primary");
+    Check(ControlledOpening(one, plan, true) == 0, "... never while another enemy fights");
+
+    // two held units: one at a time, the plan's primary first
+    std::vector<TargetCandidate> two{unit(1, true), unit(2, true)};
+    TargetPlan const p2 = PickTargetPlan(two, TargetPlan(), true);
+    Check(p2.primary != 0 && ControlledOpening(two, p2, false) == p2.primary, "two held units: the primary is opened on");
+    Check(ControlledOpening(two, p2, false) != p2.cc, "... not the one that stays held");
+
+    // a unit that is not held: nothing is broken
+    std::vector<TargetCandidate> mixed{unit(1, true), unit(2, false)};
+    TargetPlan const p3 = PickTargetPlan(mixed, TargetPlan(), true);
+    Check(p3.primary == 2, "a free unit is the kill target before a held one");
+    Check(ControlledOpening(mixed, p3, false) == 0, "a held unit is not opened on while a free one fights");
+    Check(ControlledOpening(mixed, TargetPlan(), false) == 0, "no primary: nothing to open on");
+    Check(ControlledOpening(std::vector<TargetCandidate>(), TargetPlan(), false) == 0, "no enemies: nothing to open on");
+
+    // after the first is dead the other is alone and is next
+    std::vector<TargetCandidate> rest{unit(2, true)};
+    TargetPlan const p4 = PickTargetPlan(rest, p2, true);
+    Check(ControlledOpening(rest, p4, false) == 2, "the next held unit has its turn when the first is dead");
+
+    Check(!ControlledOpenDue(true, kControlledOpenGapMs - 1) && ControlledOpenDue(true, kControlledOpenGapMs),
+          "the same unit is opened on again only after the gap");
+    Check(ControlledOpenDue(false, 0), "another unit is opened on at once");
+}
+
+void TestWardFight()
+{
+    using namespace DungeonLeadKernel;
+    float const radius = 40.f, leash = 30.f, pickup = 40.f;
+    // a ward that an enemy summoned: no combat of its own, no victim
+    FightCandidateFacts w;
+    w.totem = true;
+    w.distToAnchor = 12.f;
+    Check(IsFightCandidate(w, radius, leash, pickup), "a ward within the fight's radius is part of the fight");
+    w.distToAnchor = 55.f;
+    Check(!IsFightCandidate(w, radius, leash, pickup), "... a ward far from the anchor whose summoner is not in the fight is not");
+    w.ownerFights = true;
+    Check(IsFightCandidate(w, radius, leash, pickup), "... but it is when its summoner is a fight member");
+    FightCandidateFacts plain;
+    plain.distToAnchor = 12.f;
+    Check(!IsFightCandidate(plain, radius, leash, pickup), "a unit that is neither in combat nor a totem is still no candidate");
+
+    // the ward takes the skull from a kept primary
+    TargetCandidate mob;
+    mob.id = 1;
+    mob.caster = true;
+    mob.elite = true;
+    mob.threatKey = kThreatKeyOrder + 20;
+    TargetCandidate ward;
+    ward.id = 2;
+    ward.totem = true;
+    ward.threatKey = kThreatKeyOrder + 10;
+    TargetPlan keep;
+    keep.primary = 1;
+    TargetPlan const p = PickTargetPlan({mob, ward}, keep, false);
+    Check(p.primary == 2 && p.secondary == 1, "a totem-type unit takes the skull from a kept primary");
+    Check(TargetRank(ward) == -2, "a totem ranks before anything the table orders");
+}
+
+void TestDpsManaAndSitting()
+{
+    // a member who uses mana and is no healer holds the walk and the pull below DpsManaPct
+    PartyFacts f = Party();
+    f.members[3].manaPct = 20.0f;
+    Readiness const bot = EvaluateReadiness(f, kReady, ReadyPurpose::Walk);
+    Check(bot.status == ReadyStatus::LowDpsMana && !bot.byPlayer, "a caster bot at 20 % mana: the party waits, not only for a player");
+    Check(Pull(f) == ReadyStatus::LowDpsMana, "the pull waits too");
+    f.members[3].manaPct = 30.0f;
+    Check(Walk(f) == ReadyStatus::Ready, "at the line: the party goes on");
+    f.members[3].manaPct = 29.0f;
+    Check(Walk(f) == ReadyStatus::LowDpsMana, "just under it: it waits");
+    f.members[3].usesMana = false;
+    f.members[3].manaPct = 0.0f;
+    Check(Walk(f) == ReadyStatus::Ready, "a member without a mana pool is not waited for");
+    f.members[3].usesMana = true;
+    f.members[3].gameMaster = true;
+    Check(Walk(f) == ReadyStatus::Ready, "nor a game master");
+    f.members[3].gameMaster = false;
+    ReadinessPolicy off = kReady;
+    off.dpsManaPct = 0.0f;
+    Check(EvaluateReadiness(f, off, ReadyPurpose::Walk).status == ReadyStatus::Ready, "line 0: off");
+    f.members[3].returningFar = true;
+    Check(Walk(f) == ReadyStatus::Ready, "a member walking back from afar is judged by its distance alone");
+    f.members[3].returningFar = false;
+    f.members[3].inCombat = true;
+    Check(Pull(f) != ReadyStatus::LowDpsMana, "one in a fight is not waited for");
+    f.members[3].inCombat = false;
+    f.members[3].isBot = false;
+    Readiness const player = EvaluateReadiness(f, kReady, ReadyPurpose::Walk);
+    Check(player.status == ReadyStatus::LowDpsMana && player.byPlayer, "a real player's mana is his own wait, bounded as every wait for a player is");
+    Check(RecoveryFor(ReadyStatus::LowDpsMana, true) == RecoveryReason::PersistentWait, "same recovery bounds as a healer's mana");
+    // a low healer wins over a low damage dealer (the healer's wait comes first)
+    f.members[2].manaPct = 5.0f;
+    Check(Walk(f) == ReadyStatus::LowHealerMana, "the healer's mana is judged first");
+
+    // a member who sits down after the check: the next look stops the walk and the pull, whatever his mana
+    PartyFacts g = Party();
+    Check(Walk(g) == ReadyStatus::Ready && Pull(g) == ReadyStatus::Ready, "ready");
+    g.members[2].isBot = false;
+    g.members[2].sitting = true;
+    g.members[2].manaPct = 100.0f;
+    Readiness const sits = EvaluateReadiness(g, kReady, ReadyPurpose::Walk);
+    Check(sits.status == ReadyStatus::Drinking && sits.byPlayer, "a player healer who sits (mana full): the walk waits, for the player");
+    Check(Pull(g) == ReadyStatus::Drinking, "and the pull");
+    g.members[2].isBot = true;
+    Readiness const botSits = EvaluateReadiness(g, kReady, ReadyPurpose::Walk);
+    Check(botSits.status == ReadyStatus::Drinking && !botSits.byPlayer, "a bot that sits: the same hold, bounded by the recovery windows");
+
+    // the brain looks at it every pass: travelling, approaching a pack or resting after a fight, a wait that is not ready stops it
+    for (LeadState state : {LeadState::Travelling, LeadState::PrePull})
+    {
+        ActiveFacts a;
+        a.current = state;
+        a.msInState = 60000;
+        a.preparingPull = state == LeadState::PrePull;
+        a.walkReady = true;
+        Check(DecideActive(a).next == state, "ready: the leader goes on");
+        a.walkReady = false;
+        Check(DecideActive(a).next == LeadState::WaitingReady && DecideActive(a).reason == TransitionReason::PartyNotReady,
+              "someone sits down while the leader walks or prepares the pull: the leader holds");
+    }
+    ActiveFacts post;
+    post.current = LeadState::PostCombat;
+    post.msInState = 10000;
+    post.walkReady = false;
+    Check(DecideActive(post).next == LeadState::PostCombat, "a member who sits during the pause after a fight extends it");
+}
+
+void TestPeel()
+{
+    using namespace DungeonLeadKernel;
+    auto unit = [](uint64_t id, bool onHealer, bool onTank, float dist, bool chaseOk = true)
+    {
+        PeelCandidate c;
+        c.id = id;
+        c.onHealer = onHealer;
+        c.onTank = onTank;
+        c.distToTank = dist;
+        c.chaseOk = chaseOk;
+        return c;
+    };
+    PeelFacts quiet;
+
+    Check(PickPeel({}, quiet).id == 0, "no enemy on a member: nothing to peel");
+    Check(PickPeel({unit(1, false, true, 5.f), unit(2, false, true, 9.f)}, quiet).id == 0, "enemies on the tank only: nothing to peel");
+    PeelPick const onHealer = PickPeel({unit(1, false, true, 5.f), unit(2, true, false, 20.f)}, quiet);
+    Check(onHealer.id == 2 && onHealer.healer, "an enemy on the healer is the pick");
+    Check(PickPeel({unit(1, true, false, 25.f), unit(2, true, false, 8.f), unit(3, true, false, 8.f)}, quiet).id == 2,
+          "of several on the healer the nearest, the lower id when equal");
+
+    // the healer before any other member, however far the unit on the healer is
+    PeelPick const both = PickPeel({unit(1, false, false, 3.f), unit(2, true, false, 30.f)}, quiet);
+    Check(both.id == 2 && both.healer, "the healer's unit before another member's");
+    PeelPick const member = PickPeel({unit(1, false, true, 3.f), unit(2, false, false, 12.f)}, quiet);
+    Check(member.id == 2 && !member.healer, "an enemy on a damage dealer is next, while the tank's target is on the tank");
+    PeelFacts busy;
+    busy.tankTargetOnTank = false;
+    Check(PickPeel({unit(2, false, false, 12.f)}, busy).id == 0, "... not while the tank's own target is on somebody else");
+    Check(PickPeel({unit(2, false, false, 12.f), unit(3, true, false, 12.f)}, busy).id == 3, "but a unit on the healer always is");
+
+    // the leash
+    Check(PickPeel({unit(1, true, false, 40.f, false)}, quiet).id == 0, "a unit the leash does not let the tank go for is no pick");
+    Check(PickPeel({unit(1, true, false, 40.f, false), unit(2, false, false, 10.f)}, quiet).id == 2, "the next one is, then");
+    Check(PickPeel({unit(1, true, false, 40.f, false), unit(2, true, false, 15.f)}, quiet).id == 2, "or the healer's other unit");
+
+    // the throttle: no turn to another unit within 2 seconds of the last
+    PeelFacts turned;
+    turned.lastId = 1;
+    turned.msSinceLast = kPeelMinGapMs - 1;
+    PeelPick const held = PickPeel({unit(1, false, false, 9.f), unit(2, true, false, 9.f)}, turned);
+    Check(held.id == 0 && held.throttled, "turned less than 2 seconds ago: no turn to another unit");
+    Check(PickPeel({unit(1, true, false, 9.f)}, turned).id == 1, "the same unit again is no turn");
+    turned.msSinceLast = kPeelMinGapMs;
+    Check(PickPeel({unit(1, false, false, 9.f), unit(2, true, false, 9.f)}, turned).id == 2, "after the gap the tank turns");
+}
+
+void TestTankStand()
+{
+    TankStandFacts f;
+    f.inCombat = f.targetFights = f.rangedUp = f.idleNearTarget = true;
+    f.targetYd = 22.f;
+    auto const with = [&f](auto change)
+    {
+        TankStandFacts g = f;
+        change(g);
+        return DecideTankStand(g);
+    };
+    Check(DecideTankStand(f) == TankStand::Stay, "a caster beside the next group is left to the ranged members");
+    Check(with([](TankStandFacts& g) { g.inCombat = false; }) == TankStand::NoCase, "out of a fight the pull controller decides");
+    Check(with([](TankStandFacts& g) { g.boss = true; }) == TankStand::NoCase, "a boss is fought where it stands");
+    Check(with([](TankStandFacts& g) { g.targetMoves = true; }) == TankStand::NoCase, "one on its way is met");
+    Check(with([](TankStandFacts& g) { g.targetYd = kTankStandReachYd; }) == TankStand::Close, "one at the tank is fought");
+    Check(with([](TankStandFacts& g) { g.targetOnMember = true; }) == TankStand::OnMember, "one that beats a member is taken");
+    Check(with([](TankStandFacts& g) { g.rangedUp = false; }) == TankStand::NoRanged, "nobody else can reach it");
+    Check(with([](TankStandFacts& g) { g.idleNearTarget = false; }) == TankStand::Clear, "nobody idle there: go");
+    Check(with([](TankStandFacts& g) { g.msHeld = kTankStandMaxMs - 1; }) == TankStand::Stay, "still waiting before the bound");
+    Check(with([](TankStandFacts& g) { g.msHeld = kTankStandMaxMs; }) == TankStand::TimeLimit, "the wait is bounded");
+}
+
+void TestFarFight()
+{
+    auto const unit = [](uint64_t id, bool onBot, bool onHealer, bool inSight, float dist)
+    {
+        FarFightUnit u;
+        u.id = id;
+        u.onBot = onBot;
+        u.onHealer = onHealer;
+        u.inSight = inSight;
+        u.distYd = dist;
+        return u;
+    };
+    Check(PickFarFight({}) == 0, "no enemy, nowhere to go");
+    Check(PickFarFight({unit(1, false, true, false, 48.f)}) == 1, "an enemy on the healer around the corner");
+    Check(PickFarFight({unit(1, false, true, false, 48.f), unit(2, true, false, false, 60.f)}) == 0, "an enemy on the bot is its own fight");
+    Check(PickFarFight({unit(1, false, true, false, 48.f), unit(2, false, false, true, 12.f)}) == 0, "so is one near and in sight");
+    Check(PickFarFight({unit(1, false, false, false, 20.f), unit(2, false, true, false, 48.f)}) == 2, "the one on the healer first");
+    Check(PickFarFight({unit(1, false, false, false, 40.f), unit(2, false, false, false, 20.f)}) == 2, "then the nearest");
+    Check(PickFarFight({unit(1, false, false, true, 45.f)}) == 1, "in sight, but too far to be fought from here");
+    Check(PickFarFight({unit(1, false, false, true, 36.f)}, kFarFightHealNearYd) == 0, "a healer reaches the member from here");
+    Check(PickFarFight({unit(1, false, false, false, 20.f)}, kFarFightHealNearYd) == 1, "not one behind a wall");
+
+    std::vector<FarFightPoint> const path = {{true, 32.f}, {false, 23.f}, {true, 22.f}, {true, 10.f}, {true, 0.f}};
+    Check(FarFightStop(path, kFarFightRangedYd) == 2, "a ranged bot ends in range and in sight");
+    Check(FarFightStop(path, 0.f) == 4, "a melee bot goes all the way");
+    Check(FarFightStop({{false, 40.f}, {false, 20.f}, {false, 1.f}}, kFarFightRangedYd) == 2, "never in sight: the path's end");
+    Check(FarFightStop({}, kFarFightRangedYd) == 0, "no path");
+
+    FarFightClock w;
+    Check(NoteFarFightWay(w, 1000, 7, false) && FarFightNoWay(w, 4000, 7), "no way to the unit: told once");
+    Check(!NoteFarFightWay(w, 4000, 7, false) && FarFightNoWay(w, 14000, 7), "the same answer again is not told");
+    Check(!FarFightNoWay(w, 14001, 7) && !FarFightNoWay(w, 5000, 8), "an old answer, or another unit's, says nothing");
+    Check(NoteFarFightWay(w, 7000, 7, true) && !FarFightNoWay(w, 7000, 7), "a whole path ends it");
+    Check(!FarFightNoWay(FarFightClock{}, 100, 0), "no unit, no answer");
+
+    FarFightClock c;
+    uint32_t const t = 1000;
+    Check(!AdvanceFarFight(c, t, true, true, false) && !AdvanceFarFight(c, t + 4000, true, true, false), "the wait comes first");
+    Check(AdvanceFarFight(c, t + kFarFightMs, true, true, false), "then the walk is due");
+    Check(!AdvanceFarFight(c, t + kFarFightMs + 1000, true, true, false), "not again at once");
+    Check(!AdvanceFarFight(c, t + kFarFightMs + 4000, true, true, true), "nor while the bot walks");
+    Check(!AdvanceFarFight(c, t + kFarFightMs + 5000, true, false, false), "nor while it may not be sent");
+    Check(AdvanceFarFight(c, t + kFarFightMs + 6000, true, true, false), "stopped short: again");
+    Check(!AdvanceFarFight(c, t + 13000, false, true, false) && c.sinceTs == 0, "an enemy in sight ends the wait");
+    Check(!AdvanceFarFight(c, t + 14000, true, true, false) && !AdvanceFarFight(c, t + 30000, true, true, false),
+          "passes far apart are no wait");
+}
+
+void TestManaWaitWayOut()
+{
+    // a bot damage dealer that never drinks is not waited for for ever: the order to drink, then the way out
+    PartyFacts f = Party();
+    f.members[3].manaPct = 10.0f;
+    PartyMemberFacts const mage = f.members[3];
+    Check(EvaluateReadiness(f, kReady, ReadyPurpose::Walk).status == ReadyStatus::LowDpsMana, "held for its mana");
+    Check(DpsDrinkOrderDue(ReadyStatus::LowDpsMana, mage, false, 30.0f, false, 0), "a bot that stands below the line is told to drink");
+    Check(!DpsDrinkOrderDue(ReadyStatus::LowDpsMana, mage, true, 30.0f, false, 0), "not in a form that cannot drink");
+    Check(!DpsDrinkOrderDue(ReadyStatus::LowDpsMana, mage, false, 30.0f, true, kDrinkOrderMs - 1), "a second order waits");
+    Check(DpsDrinkOrderDue(ReadyStatus::LowDpsMana, mage, false, 30.0f, true, kDrinkOrderMs), "and comes after the limit");
+    Check(!DpsDrinkOrderDue(ReadyStatus::LowHealerMana, mage, false, 30.0f, false, 0), "only for the damage dealers' wait");
+    PartyMemberFacts sits = mage;
+    sits.sitting = true;
+    Check(!DpsDrinkOrderDue(ReadyStatus::LowDpsMana, sits, false, 30.0f, false, 0), "one that sits has drunk already");
+    PartyMemberFacts player = mage;
+    player.isBot = false;
+    Check(!DpsDrinkOrderDue(ReadyStatus::LowDpsMana, player, false, 30.0f, false, 0), "a real player is never told");
+    // what counts as eating or drinking: both kinds of food aura, only while sitting
+    Check(EatsOrDrinks(true, true, false, false), "a drink with a fixed amount per tick");
+    Check(EatsOrDrinks(true, false, true, false), "a meal with a share of the pool per second (the one the bots take)");
+    Check(!EatsOrDrinks(true, false, true, true), "that meal runs on with full pools: not waited for");
+    Check(EatsOrDrinks(true, true, false, true), "a fixed amount per tick counts until the member stands up");
+    Check(!EatsOrDrinks(false, true, true, false), "standing: the meal is over");
+    Check(!EatsOrDrinks(true, false, false, false), "a member that only sits does not hold the party");
+    {
+        // a mage above the line but still at its drink: the walk waits for the drink, not only for the line
+        PartyFacts d = f;
+        for (PartyMemberFacts& m : d.members)
+            if (!m.isSelf && !m.isHealerRole && m.usesMana)
+            {
+                m.manaPct = 60.0f;
+                m.sitting = EatsOrDrinks(true, false, true, false);
+            }
+        Check(EvaluateReadiness(d, kReady, ReadyPurpose::Walk).status == ReadyStatus::Drinking, "the party waits until the drink is done");
+    }
+    Check(!DpsDrinkGivenUp(kDpsDrinkGiveUpMs - 1) && DpsDrinkGivenUp(kDpsDrinkGiveUpMs), "30 seconds without a drink: given up for this rest");
+    Check(DpsManaLow(mage, 30.0f) && !DpsManaLow(mage, 0.0f) && !DpsManaLow(sits, 0.0f), "the member the wait is about");
+    // the clock runs only for the time the wait is the bot's mana, in steps of at most 2 seconds
+    uint32_t waited = 0;
+    waited = DpsGateAdvance(waited, 1000);
+    waited = DpsGateAdvance(waited, 600000);  // a look after a long gap adds a step, not the gap
+    Check(waited == 1000 + kDpsGateStepMaxMs && !DpsDrinkGivenUp(waited), "a gap in the looks is not counted as waiting");
+    for (int i = 0; i < 14; ++i)
+        waited = DpsGateAdvance(waited, 2000);
+    Check(DpsDrinkGivenUp(waited), "30 seconds of waiting for it: given up");
+    PartyMemberFacts far = mage;
+    far.returningFar = true;
+    Check(!DpsManaLow(far, 30.0f), "a bot that walks back from afar is never the wait (its clock does not run)");
+    PartyFacts other = Party();
+    other.members[3].manaPct = 10.0f;
+    other.members[1].healthPct = 10.0f;  // a hurt member is the wait first
+    Check(Walk(other) == ReadyStatus::LowHealth, "while a higher wait holds the status is not the damage dealer's: its clock stands");
+    f.members[3].manaGateOff = true;
+    Check(EvaluateReadiness(f, kReady, ReadyPurpose::Walk).status == ReadyStatus::Ready, "given up: the party goes on");
+    Check(Pull(f) == ReadyStatus::Ready, "also for the pull");
+    f.members[3].manaGateOff = false;
+    f.members[2].manaPct = 5.0f;
+    f.members[2].manaGateOff = true;
+    Check(Walk(f) == ReadyStatus::LowDpsMana, "the healer's gate off: the damage dealer's wait is the one left");
+
+    // the player's `ready` ends his own mana wait, the healer's or the damage dealer's
+    ChatWordFacts c;
+    c.word = ChatWord::Ready;
+    c.sessionHasPlayer = true;
+    c.senderIsSessionPlayer = true;
+    Check(DecideChatWord(c) == ChatWhy::NoHold, "ready with nothing to end");
+    c.manaWaitOn = true;
+    Check(DecideChatWord(c) == ChatWhy::Accepted, "ready with the party waiting for his mana: heard");
+    c.senderIsSessionPlayer = false;
+    Check(DecideChatWord(c) == ChatWhy::OtherPlayer, "not another player's");
+    PartyFacts g = Party();
+    g.members[1].isBot = false;
+    g.members[1].manaPct = 10.0f;
+    Readiness const wait = EvaluateReadiness(g, kReady, ReadyPurpose::Walk);
+    Check(wait.status == ReadyStatus::LowDpsMana && wait.byPlayer, "a player at 10 % mana: the party waits for him");
+    g.members[1].manaGateOff = true;
+    Check(Walk(g) == ReadyStatus::Ready, "after his ready: the party goes on");
+    g.members[2].isBot = false;
+    g.members[2].manaPct = 10.0f;
+    Check(EvaluateReadiness(g, kReady, ReadyPurpose::Walk).status == ReadyStatus::LowHealerMana, "his healer's mana is the wait as well");
+    g.members[2].manaGateOff = true;
+    Check(Walk(g) == ReadyStatus::Ready, "and ready ends it too");
+}
+
+void TestDisplacedEnemy()
+{
+    // a feared enemy out of sight: no pack is cleared while it lives
+    PackObservation corpses;
+    corpses.found = 4;
+    Check(DecidePackState(PackState::Engaged, corpses) == PackState::Cleared, "only corpses left: cleared");
+    corpses.displaced = true;
+    Check(DecidePackState(PackState::Engaged, corpses) == PackState::Engaged, "... not while an enemy of the fight lives out there");
+    Check(DecidePackState(PackState::Available, corpses) == PackState::Available, "the state stays as it was");
+    corpses.rememberedKilled = true;
+    Check(DecidePackState(PackState::Engaged, corpses) == PackState::Cleared, "the instance's own kill memory still settles it");
+    PackObservation back;
+    back.found = 5;
+    back.alive = 1;
+    back.engaged = 1;
+    back.displaced = true;
+    Check(DecidePackState(PackState::Engaged, back) == PackState::Engaged, "it comes back into sight: the fight logic as before");
+    PackObservation done;
+    done.found = 3;
+    Check(DecidePackState(PackState::Cleared, done) == PackState::Cleared, "a pack that is cleared stays so");
+
+    Check(DisplacedCounts(true, 64.0f) && DisplacedCounts(true, kDisplacedFarYd) && !DisplacedCounts(true, kDisplacedFarYd + 1.0f),
+          "one that ran 64 yards still counts, one beyond the bound does not");
+    Check(!DisplacedCounts(false, 10.0f), "another map: no");
+
+    // it holds the walk and the pull like an enemy on a member, and it is bounded
+    PartyFacts f = Party();
+    f.enemyOnParty = true;
+    Check(Walk(f) == ReadyStatus::PartyInCombat && Pull(f) == ReadyStatus::PartyInCombat, "a displaced enemy holds the walk and the pull");
+    EnemyOnPartyClock clock;
+    Check(EnemyOnPartyHolds(clock, true, 9, 1000) && !EnemyOnPartyHolds(clock, true, 9, 1000 + kEnemyOnPartyStaleMs),
+          "and for a bounded time when nothing changes");
+
+    // the displaced enemy that keeps a pack from being cleared goes stale as well: the same one for a minute counts no more
+    EnemyOnPartyClock packClock;
+    uint32_t t = 5000;
+    PackObservation lost;
+    lost.found = 3;
+    lost.displaced = EnemyOnPartyHolds(packClock, true, 42, t);
+    Check(DecidePackState(PackState::Engaged, lost) == PackState::Engaged, "a displaced enemy keeps the pack open");
+    t += kEnemyOnPartyStaleMs;
+    lost.displaced = EnemyOnPartyHolds(packClock, true, 42, t);
+    Check(DecidePackState(PackState::Engaged, lost) == PackState::Cleared, "a minute later, with nothing changed, the pack is cleared");
+
+    // no fear from the class AIs
+    Check(IsFearAction("fear") && IsFearAction("fear on cc") && IsFearAction("psychic scream") && IsFearAction("howl of terror") &&
+              IsFearAction("intimidating shout") && IsFearAction("scare beast"),
+          "the fear actions are known");
+    Check(IsFearAction("turn undead") && IsFearAction("turn evil"), "the paladin's turns make the unit run too");
+    Check(!IsFearAction("death coil") && !IsFearAction("polymorph") && !IsFearAction("taunt"), "Death Coil and the other holds are not");
+}
+
+void TestEnemyKind()
+{
+    EnemyKind mob;
+    mob.inFight = true;
+    mob.threatOnParty = true;
+    Check(CountsAsEnemy(mob), "a hostile unit with threat on a member is an enemy in a fight");
+    EnemyKind rat = mob;
+    rat.critter = true;
+    Check(!CountsAsEnemy(rat), "a critter drawn into the fight is no enemy, whatever its threat");
+    EnemyKind friendly = mob;
+    friendly.hostile = false;
+    Check(!CountsAsEnemy(friendly), "a unit that is not hostile to the party is none");
+    EnemyKind idle = mob;
+    idle.threatOnParty = false;
+    Check(!CountsAsEnemy(idle), "in a fight a unit with no threat on a member is none");
+    idle.inFight = false;
+    Check(CountsAsEnemy(idle), "before a pull the units around the pack are judged as before");
+    EnemyKind ward = idle;
+    ward.inFight = true;
+    ward.totemLike = true;
+    Check(CountsAsEnemy(ward), "a totem or a ward has no threat and is the plan's own business");
+    ward.critter = true;
+    Check(!CountsAsEnemy(ward), "but a critter never is");
+
+    // the facts as the plan builds them
+    Check(CountsAsEnemy(MakeEnemyKind(true, false, false, true, true, false)), "a critter that has a party member as its victim stays in the plan");
+    Check(!CountsAsEnemy(MakeEnemyKind(true, false, false, true, false, true)), "a critter with threat but no victim on the party does not");
+    Check(CountsAsEnemy(MakeEnemyKind(false, false, false, false, false, false)), "before a pull a neutral route unit stays in the plan");
+    Check(!CountsAsEnemy(MakeEnemyKind(true, false, false, false, false, false)), "a critter near the pack does not");
+    Check(CountsAsEnemy(MakeEnemyKind(false, false, false, true, false, true)), "in a fight a neutral unit the party fights is an enemy");
+    Check(!CountsAsEnemy(MakeEnemyKind(false, false, false, true, false, false)), "a neutral unit nobody fights is not");
+}
+
+void TestLeashOnParty()
+{
+    // a unit on a party member is never dropped by the flee guard's hold
+    float const leash = 30.0f, pickup = 200.0f;
+    LeashFacts onParty = MakeLeashFacts(true, true, true, 43.0f, /*victimInParty*/ true, /*victimIsTank*/ false, 20.0f, /*holdPosition*/ true);
+    Check(!onParty.holdPosition && onParty.targetAttackingParty, "a flee-guarded unit on a member: no hold");
+    Check(ChaseAllowed(onParty, leash, pickup), "the tank goes for it, 43 yards from the anchor");
+    LeashFacts onPartyFar = MakeLeashFacts(true, true, true, 90.0f, true, false, 20.0f, true);
+    Check(ChaseAllowed(onPartyFar, leash, pickup), "also far from the anchor (the pickup radius)");
+    LeashFacts onTank = MakeLeashFacts(true, true, true, 43.0f, true, true, 0.0f, true);
+    Check(ChaseAllowed(onTank, leash, pickup), "or on the tank itself");
+    LeashFacts forced = onParty;
+    forced.holdPosition = true;  // facts built by hand: the chase rule alone also keeps to it
+    Check(ChaseAllowed(forced, leash, pickup), "the chase rule does not drop a unit on a member whatever the hold says");
+    // an untouched runner that attacks nobody keeps the leash
+    LeashFacts runner = MakeLeashFacts(true, true, true, 43.0f, false, false, 0.0f, false);
+    Check(!ChaseAllowed(runner, leash, pickup), "an untouched runner that attacks nobody beyond the leash: not chased");
+    LeashFacts guardedRunner = MakeLeashFacts(true, true, true, 20.0f, false, false, 0.0f, true);
+    Check(guardedRunner.holdPosition && !ChaseAllowed(guardedRunner, leash, pickup), "a guarded runner on nobody: held as before");
+    LeashFacts near = MakeLeashFacts(true, true, true, 10.0f, false, false, 0.0f, false);
+    Check(ChaseAllowed(near, leash, pickup), "within the leash: chased");
+
+    // no walk on while an enemy is on a party member
+    PartyFacts f = Party();
+    Check(Walk(f) == ReadyStatus::Ready, "quiet party: ready");
+    f.enemyOnParty = true;
+    Check(Walk(f) == ReadyStatus::PartyInCombat, "an enemy on a member (no combat flag): no walk");
+    Check(Pull(f) == ReadyStatus::PartyInCombat, "... nor a pull");
+    f.enemyOnParty = false;
+    Check(Walk(f) == ReadyStatus::Ready, "gone: ready again");
+    Check(Pull(f) != ReadyStatus::PartyInCombat, "... the pull too");
+
+    // the hold is bounded: the same enemies at the same health for a minute are stale
+    EnemyOnPartyClock clock;
+    uint32_t t = 1000;
+    Check(EnemyOnPartyHolds(clock, true, 77, t), "an enemy on a member holds");
+    t += kEnemyOnPartyStaleMs - 1;
+    Check(EnemyOnPartyHolds(clock, true, 77, t), "... until the bound");
+    t += 1;
+    Check(!EnemyOnPartyHolds(clock, true, 77, t), "... and then it is stale");
+    Check(!EnemyOnPartyHolds(clock, true, 77, t + 5000), "... and stays stale while nothing changes");
+    Check(EnemyOnPartyHolds(clock, true, 78, t + 6000), "a change (health, another enemy) starts the clock again");
+    Check(!EnemyOnPartyHolds(clock, false, 0, t + 7000) && clock.since == 0, "nobody on the party: no hold, the clock is clear");
+    Check(EnemyOnPartyHolds(clock, true, 77, t + 8000), "a new enemy holds again");
+}
+
+void TestPlayerRez()
+{
+    // a dead bot's release is held for a real player who can resurrect, besides for a bot
+    RezFacts bots;  // as before: a bot resurrecter
+    bots.resurrecterAlive = true;
+    bots.partyInCombat = true;
+    bots.msDead = 30000;
+    Check(HoldRelease(bots), "a bot resurrecter holds during the fight");
+    bots.partyInCombat = false;
+    bots.msOutOfCombat = kRezCastWindowMs - 1;
+    Check(HoldRelease(bots), "and in its cast window");
+    bots.msOutOfCombat = kRezCastWindowMs;
+    Check(!HoldRelease(bots), "and not after it");
+    bots.partyInCombat = true;
+    bots.msDead = kRezHoldMaxMs;
+    Check(!HoldRelease(bots), "nor past its bound");
+    RezFacts none;
+    none.partyInCombat = true;
+    Check(!HoldRelease(none), "no resurrecter: released at once, as before");
+
+    RezFacts p;
+    p.playerResurrecter = true;
+    p.partyInCombat = true;
+    p.msDead = 5000;
+    Check(HoldRelease(p), "a real player who can resurrect: held during the fight");
+    p.msDead = kPlayerRezHoldMaxMs - 1000;
+    Check(HoldRelease(p), "a long fight, up to the player's own bound");
+    p.partyInCombat = false;
+    p.msOutOfCombat = kPlayerRezCastWindowMs - 1000;
+    p.msDead = kPlayerRezHoldMaxMs - 20000;
+    Check(HoldRelease(p), "and for about 90 seconds after it");
+    p.msOutOfCombat = kPlayerRezCastWindowMs;
+    Check(!HoldRelease(p), "then released");
+    p.partyInCombat = true;
+    p.msDead = kPlayerRezHoldMaxMs;
+    Check(!HoldRelease(p), "a fight that lasts for ever does not hold for ever");
+    p.msDead = 1000;
+    p.releaseWord = true;
+    Check(!HoldRelease(p), "the player's release word lets go at once");
+    bots.releaseWord = true;
+    bots.partyInCombat = true;
+    bots.msDead = 1000;
+    Check(!HoldRelease(bots), "also a bot's hold");
+    Check(ReleaseWordAfterDeath(5000, 4000) && ReleaseWordAfterDeath(5000, 5000), "a word after the death counts");
+    Check(!ReleaseWordAfterDeath(4000, 5000) && !ReleaseWordAfterDeath(0, 5000), "not one before it, nor none");
+    Check(ReleaseWordAfterDeath(100, 0xFFFFFF00u), "the clock wraps");
+
+    Check(PlayerRezHoldApplies(true, false, false), "a run a player asked for");
+    Check(!PlayerRezHoldApplies(false, false, false) && !PlayerRezHoldApplies(true, true, false) && !PlayerRezHoldApplies(true, false, true),
+          "not the canary, a test run or a campaign: bots alone behave as before");
+    Check(kPlayerRezHoldMaxMs < kRunBackEntryMaxMs, "the player's hold ends before the entry's bound for a dead bot");
+}
+
+void TestEventHold()
+{
+    // An event row's NPC that someone else started: hold while it runs, go on when it is over
+    EventHoldClock c;
+    uint32_t t = 1000;
+    EventHoldFacts idle;
+    idle.npcAlive = true;
+    idle.eligible = true;
+    Check(StepEventHold(c, 2, idle, t) == EventHold::Idle, "an NPC that stands idle: nobody started it");
+    t += 120000;
+    Check(StepEventHold(c, 2, idle, t) == EventHold::Idle, "and it stays idle however long we stand there");
+    EventHoldFacts fight = idle;
+    fight.partyFightsNear = true;
+    Check(StepEventHold(c, 2, fight, t + 1000) == EventHold::Idle, "a fight of the party near it is not the event's beginning");
+
+    // the player talks to it: it walks, the waves come
+    EventHoldFacts walking = idle;
+    walking.moving = true;
+    walking.scripted = true;
+    walking.bossKnown = true;
+    t += 5000;
+    Check(StepEventHold(c, 2, walking, t) == EventHold::Hold, "the NPC walks its escort: hold");
+    EventHoldFacts waves = idle;
+    waves.addsNear = true;
+    waves.npcInCombat = true;
+    waves.bossKnown = true;
+    t += 20000;
+    Check(StepEventHold(c, 2, waves, t) == EventHold::Hold, "waves at it: hold");
+    // it pauses between legs: a fight of the party near it keeps the event going, a still NPC alone for a while does not end it
+    // (the walk passes every few seconds)
+    EventHoldFacts paused = idle;
+    paused.bossKnown = true;
+    auto const run = [&](EventHoldClock& clock, EventHoldFacts const& facts, uint32_t ms) {
+        EventHold h = EventHold::Hold;
+        for (uint32_t end = t + ms; t < end && h == EventHold::Hold;)
+        {
+            t += 3000;
+            h = StepEventHold(clock, 2, facts, t);
+        }
+        return h;
+    };
+    Check(run(c, paused, 30000) == EventHold::Hold, "a pause between two legs: still hold");
+    EventHoldFacts partyFights = paused;
+    partyFights.partyFightsNear = true;
+    Check(run(c, partyFights, kEventQuietMs + 20000) == EventHold::Hold, "the party fighting near it: the event goes on");
+    Check(run(c, paused, kEventQuietMs - 10000) == EventHold::Hold, "under the quiet bound since the last sign: hold");
+    Check(run(c, paused, 20000) == EventHold::Quiet, "no sign of it for the quiet bound: the step's own bounds decide");
+
+    // the event's boss: seen alive, then dead
+    EventHoldClock b;
+    t = 5000;
+    EventHoldFacts noBossYet = walking;  // the boss is not there yet (script-spawned): not a kill
+    Check(StepEventHold(b, 2, noBossYet, t) == EventHold::Hold, "the boss is not spawned yet: hold");
+    EventHoldFacts bossUp = waves;
+    bossUp.bossAlive = true;
+    t += 10000;
+    Check(StepEventHold(b, 2, bossUp, t) == EventHold::Hold, "the boss fights: hold");
+    EventHoldFacts bossDead = paused;
+    bossDead.bossAlive = false;
+    bossDead.partyFightsNear = false;
+    t += 8000;
+    Check(StepEventHold(b, 2, bossDead, t) == EventHold::Done, "the boss that was alive is dead: the event is over");
+    EventHoldFacts noBossRow = walking;
+    noBossRow.bossKnown = false;
+    EventHoldClock n;
+    Check(StepEventHold(n, 4, noBossRow, 1000) == EventHold::Hold, "a row with no known boss: hold on the NPC's own signs");
+
+    // a fight of the party (the walk does not run in it) is no quiet: the clock does not run through passes far apart
+    EventHoldClock fightGap;
+    Check(StepEventHold(fightGap, 2, walking, 1000) == EventHold::Hold, "started");
+    Check(StepEventHold(fightGap, 2, paused, 1000 + 5 * kEventQuietMs) == EventHold::Hold,
+          "the first pass after a long fight: the event went on meanwhile, no quiet yet");
+    {
+        uint32_t tq = 1000 + 5 * kEventQuietMs;
+        EventHold h = EventHold::Hold;
+        for (uint32_t n = 0; n < 2 * kEventQuietMs / 3000 && h == EventHold::Hold; ++n)
+        {
+            tq += 3000;
+            h = StepEventHold(fightGap, 2, paused, tq);
+        }
+        Check(h == EventHold::Quiet, "but passes close together with no sign do end in the quiet bound");
+    }
+
+    // what is no event to hold for: a plain walk, a hostile or stand-spot row, a run of bots alone
+    {
+        EventHoldClock wander;
+        EventHoldFacts plain = idle;
+        plain.moving = true;
+        plain.npcInCombat = true;
+        Check(StepEventHold(wander, 2, plain, 1000) == EventHold::Idle && StepEventHold(wander, 2, plain, 5000) == EventHold::Idle,
+              "an NPC that only walks or fights is no escort");
+        EventHoldFacts stray = walking;
+        stray.eligible = EventHoldEligible(true, false, false, false, true, true);
+        EventHoldClock hostile;
+        Check(!stray.eligible && StepEventHold(hostile, 2, stray, 1000) == EventHold::Idle,
+              "a hostile NPC with a script (a boss, a wanderer) is no event to hold for");
+        Check(EventHoldEligible(true, false, false, false, false, false), "a friendly NPC of a run with a player");
+        Check(!EventHoldEligible(true, false, false, true, false, false), "a row with a stand spot is held at the spot");
+        Check(!EventHoldEligible(true, false, false, false, true, false) && !EventHoldEligible(true, false, false, false, false, true),
+              "hostile, or an attackable target");
+        Check(!EventHoldEligible(false, false, false, false, false, false), "a run nobody asked for (canary, bots alone)");
+        Check(!EventHoldEligible(true, true, false, false, false, false) && !EventHoldEligible(true, false, true, false, false, false),
+              "a test run or a validation campaign");
+        // a hold that began cannot be kept up by a NPC that turns hostile or by a run that is no player's: idle at once
+        EventHoldClock turned;
+        Check(StepEventHold(turned, 2, walking, 1000) == EventHold::Hold, "started");
+        EventHoldFacts nowHostile = walking;
+        nowHostile.eligible = false;
+        Check(StepEventHold(turned, 2, nowHostile, 4000) == EventHold::Idle, "no longer eligible: no hold");
+    }
+
+    // the NPC dies or goes: over
+    EventHoldClock d;
+    Check(StepEventHold(d, 2, walking, 1000) == EventHold::Hold, "started");
+    EventHoldFacts gone;
+    gone.npcAlive = false;
+    gone.eligible = true;
+    Check(StepEventHold(d, 2, gone, 5000) == EventHold::Done, "the NPC is dead or despawned: over");
+    EventHoldClock never;
+    Check(StepEventHold(never, 2, gone, 1000) == EventHold::Idle, "an NPC that was never seen in its event and is not there: idle");
+
+    // an upper bound
+    EventHoldClock m;
+    uint32_t tm = 1;
+    EventHold last = EventHold::Hold;
+    for (; tm < kEventHoldMaxMs + 10000 && last == EventHold::Hold; tm += 5000)
+        last = StepEventHold(m, 2, walking, tm);
+    Check(last == EventHold::TimedOut && tm - 5000 >= kEventHoldMaxMs, "a hold that goes on without end is bounded");
+
+    // another step starts over
+    Check(StepEventHold(m, 3, idle, tm) == EventHold::Idle, "another step: its own clock");
+    Check(StepEventHold(m, 2, walking, tm + 1000) == EventHold::Hold && m.startTs == tm + 1000, "and the first again starts afresh");
+
+    // the clock wraps like the game's
+    EventHoldClock w;
+    Check(StepEventHold(w, 2, walking, 0xFFFFFF00u) == EventHold::Hold && StepEventHold(w, 2, walking, 0x00001000u) == EventHold::Hold,
+          "a wrapped clock is no timeout");
+    Check(!LivenessCountsEvent("event_hold"), "the hold's records are no progress for the stall watch");
+}
+
+void TestCcOrderAura()
+{
+    uint32_t const roots = uint32_t(CcKind::Roots), poly = uint32_t(CcKind::Polymorph), sleep = uint32_t(CcKind::Hibernate);
+    Check(CcOrderAuraCounts(roots, false, true), "a root counts for a root order");
+    Check(CcOrderAuraCounts(roots, true, false), "a hold aura counts for a root order as before");
+    Check(!CcOrderAuraCounts(roots, false, false), "no hold and no root: nothing for a root order");
+    for (uint32_t k = 0; k < kCcKinds; ++k)
+        if (k != roots)
+            Check(!CcOrderAuraCounts(k, false, true), "a root is no hold for any other kind");
+    Check(CcOrderAuraCounts(poly, true, false) && CcOrderAuraCounts(sleep, true, false), "a polymorph and a sleep count for their kind as before");
+    Check(CcOrderAuraCounts(poly, true, true), "a hold aura that is also a root counts for every kind, as before");
+    Check(!CcOrderAuraCounts(poly, false, false) && !CcOrderAuraCounts(uint32_t(CcKind::Count), false, true),
+          "nothing counts for a kind with no hold and no root, nor for no kind in particular");
+}
+
 int main()
 {
+    TestGearBand();
     TestDropDecision();
     TestLeadership();
     TestHealer();
@@ -8400,6 +15506,7 @@ int main()
     TestPack();
     TestPull();
     TestLeash();
+    TestStaleWalk();
     TestTargets();
     TestRecovery();
     TestStragglerLimits();
@@ -8416,6 +15523,14 @@ int main()
     TestInteraction();
     TestMissingDoor();
     TestKeyUser();
+    TestUnitFellFromRow();
+    TestPullStand();
+    TestMeleeStand();
+    TestThreatHold();
+    TestShotRange();
+    TestMarksWait();
+    TestStandMove();
+    TestWayStop();
     TestPauseGates();
     TestQueuedLeaderChange();
     TestRecoveryDelta();
@@ -8424,6 +15539,9 @@ int main()
     TestRouteScope();
     TestEventCreature();
     TestDurationWindow();
+    TestGuardParts();
+    TestTalentSignature();
+    TestStrategySetKey();
     TestStepWalkAndAvailability();
     TestMoonRelease();
     TestMasterGate();
@@ -8433,6 +15551,7 @@ int main()
     TestDpsSpec();
     TestPartySet();
     TestBearPull();
+    TestWalkForm();
     TestBossOutOfPackScan();
     TestQueueStart();
     TestSimPlayer();
@@ -8442,6 +15561,18 @@ int main()
     TestLivenessWaitsForPlayer();
     TestPlayerHold();
     TestPartyChat();
+    TestEventHold();
+    TestPlayerRez();
+    TestLeashOnParty();
+    TestControlledOpening();
+    TestPeel();
+    TestEnemyKind();
+    TestDisplacedEnemy();
+    TestTankStand();
+    TestFarFight();
+    TestManaWaitWayOut();
+    TestDpsManaAndSitting();
+    TestWardFight();
     TestUseByState();
     TestChestUse();
     TestFightWatch();
@@ -8451,6 +15582,9 @@ int main()
     TestTalkTargetGone();
     TestValidationRefill();
     TestLeverChoice();
+    TestPoolStart();
+    TestPartyGroup();
+    TestGearSummary();
     TestSpawnSpots();
     TestRouteWaypointFallback();
     TestSessionHygiene();
@@ -8460,23 +15594,53 @@ int main()
     TestStandMarkHold();
     TestTankOpensBoss();
     TestTankOpensPack();
+    TestArrivalHold();
+    TestCcOpen();
+    TestCcReach();
+    TestInterrupts();
+    TestLeaderHold();
+    TestOwnRangedPull();
     TestHeroicRest();
+    TestBleedRest();
+    TestHealProbe();
     TestConeDodge();
+    TestPullEndHeld();
+    TestGroundHazard();
     TestThreatTable();
+    TestKickList();
+    TestCcNeed();
+    TestCcNeedGate();
+    TestThreatWiring();
     TestBossFightTelemetry();
+    TestScriptStall();
     TestEvadingUnits();
     TestEnemyCasts();
     TestLivenessMove();
     TestSkipAfterWipe();
     TestExtraPack();
+    TestPullTelemetry();
+    TestPrePull();
     TestBossState();
     TestNearZone();
     TestStandSpot();
+    TestJumpStep();
     TestKillFirst();
     TestTeamRows();
     TestBringSpot();
     TestWalkStuckWatch();
     TestAvoidAoeStrategy();
+    TestForcedExit();
+    RunScanTests(g_checks, g_failures);
+    TestCapability();
+    TestDrownGuard();
+    TestDryGround();
+    TestQueueFill();
+    TestAutostart();
+    TestFleeGuard();
+    TestCcExtras();
+    TestDrinkOrderLiveness();
+    TestBuffUp();
+    TestCcOrderAura();
     std::printf("%d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
 }

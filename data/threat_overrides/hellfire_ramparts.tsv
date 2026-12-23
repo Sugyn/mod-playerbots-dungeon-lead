@@ -1,13 +1,25 @@
 # Facts for this dungeon; format and rules: tools/threat/overrides.py, docs/threat-table.md.
 # The data wins where a fact here does not fit it (see the conflict report of tools/gen_threat_table.py).
 map	543	Hellfire Ramparts
-unit	17309	Hellfire Watcher	prio=1;interrupt=12039	Heals itself and its group; the heal is the cast to stop.
+unit	17309	Hellfire Watcher	prio=1;interrupt=12039;kick=8362,12039,30643	Heals itself and its group; the heal is the cast to stop.
 pack	17306,17309	Watchkeeper Gargolmar;Hellfire Watcher	kill=17309,17306;cc=17309:polymorph	Both healers are dealt with before the boss: one dies at once, the other stays held for the whole fight when a control user is there; without one the tank keeps the boss and the healers die one after the other.
 unit	17455	Bonechewer Beastmaster	prio=5	Strong melee; left alive it calls more hounds into the fight. Sheep and traps do not work on it. It dies first in its pack (the pack line below).
 pack	17455,17271	Bonechewer Beastmaster;Bonechewer Destroyer	kill=17455	The Beastmaster dies first: left alive it calls more hounds into the fight.
 unit	17281	Bonechewer Ripper	prio=5	Strong melee; it grows stronger with every caster that dies before it. Cannot be polymorphed. It dies before the casters of its pack (the pack line below).
-pack	17281,17478	Bonechewer Ripper;Bleeding Hollow Scryer	kill=17281	The Ripper dies before the Scryers: it grows stronger with every caster that dies before it.
-unit	17478	Bleeding Hollow Scryer	interrupt=30615,12471,15232	Fears the group and throws shadow bolts; the fear is stopped first.
-unit	17540	Fiendish Hound	prio=3;goes_for_healer=1	Summoned by the boss of the tower; burns thousands of mana and runs at casters, so one member kills each hound at once.
+pack	17281,17478	Bonechewer Ripper;Bleeding Hollow Scryer	kill=17281;min=4;holds=0	The Ripper dies before the Scryers: it grows stronger with every caster that dies before it. A group of this kind does not hurt the party: no crowd control is spent on it.
+unit	17269	Bleeding Hollow Darkcaster	damage=15241,36807;kick=20754,36808	Scorch is the cast bar spell of this caster that is completed most often shortly before a member dies, more than its numbers say: it is not left alone as a minor cast while only one interrupt is ready. Rain of Fire (a nine-second channel on the group) is the one cast that is stopped when the kick list is on.
+unit	17478	Bleeding Hollow Scryer	interrupt=30615;kick=30615	Fears the group; the fear is the cast to stop. Its shadow bolts hit little and are left to the class AI.
+unit	17540	Fiendish Hound	prio=3;goes_for_healer=1;kick=none	Summoned by the boss of the tower; burns thousands of mana and runs at casters, so one member kills each hound at once; its Mana Burn is left to that.
 boss	17308	Omor the Unscarred	adds_first=17540	One member kills the hounds as they appear; the curse hurts everyone near the cursed member, so the group spreads out.
 unit	17280	Shattered Hand Warhound		Not an elite, but hits cloth wearers hard; the tank takes them.
+# Must-kick list (kick=): the casts of a unit that are worth an interrupt order; kick=none: nothing of the unit is ordered.
+unit	17308	Omor the Unscarred	kick=none	Immune to interrupt, silence and stun: nothing it casts can be stopped.
+unit	17536	Nazan	kick=none	Immune to interrupt, silence and stun: nothing it casts can be stopped.
+unit	17307	Vazruden the Herald	kick=none	Its casts are scripted; nothing on a cast bar.
+# Crowd control need (min=, holds=): groups that hurt without crowd control; see tools/threat/overrides.py.
+pack	17259,17264	Bonechewer Hungerer;Bonechewer Ravener	cc=17259:polymorph;min=3;holds=1	A group of this kind hurts the party without crowd control: Bonechewer Hungerer is held (one hold).
+pack	17264,17269,17270,17271,17280	Bonechewer Ravener;Bleeding Hollow Darkcaster;Bleeding Hollow Archer;Bonechewer Destroyer;Shattered Hand Warhound	cc=17269:polymorph,17269:polymorph;min=5;holds=2	A group of five or more of this kind hurts the party without crowd control: Bleeding Hollow Darkcaster are held (two holds).
+pack	17264,17269,17271,17280	Bonechewer Ravener;Bleeding Hollow Darkcaster;Bonechewer Destroyer;Shattered Hand Warhound	cc=17269:polymorph,17269:polymorph;min=5;holds=2	A group of five or more of this kind hurts the party without crowd control: Bleeding Hollow Darkcaster are held (two holds).
+pack	17264,17270,17271,17280	Bonechewer Ravener;Bleeding Hollow Archer;Bonechewer Destroyer;Shattered Hand Warhound	cc=17264:polymorph,17270:polymorph;min=5;holds=2	A group of five or more of this kind hurts the party without crowd control: Bonechewer Ravener and Bleeding Hollow Archer are held (two holds).
+pack	17264,17271,17280,17455	Bonechewer Ravener;Bonechewer Destroyer;Shattered Hand Warhound;Bonechewer Beastmaster	kill=17455;cc=17264:polymorph;min=5;holds=1	A group of five or more of this kind hurts the party without crowd control: Bonechewer Ravener is held (one hold).
+pack	17259,17264,17269,17271,17280	Bonechewer Hungerer;Bonechewer Ravener;Bleeding Hollow Darkcaster;Bonechewer Destroyer;Shattered Hand Warhound	min=5;holds=0	A group of this kind does not hurt the party: no crowd control is spent on it.

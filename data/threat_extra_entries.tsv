@@ -1,6 +1,7 @@
 # Creatures that fight in a route map without a spawn of their own: the instance script swaps them in, a boss script
 # summons them, or a boss splits into copies. They get a row like every other creature. `none` rows are entries that
-# stay without a row on purpose. Columns: map, entry, name (checked against the database), row|boss|none, note.
+# stay without a row on purpose. `notboss` rows name an entry that a route row of the kind event lists but that is no
+# boss (it has its row anyway). Columns: map, entry, name (checked against the database), row|boss|none|notboss, note.
 map	entry	name	use	note
 543	17517	Hellfire Sentry	row	Brought into a boss fight by a script.
 543	17536	Nazan	boss	The dragon that the Herald rides; it lands and fights on its own.
@@ -26,3 +27,4 @@ map	entry	name	use	note
 0	19668	Shadowfiend	none	A pet of a party member, never an enemy.
 0	31216	Mirror Image	none	A pet of a party member, never an enemy.
 0	37994	Water Elemental	none	A pet of a party member, never an enemy.
+600	26621	Ghoul Tormentor	notboss	A route row of the kind event names it (a group that is left to the next row), but it is an ordinary creature.

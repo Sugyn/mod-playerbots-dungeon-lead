@@ -13,11 +13,13 @@
  *
  * `canarytest` drives an on-demand, SOAP-reachable end-to-end test of the DungeonLead logic
  * without a live game session (see docs/architecture.md). `validate` runs the live
- * validation campaign (DungeonValidationCampaign.h, tools/live_validation/README.md).
+ * validation campaign (DungeonValidationCampaign.h, tools/live_validation/README.md). `scan` runs the
+ * dungeon scan (DungeonScan.h, docs/scan.md).
  */
 
 #include "Chat.h"
 #include "DungeonLead/DungeonLeadCanary.h"
+#include "DungeonLead/DungeonScan.h"
 #include "DungeonLead/DungeonValidationCampaign.h"
 #include "ScriptMgr.h"
 
@@ -97,6 +99,43 @@ namespace
         return true;
     }
 
+    // scan <lfgId> [lfgId...] | scan status | scan stop
+    bool HandleDungeonLeadScanCommand(ChatHandler* handler, char const* args)
+    {
+        std::istringstream iss(args ? args : "");
+        std::string tok;
+        std::vector<uint32> ids;
+        while (iss >> tok)
+        {
+            if (tok == "status")
+            {
+                handler->PSendSysMessage(DungeonLead::ScanStatus());
+                return true;
+            }
+            if (tok == "stop")
+            {
+                handler->PSendSysMessage(DungeonLead::StopScan());
+                return true;
+            }
+            try
+            {
+                ids.push_back(static_cast<uint32>(std::stoul(tok)));
+            }
+            catch (std::exception const&)
+            {
+                ids.clear();
+                break;
+            }
+        }
+        if (ids.empty())
+        {
+            handler->PSendSysMessage("Usage: .dungeonlead scan <lfgId> [lfgId...] | status | stop");
+            return true;
+        }
+        handler->PSendSysMessage(DungeonLead::StartScan(ids));
+        return true;
+    }
+
     class dungeon_lead_commandscript : public CommandScript
     {
     public:
@@ -107,6 +146,7 @@ namespace
             static ChatCommandTable dungeonLeadTable = {
                 {"canarytest", HandleDungeonLeadCanaryTestCommand, SEC_GAMEMASTER, Console::Yes},
                 {"validate", HandleDungeonLeadValidateCommand, SEC_GAMEMASTER, Console::Yes},
+                {"scan", HandleDungeonLeadScanCommand, SEC_GAMEMASTER, Console::Yes},
             };
             static ChatCommandTable root = {{"dungeonlead", dungeonLeadTable}};
             return root;

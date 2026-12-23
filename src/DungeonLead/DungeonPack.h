@@ -75,6 +75,7 @@ struct DungeonPackSighting
     // dead (DungeonLeadKernel::ResolvePack), and the nearest one's distance from the row
     uint32_t farRejected = 0;
     float farRejectedYd = 0.f;
+    uint32_t fallen = 0;  // living units of the row that dropped off its floor (DungeonLeadKernel::UnitFellFromRow)
 };
 
 namespace DungeonPacks

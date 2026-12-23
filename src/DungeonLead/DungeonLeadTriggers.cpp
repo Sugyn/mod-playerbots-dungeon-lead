@@ -22,6 +22,12 @@ bool DungeonLeadIdleTrigger::IsActive()
     return DungeonLead::IsOn(botAI) && DungeonLead::InFiveMan(bot) && !DungeonPartyState::LeaderFightsEnemy(bot);
 }
 
+bool DungeonLeadWalksInFightTrigger::IsActive()
+{
+    return bot->isMoving() && bot->IsInCombat() && DungeonLead::IsOn(botAI) && DungeonLead::InFiveMan(bot) &&
+           DungeonPartyState::LeaderFightsEnemy(bot);
+}
+
 bool DungeonLeadBossNearTrigger::IsActive()
 {
     if (!DungeonLead::IsOn(botAI) || !DungeonLead::InFiveMan(bot))
@@ -32,10 +38,13 @@ bool DungeonLeadBossNearTrigger::IsActive()
         return false;
 
     // The marks are held back on the way to a stand spot (DungeonTargetManager::StandMarksHeld): the
-    // action would find nothing to do on every tick of the walk.
-    if (sDungeonRouteMgr.HasState(bot->GetGUID()) &&
-        DungeonTargetManager::StandMarksHeld(botAI, sDungeonRouteMgr.State(bot->GetGUID())))
-        return false;
+    // action would find nothing to do on every tick of the walk. The same while the marks wait for the pull.
+    if (sDungeonRouteMgr.HasState(bot->GetGUID()))
+    {
+        DungeonLeadState const& st = sDungeonRouteMgr.State(bot->GetGUID());
+        if (DungeonTargetManager::StandMarksHeld(botAI, st) || DungeonTargetManager::MarksWait(botAI, st))
+            return false;
+    }
 
     Creature* boss = DungeonLead::FindBossNear(botAI, 60.0f);
     if (!boss)

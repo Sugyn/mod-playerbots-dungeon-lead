@@ -93,6 +93,26 @@ DungeonPack DungeonPacks::ForStep(DungeonRoute const& route, uint32_t stepIndex,
     return pack;
 }
 
+DungeonRouteStep const* DungeonPacks::RouteBossRow(DungeonRoute const& route, Creature const* c)
+{
+    for (DungeonRouteStep const& step : route.steps)
+    {
+        if (step.entry != c->GetEntry())
+            continue;
+        // a boss row names every unit of its entry: no position to measure
+        float dist = 0.f;
+        if (step.kind != DungeonRouteKind::Boss)
+        {
+            dist = SpawnDistanceTo(c, step.x, step.y, step.z);
+            for (DungeonRouteStep::SpawnSpot const& spot : step.spawnSpots)
+                dist = std::min(dist, SpawnDistanceTo(c, spot.x, spot.y, spot.z));
+        }
+        if (::IsRouteBossUnit(step.kind, step.entry, c->GetEntry(), dist, kMemberRadius))
+            return &step;
+    }
+    return nullptr;
+}
+
 bool DungeonPacks::IsRouteBossUnit(DungeonRoute const& route, Creature const* c)
 {
     return RouteBossRow(route, c) != nullptr;
@@ -186,6 +206,13 @@ DungeonPackSighting DungeonPacks::Observe(Player* bot, DungeonPack const& pack, 
         f.attackingParty = std::find(partyAttackers.begin(), partyAttackers.end(), c) != partyAttackers.end();
         f.distToPack = c->GetExactDist(pack.x, pack.y, pack.z);
         f.spawnDistToPack = SpawnDistance(c, pack);
+        f.otherLevel = SpawnOffLevel(c, pack);
+        if (f.alive && f.expectedEntry && !f.attackingParty && UnitFell(c, pack))
+        {
+            f.alive = false;
+            if (!f.otherLevel && f.spawnDistToPack <= kPackMemberRadius)
+                ++sighting.fallen;
+        }
         facts.push_back(f);
     }
 
@@ -197,7 +224,7 @@ DungeonPackSighting DungeonPacks::Observe(Player* bot, DungeonPack const& pack, 
             rowKilled = rowKilled || sDungeonRouteMgr.KilledNear(instanceId, entry, pack.x, pack.y, pack.z, kPackMemberRadius);
     DungeonLeadKernel::PackResolution const r =
         DungeonLeadKernel::ResolvePack(facts, lockedIds, kPackMemberRadius,
-                                       pack.bossPack ? DungeonLeadKernel::kNoLeadLimit : DungeonLeadKernel::kPackLeadRadius,
+                                       DungeonLeadKernel::RowLeadLimit(pack.bossPack, pack.hasStand, kPackMemberRadius),
                                        rowKilled);
     bool const remembered = sighting.observation.rememberedKilled;
     sighting.observation = r.observation;

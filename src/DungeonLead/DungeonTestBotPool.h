@@ -13,6 +13,7 @@
 #include "SharedDefines.h"
 #include "ObjectGuid.h"
 
+#include <map>
 #include <string>
 #include <vector>
 
@@ -71,8 +72,11 @@ namespace DungeonLead
     // spec the way Tank/Healer do) - Randomize()'s own spec choice is left as-is. For Mage,
     // additionally verifies Polymorph (spell 118) is known before reporting Ready; other classes'
     // CC is not independently verified.
+    // `accountRank` (optional): a rank per account id, lower is taken first, accounts not in it rank 0; the
+    // caller that wants its bots spread over the accounts (one account can open only a few instances an
+    // hour) hands it in. Without it the first fitting character is taken.
     bool AcquireDpsTestBot(uint8 classId, uint32 targetLevel, std::string& outMessage, std::string* outName = nullptr,
-                           int partyTeam = TEAM_NEUTRAL);
+                           int partyTeam = TEAM_NEUTRAL, std::map<uint32, uint64> const* accountRank = nullptr);
     // A seat of the validation party set (DungeonLeadKernel::PartySeats): any class in any role, with
     // the seat's own premade spec (`specNo`, DungeonLeadKernel::kKeepSpec = the randomizer's). The bot
     // is prepared for the seat - the spec set unless the randomizer rolled it, fitted out for it - and
@@ -87,6 +91,12 @@ namespace DungeonLead
     int ChooseTestPartyTeam(std::vector<uint8> const& dpsClasses);
     // The faction (TeamId) of a leased test bot, TEAM_NEUTRAL when it has no lease.
     int TestBotTeam(std::string const& name);
+    // The character of a lease by its name (ObjectGuid::Empty when there is none), and whether the lease is
+    // in the Ready state: logged in, prepared and verified.
+    ObjectGuid TestBotGuid(std::string const& name);
+    // The account of a lease by its name, 0 when there is none.
+    uint32 TestBotAccount(std::string const& name);
+    bool TestBotReady(std::string const& name);
 
     // Forms complete 5-bot parties directly out of every currently idle (`Ready` or `Leased`, not
     // already in a group) lease and sends them straight into `lfgId`'s dungeon. Deliberately
@@ -112,8 +122,33 @@ namespace DungeonLead
     bool TestPartyActive(std::string const& tankName, bool& assembling);
 
     // Parties formed by RunTestParty() still assembling (session not started yet). Counted in the
-    // shared canary concurrency budget like a running session.
-    uint32 PendingTestPartyCount();
+    // shared canary concurrency budget like a running session. A solo queue fill of a real player holds
+    // bots and so counts too, unless `withQueueFills` is false.
+    uint32 PendingTestPartyCount(bool withQueueFills = true);
+
+    // Where a lease is on its way to being usable (the solo queue fill takes bots one by one and waits for them).
+    enum class TestBotReadiness : uint8
+    {
+        Pending,   // logging in or being prepared
+        Ready,     // prepared and idle, or already taken for a queue
+        Failed,    // the login timed out or the preparation failed
+        Unknown,   // no lease of that name
+    };
+    TestBotReadiness TestBotLeaseReadiness(std::string const& name, ObjectGuid* guid = nullptr);
+    // Marks a lease as taken for the solo queue fill: RunTestParty (validation parties) leaves it alone and the canary does
+    // not take its character (IsTestBotReserved). The mark goes with the lease.
+    bool ReserveTestBot(std::string const& name);
+    bool IsTestBotReserved(ObjectGuid guid);
+    // A Ready bot goes to the dungeon finder on its own and is counted as leased (no entry to a dungeon by the pool).
+    // It stays calm (immune to creatures) and alive in its place while it waits in the finder: a bot that is dead or
+    // in combat declines the finder's proposal. The idle care takes the calm off as soon as the bot has a group.
+    // False if it is not Ready.
+    bool TakeTestBotForQueue(std::string const& name);
+    // What a bot waiting in the finder needs before it can answer a proposal: stood up when dead, taken out of
+    // combat when in it. Returns what was done ("" when nothing was needed).
+    std::string SettleTestBotForQueue(std::string const& name);
+    // One line about the bot for the log: map, alive, combat, calm, group (why a bot left the finder).
+    std::string TestBotQueueState(std::string const& name);
 
     // Whether `guid` is a character this pool holds a lease on.
     bool IsTestBotLeased(ObjectGuid guid);

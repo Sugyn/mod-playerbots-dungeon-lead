@@ -98,9 +98,11 @@ namespace
     // What needs recovering right now, and who it is about.
     // `pullHoldExpired`: the pull at the current pack has waited past kPullHoldStillMaxMs for a
     // member outside the soft range - that spread is a regroup here.
-    RecoveryReason Observe(PlayerbotAI* botAI, DungeonPartySnapshot const& party, bool pullHoldExpired, Player*& who)
+    RecoveryReason Observe(PlayerbotAI* botAI, DungeonPartySnapshot const& party, bool pullHoldExpired, Player*& who,
+                           bool& byPlayer)
     {
         who = nullptr;
+        byPlayer = false;
         Player* bot = botAI->GetBot();
         Group* group = bot->GetGroup();
         if (group && group->GetLeaderGUID() != bot->GetGUID())
@@ -145,6 +147,7 @@ namespace
                 return RecoveryReason::PartyFragmented;
             }
         }
+        byPlayer = r.byPlayer;
         return DungeonLeadKernel::RecoveryFor(r.status, healerAlive);
     }
 }
@@ -195,10 +198,14 @@ bool DungeonRecoveryController::Update(PlayerbotAI* botAI, DungeonPartySnapshot 
                            jumpWaitsForPlayer) &&  // only the wait for the player goes on (observed below)
                           !DungeonLead::MidJump(st, bot, now);  // or the leader is in its flight
     Player* who = nullptr;
+    bool resourceByPlayer = false;
     // "The player is too far" from a leader that is not the party's position (dead, in the
     // graveyard's map, on its way back) is no recovery: see RecoveryObservedFor.
     RecoveryReason const observed = DungeonLeadKernel::RecoveryObservedFor(
-        eligible ? Observe(botAI, party, pullHoldExpired, who) : RecoveryReason::None, party.facts);
+        eligible ? DungeonLeadKernel::JumpRecoveryObserved(st.jumpPhase == DungeonLeadKernel::JumpPhase::Jumping,
+                                                           Observe(botAI, party, pullHoldExpired, who, resourceByPlayer))
+                 : RecoveryReason::None,
+        party.facts);
 
     // A fight is not waiting: a recovery kept open through one starts its clocks over when the fight
     // is over (DungeonLeadKernel::RestartAfterFight), so a long fight cannot use up the windows or
@@ -341,7 +348,13 @@ bool DungeonRecoveryController::Update(PlayerbotAI* botAI, DungeonPartySnapshot 
                                                          getMSTimeDiff(st.recovery.episodeSince, now), policy);
     if (waitsForPlayer)
         step = DungeonLeadKernel::DecidePlayerWait(playerWaitMs);
-    if (step == RecoveryStep::Abort && st.recovery.step != RecoveryStep::Escalate)
+    else if (DungeonLeadKernel::PlayerResourceWait(
+                 observed, resourceByPlayer,
+                 DungeonLeadKernel::SessionRequestedByPlayer(true, st.origin == DungeonLeadSessionOrigin::AutoCanary)))
+        step = DungeonLeadKernel::DecidePlayerWait(msInReason);  // a real player's drink or mana: no recovery window ends the run
+    bool const abortTurned =
+        DungeonLeadKernel::AbortWaitsForEscalation(step == RecoveryStep::Abort, st.recovery.step == RecoveryStep::Escalate);
+    if (abortTurned)
         step = RecoveryStep::Escalate;  // the clock ran on through a fight: still try the escalation once
     // A bot straggler that stands still is stuck: skip the walk back and bring it. The clock runs
     // across the recovery ending and starting again (the walk back clears it each time).
@@ -459,6 +472,38 @@ bool DungeonRecoveryController::Update(PlayerbotAI* botAI, DungeonPartySnapshot 
                                  (who ? who->GetName() : "-");
             if (movable)
             {
+                // Not into enemies: a group that is awake near the leader and not fighting the party wakes at the
+                // arrival of a lone member, who dies there (a revived healer over and over). Hold the escalation while
+                // one is near, up to DungeonLeadKernel::kBringSpotWaitMaxMs, and look again next tick.
+                float nearestEnemy = -1.f;
+                uint32 const dangers = BringSpotDangers(bot, who, nearestEnemy);
+                uint32 heldMs = 0;
+                if (dangers > 0)
+                {
+                    heldMs = DungeonLeadKernel::ObserveGapClock(st.bringHold, now);
+                    bool const partyFighting = bot->IsInCombat() || !st.fightUnits.empty();
+                    // (the hold only uses the time before the abort; an abort that is due brings at once)
+                    uint32 const msBeforeAbort = DungeonLeadKernel::MsBeforeAbort(
+                        abortTurned, msInReason, getMSTimeDiff(st.recovery.episodeSince, now), policy);
+                    if (DungeonLeadKernel::DecideBringSpot(partyFighting, dangers, heldMs, msBeforeAbort) ==
+                        DungeonLeadKernel::BringSpotVerdict::Hold)
+                    {
+                        if (heldMs == 0)
+                            DungeonLead::RecordEventV2(botAI, "bring_held",
+                                                       DungeonLeadKernel::JsonLine()
+                                                           .Str("reason", DungeonLeadKernel::ToString(observed))
+                                                           .Str("who", who->GetName())
+                                                           .Num("enemies", dangers)
+                                                           .Num("nearest", nearestEnemy)
+                                                           .Num("limit_ms", DungeonLeadKernel::kBringSpotWaitMaxMs)
+                                                           .Done());
+                        // the step stays Escalate: the recovery's clocks are not touched, and the next tick asks
+                        // again (EscalationTicks); an abort the clocks decide is not turned into one more escalation
+                        break;
+                    }
+                    detail += " enemies_near=" + std::to_string(dangers) + " held_ms=" + std::to_string(heldMs);
+                }
+                st.bringHold = DungeonLeadKernel::GapClock();
                 detail += " action=brought_to_leader";
                 if (observed == RecoveryReason::PartyFragmented)
                     DungeonLead::NoteStragglerBrought(st, who->GetGUID().GetRawValue());

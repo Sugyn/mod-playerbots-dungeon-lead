@@ -6,6 +6,7 @@
  * License, version 2, or (at your option) any later version - see LICENSE in this repository.
  */
 
+#include "DungeonPullController.h"
 #include "DungeonRouteMgr.h"
 #include "DungeonEnemyCasts.h"
 
@@ -61,11 +62,13 @@ void DungeonRouteMgr::Load()
             step.z = f[10].Get<float>();
             step.note = f[11].Get<std::string>();
 
-            // `stand=` is for boss, required, event and heroic_only rows, `first=` for the first three (tools/validate_routes.py
+            // `stand=` is for boss, required, optional (not path anchors), event and heroic_only rows, `first=` for boss,
+            // required and event rows (tools/validate_routes.py
             // rejects them elsewhere); a malformed token is no spot (DungeonLeadKernel::ParseStandNote)
             bool const fightRow = step.kind == DungeonRouteKind::Boss || step.kind == DungeonRouteKind::Required ||
                                   step.kind == DungeonRouteKind::Event;
-            if (fightRow || step.kind == DungeonRouteKind::HeroicOnly)
+            if (fightRow || step.kind == DungeonRouteKind::HeroicOnly ||
+                (step.kind == DungeonRouteKind::Optional && step.entry > kPathAnchorEntry))
             {
                 DungeonLeadKernel::StandNote const stand = DungeonLeadKernel::ParseStandNote(step.note);
                 if (stand.kind == DungeonLeadKernel::StandNoteKind::Spot)
@@ -378,6 +381,7 @@ void DungeonRouteMgr::ResetState(ObjectGuid guid)
         }
         states.erase(it);
     }
+    DungeonPullController::ForgetLeader(guid);
     DungeonLead::EnemyCastsClose(guid.GetRawValue());
     if (observer)
         observer(guid, tag);
@@ -569,6 +573,9 @@ char const* ToString(DungeonFailureReason v)
         case DungeonFailureReason::StragglerLimit:    return "straggler_limit";
         case DungeonFailureReason::RecoveryTimeout:   return "recovery_timeout";
         case DungeonFailureReason::DifficultyMismatch: return "difficulty_mismatch";
+        case DungeonFailureReason::InstanceReset:     return "instance_reset";
+        case DungeonFailureReason::TeleportRepeated:  return "teleport_repeated";
+        case DungeonFailureReason::SetupMismatch:     return "setup_mismatch";
     }
     return "unknown";
 }

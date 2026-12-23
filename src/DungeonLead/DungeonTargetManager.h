@@ -35,10 +35,24 @@ namespace DungeonTargetManager
     // the marked unit on their own, so it stays unmarked until the leader holds the spot.
     bool StandMarksHeld(PlayerbotAI* botAI, DungeonLeadState const& st);
 
+    // Whether the plan's marks wait for the pull outside a fight: the party rests or no pull is under way
+    // (DungeonLeadKernel::MarksWait, AiPlayerbot.DungeonLead.MarksWithPull).
+    bool MarksWait(PlayerbotAI* botAI, DungeonLeadState const& st);
+
     // Rebuilds the plan and syncs the marks. Called from GuardActiveSessions() before the pull
     // controller, and on demand by the "dungeon lead mark" action when a boss comes into range.
     // Returns true if any mark changed.
     bool Update(PlayerbotAI* botAI);
+
+    // The peel (DungeonLeadKernel::PickPeel): in a fight, the leading tank takes an enemy that stands on the party's healer (else on
+    // a member who is no tank) as its own target, taunts it or walks up and hits it. The marks are not touched. Called from
+    // GuardActiveSessions() after the plan. Returns true if an order was given.
+    bool PeelHealer(PlayerbotAI* botAI);
+
+    // A fight out of the party's sight (DungeonLeadKernel::PickFarFight): the bots of the party that have had no enemy of the fight
+    // in sight for some seconds walk to the one that beats a member; for the leading tank the fight's anchor moves there too, or the
+    // leash would call it back. Goes with the peel's switch, called after it. Returns true if a walk was ordered.
+    bool GoToFarFight(PlayerbotAI* botAI);
 }
 
 #endif
