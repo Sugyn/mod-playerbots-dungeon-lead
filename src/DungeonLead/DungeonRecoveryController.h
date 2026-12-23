@@ -21,6 +21,12 @@
  *   master_too_far      wait for the real player to return  none - recorded
  *   persistent_wait     wait (drink/heal/mana up)          none - recorded
  *
+ * A bot is not brought into enemies: while a hostile creature that does not fight the party can get at the leader's
+ * spot (in a fight near it, or awake with an aggro distance that reaches it and a line of sight to it:
+ * DungeonLeadKernel::BringSpotDanger) the escalation holds (`bring_held`) for up to
+ * DungeonLeadKernel::kBringSpotWaitMaxMs and then brings the bot as before; it does not hold while the party fights.
+ * The hold keeps the escalation step and touches no clock of the recovery, and it only uses the time left before
+ * the abort: an abort that is due, or about to be (DungeonLeadKernel::kBringAbortMarginMs), brings the bot at once.
  * A real player is never moved: only bot members are brought over (see DungeonRecoveryController
  * .cpp's `movable` check in the Escalate step - only party_fragmented/member_lost ever qualify).
  * master_unavailable/master_too_far/persistent_wait exist so a session can't be held open forever

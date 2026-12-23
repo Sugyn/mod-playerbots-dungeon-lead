@@ -13,4 +13,8 @@ mkdir -p "$out"
 # replay tools (tools/run_replay), the route validator (tools/validate_routes), the route tools
 # (tools/route_insert, tools/check_route_sql) and the results table (tools/results_table) - Python,
 # also worldserver-independent
-(cd "$root" && python3 -m unittest tests.test_run_replay tests.test_validate_routes tests.test_route_tools tests.test_results_table tests.test_boss_encounters tests.test_threat_table)
+# every tests/test_*.py module of the tree
+(cd "$root" && python3 -m unittest $(cd tests && ls test_*.py | sed 's/^/tests./; s/\.py$//'))
+
+# no route segment crosses a closed door that nothing opens (data/route_doors.tsv)
+(cd "$root" && python3 tools/check_route_doors.py)

@@ -193,6 +193,41 @@ namespace DungeonLead
     // it down (DungeonLeadKernel::MemberFollowsDrop), once each per drop.
     void FollowDrop(PlayerbotAI* botAI, DungeonLeadState& st);
 
+    // An authored jump step (a path anchor row with `drop=`, DungeonLeadKernel::JumpPhase). From the route walk on
+    // such a step: true when the walk has nothing to do this pass - the party gathers or goes down, the jump is
+    // over and the step is done, or the leader is below the drop and the order still runs. `arrived`: the leader
+    // is at the take-off. The jump is never started without it.
+    bool HandleJumpStep(PlayerbotAI* botAI, DungeonLeadState& st, DungeonRouteStep const& step, bool arrived);
+    // From GuardActiveSessions(), next to FollowDrop: the gather at the take-off and the bots' jumps one after
+    // another (tank first, the leader last), whether or not the party is ready to walk. A real player is never
+    // moved: the leader says in chat where the way goes; a player who goes down first brings the bots after him.
+    void TickJumpStep(PlayerbotAI* botAI, DungeonLeadState& st, DungeonPartySnapshot const& party);
+    // From GuardActiveSessions(), every pass: which of the party's bots hold their own follow (RunBackGate::jumpHold),
+    // in a dungeon whose route has the jump.
+    void UpdateJumpHolds(PlayerbotAI* botAI, DungeonLeadState& st);
+    // Whether `m` has been sent down the jump (or is still in its flight window): the fall watch leaves it alone.
+    bool JumpInFlight(DungeonLeadState const& st, Player const* m, uint32 now);
+    // Whether `m` is in the air on the authored jump: sent down, within the flight's bound, not yet on the landing
+    // (DungeonLeadKernel::JumpAirborne). Every stop, clear and hold that could cut a member's flight short asks this
+    // one question - the authored jump never sets dropJumping, which is the staged drop's flag.
+    bool JumpAirborne(DungeonLeadState const& st, Player const* m, uint32 now);
+    // The leader's own guard: in the staged drop's jump (dropJumping) or in the air on the authored one. A stop,
+    // a hold or a pause that would cut a leader's move short asks this.
+    bool MidJump(DungeonLeadState const& st, Player const* m, uint32 now);
+
+    // Whether the unit's dungeon has a route with an authored jump (`drop=`): the one kind of dungeon where a line is
+    // judged to hang in the air (below). Every other dungeon walks its straight lines as it always did.
+    bool MapHasJumpRoute(Unit const* unit);
+
+    // A path that must not be followed: a partial path of two points that ends at its destination
+    // (the straight line the core hands out where the mesh ends under the walker) whose line hangs
+    // in the air (DungeonLeadKernel::PathIsStraightToDest, LineHangsInAir). `end` is the path's
+    // actual end position, the target the destination asked for. One floor probe per 4 yd of the
+    // line's first 40 yd, only for a path of that shape: a point is in the air when a floor lies more than 150 yd
+    // below it; no floor is rock, which a line may run through.
+    bool PathHangsInAir(Unit const* walker, uint32 pathType, size_t pointCount, G3D::Vector3 const& end, float tx,
+                        float ty, float tz);
+
     // From GuardActiveSessions(): while the session's player is dead within the leash
     // (DungeonLeadKernel::HoldForDeadPlayer) the party holds - the leader is stopped and kept from
     // following the corpse (DungeonLeadMultiplier), a pull is not opened - and says why once in

@@ -62,6 +62,17 @@ struct DungeonRouteStep
     // note, which the party kills before the row's own unit while they live and are in the fight
     // (DungeonLeadKernel::ParseFirstNote). Parsed once at load; empty = none.
     std::vector<uint32_t> killFirst;
+    // Path anchor rows: the zone named by `near=<x>/<y>/<z>/<r>` in the note, the only place the row is walked
+    // from (DungeonLeadKernel::ParseNearNote). Parsed once at load.
+    bool hasNear = false;
+    float nearX = 0.f, nearY = 0.f, nearZ = 0.f, nearR = 0.f;
+    // A path anchor row that is an authored jump: the row's position is the take-off and `drop=<x>/<y>/<z>` in
+    // the note the landing (DungeonLeadKernel::ParseDropNote). Parsed once at load.
+    bool hasDrop = false;
+    float dropX = 0.f, dropY = 0.f, dropZ = 0.f;
+    // A row for one faction: `team=alliance` / `team=horde` in the note (DungeonLeadKernel::ParseTeamNote). For a party
+    // of the other faction the row is passed at once (its unit does not exist for that party). Parsed once at load.
+    DungeonLeadKernel::TeamNoteKind team = DungeonLeadKernel::TeamNoteKind::None;
 
     bool HasPosition() const { return entry != 0 && !(x == 0.f && y == 0.f && z == 0.f); }
     bool IsWalkable() const
@@ -211,6 +222,15 @@ struct DungeonRoute
         return ClassifyRouteScope(HasAnyMandatory(), uint32_t(UnmodeledSteps().size()));
     }
 
+    // The route's authored jump (at most one is used), or null: the step that goes down by a jump.
+    DungeonRouteStep const* JumpStep() const
+    {
+        for (DungeonRouteStep const& s : steps)
+            if (s.hasDrop)
+                return &s;
+        return nullptr;
+    }
+
     // First walkable step - the fallback entrance when the map has no entrance teleport (see
     // DungeonRouteMgr::GetEntrance). Note it is usually the first boss/pack, not a safe spot.
     DungeonRouteStep const* RecoveryPoint() const
@@ -269,6 +289,7 @@ struct DungeonRunBackEntry
     uint32 legs = 0;          // legs walked
     uint32 pauseTs = 0;       // last pass the walk was held up by a combat flag no enemy backs (0 = not held)
     uint32 pausedMs = 0;      // how long it has been held up so (DungeonLeadKernel::kRunBackPauseCapMs)
+    bool viaJump = false;     // the walk goes to the take-off of the route's authored jump (the leader is below it)
     std::vector<int64_t> explored;  // the ground a ghost's walk to the portal has covered (DungeonLeadKernel::WalkExplores)
 };
 
@@ -316,6 +337,33 @@ struct DungeonLeadState
     uint32 dropDoneTs = 0;
     uint32 dropProbeTs = 0;
     uint8 dropProbeOffset = 0;  // first bearing of the next ledge probe
+    // The walk stands where the mesh ends with no way on (DungeonLeadKernel::DecideMeshEnd): since when.
+    uint32 meshEndTs = 0;
+    // the last spot the leader had a whole path to an objective from (PocketRescueDue)
+    bool wayRefValid = false;
+    float wayRefX = 0.0f, wayRefY = 0.0f, wayRefZ = 0.0f;
+    uint8 pocketRescues = 0;
+    // An authored jump step (DungeonLeadKernel::JumpPhase, DungeonLead::TickJumpStep): where it stands, since when, the
+    // last take-off, since when the jumper whose turn it is has been waited for, whether the real players were told in chat,
+    // whether a real player went first, and who went (take-off getMSTime(); 0 = passed over).
+    DungeonLeadKernel::JumpPhase jumpPhase = DungeonLeadKernel::JumpPhase::None;
+    uint32 jumpPhaseTs = 0;
+    uint32 jumpLastTs = 0;
+    ObjectGuid jumpLastGuid;
+    uint32 jumpTurnTs = 0;
+    bool jumpTold = false;
+    bool jumpPlayerFirst = false;
+    bool jumpHealerTold = false;  // the player who is the only healer was told the bots follow him (once per run)
+    bool jumpMarkerTold = false;  // the leader holds at the hole for a real player who has not jumped (said once)
+    std::vector<std::pair<ObjectGuid, uint32>> jumpSent;
+    void ResetJump()
+    {
+        jumpPhase = DungeonLeadKernel::JumpPhase::None;
+        jumpPhaseTs = jumpLastTs = jumpTurnTs = 0;
+        jumpLastGuid = ObjectGuid::Empty;
+        jumpTold = jumpPlayerFirst = jumpMarkerTold = false;
+        jumpSent.clear();
+    }
     std::vector<std::pair<ObjectGuid, uint32>> dropMembersSent;  // member, getMSTime() of its jump (0: landed)
     // use/talk steps: time spent waiting at the step for its event (route walk ticks only), and
     // the last gossip attempt.
@@ -469,6 +517,8 @@ struct DungeonLeadState
     DungeonLeadKernel::LeadState sampleState = DungeonLeadKernel::LeadState::WaitingReady;
     uint32 sampleStep = 0;
     uint32 escalationDeferSince = 0;  // recovery escalation waiting for the leader to be on the ground
+    DungeonLeadKernel::GapClock bringHold;  // recovery escalation waiting for the leader's spot to be clear of enemies
+    DungeonLeadKernel::GapClock packLockGone;  // how long the creatures an engaged pack is locked to have all been out of the world
     uint32 lastEventTs = 0;         // getMSTime() of this session's last v2 event
     DungeonLeadKernel::LivenessMark livenessMove;  // the stall watch's movement clock (LivenessSinceMove)
     // Fight watch (DungeonLeadKernel::FightWatchApplies): the last event that says a fight moved on
@@ -621,6 +671,9 @@ struct DungeonLeadState
     uint32 walkStep = UINT32_MAX;
     uint32 walkStepMs = 0;
     uint32 walkStepLastTs = 0;
+    // The path anchor row whose zone let the walk begin (step index + 1; 0 = none): the walk to it goes on
+    // wherever the leader is (DungeonLeadKernel::AnchorNeeded). Cleared with the step's state.
+    uint32 anchorLatch = 0;
     // Leader out of the world (GuardActiveSessions): since when, and whether that was logged.
     uint32 notInWorldSince = 0;
     bool notInWorldLogged = false;
@@ -699,11 +752,16 @@ struct DungeonLeadState
         lastGoodSet = false;
         unstuckUsed = false;
         dropJumping = false;
+        ResetJump();
+        jumpHealerTold = false;
         dropAttempts = 0;
         dropLastRefused = 0;
         dropDoneTs = 0;
         dropProbeTs = 0;
         dropProbeOffset = 0;
+        meshEndTs = 0;
+        wayRefValid = false;
+        pocketRescues = 0;
         dropMembersSent.clear();
         firedAreaTriggers.clear();
         lastPathLogTs = 0;
@@ -918,11 +976,7 @@ private:
     std::unordered_map<ObjectGuid, DungeonLeadState> states;
     RunEndObserver queueRunObserver;  // under mtx
     std::unordered_map<uint32, std::unordered_set<uint32>> killedByInstance;
-    struct RememberedKill
-    {
-        uint32 entry;
-        float x, y, z;
-    };
+    using RememberedKill = RememberedKillPoint;
     std::unordered_map<uint32, std::vector<RememberedKill>> killsByInstance;
     std::unordered_map<uint32, Entrance> entranceByLfg;
 };

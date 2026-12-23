@@ -1,0 +1,323 @@
+# Door game objects (type 0) of the route maps and what opens each one; written by tools/gen_route_doors.py,
+# read by tools/check_route_doors.py. state: spawn state, 1 closed. opened_by: see the generator's header.
+# map	guid	entry	name	x	y	z	state	opened_by
+33	20835	18895	Courtyard Door	-242.581	2159.05	90.6226	1	smart:1/101812/0+smart:9/384900/3+smart:9/385000/3+script:instance_shadowfang_keep
+33	32445	18934	Cell Door	-251.244	2116.38	81.218	1	smart:1/18900/0
+33	32446	18935	Cell Door	-244.14	2134.41	81.0625	1	smart:1/101811/0
+33	33219	18936	Cell Door	-247.757	2125.23	81.0625	1	smart:1/18901/0
+33	33241	18971	Arugal's Lair	-118.11	2161.86	155.678	1	smart:0/3927/4+smart:1/18899/0+script:instance_shadowfang_keep
+33	33785	18972	Sorcerer's Gate	-129.034	2166.16	129.187	1	smart:0/4627/1+script:instance_shadowfang_keep
+36	26182	16399	Foundry Door	-168.514	-579.861	19.3159	1	smart:0/1763/2+smart:1/101834/0
+36	26183	17153	Heavy Door	-262.714	-482.361	49.4353	1	
+36	26184	17154	Heavy Door	-242.965	-578.561	51.1366	1	
+36	26185	16400	Mast Room Door	-290.294	-536.96	49.4353	1	smart:0/643/1+smart:1/101832/0
+36	30533	13965	Factory Door	-191.415	-457.446	54.4391	1	smart:0/644/2+smart:1/101831/0+script:instance_deadmines
+36	30534	16397	Iron Clad Door	-100.502	-668.771	7.41049	1	smart:1/101833/0+smart:9/1639800/1+script:instance_deadmines
+47	35698	21099	ward	2060.41	2015.7	62.3831	1	goai
+48	32682	21117	Portal of Aku'Mai	-818.361	-200.647	-25.7911	1	script:instance_blackfathom_deeps
+70	14393	124371	Keystone	-234.688	239.619	-50.9083	1	goai+script:instance_uldaman
+70	14394	124372	Seal of Khaz'Mul	-234.567	294.81	-47.596	1	smart:1/124371/3+script:instance_uldaman
+70	14411	124367	Temple Door	137.664	288.136	-26.4418	1	smart:0/-27554/7+smart:0/-27555/7+smart:0/-27794/7+smart:0/-28368/7+script:instance_uldaman
+70	14412	124368	Temple Door	50.0446	247.246	-26.5175	1	
+70	14422	124369	The Ancient Vault	137.654	288.125	-52.1341	1	script:instance_uldaman
+70	14441	141869	Temple Door	70.701	256.905	-52.0584	1	script:instance_uldaman
+70	33223	124370	Echomok Door	-185.394	389.599	-36.3661	1	
+90	6447	146085	Cave In	-505.096	-93.973	-147.814	1	smart:0/7998/101
+90	6910	142207	The Final Chamber	-618.608	691.118	-327.049	1	
+90	12003	90858	Workshop Door	-758.538	260.386	-273.049	1	
+90	17633	146086	Cave In	-541.607	-105.434	-151.829	1	smart:0/7998/100
+109	268932	149431	forcefield	-518.1	-85.545	-91.2	1	script:instance_sunken_temple
+109	268933	149432	DOOR1	-518.23	276.04	-91.2	1	goai
+109	268934	149433	DOOR2	-416.012	275.855	-91.2	1	goai
+129	32020	157820	Holding Pen	2561.65	692.778	55.132	1	
+129	32021	157816	Holding Pen	2586.09	765.225	55.132	1	
+129	32022	157817	Holding Pen	2605.48	726.652	55.132	1	
+129	32023	157818	Holding Pen	2600.1	709.109	55.132	1	goai
+129	32024	157819	Holding Pen	2581.85	698.974	55.132	1	goai
+189	11875	104591	Chapel Door	1069.95	1399.14	30.7956	1	smart:1/104589/0+script:instance_scarlet_monastery
+189	11876	97700	Secret Door	1167.79	1347.26	31.5494	1	smart:1/97701/0
+189	11877	104600	High Inquisitor's Door	1173.01	1398.91	31.9723	1	smart:0/3977/0+script:instance_scarlet_monastery
+189	32250	101854	Herod's Door	1933.69	-431.654	18.671	1	smart:1/101855/0
+209	27086	146084	End Door	1854.53	1142.89	16.0846	1	smart:1/141612/0+script:instance_zulfarrak
+209	27089	141073	Troll Cage	1886.88	1298.94	48.2268	1	goscript:go_troll_cage
+209	27090	141074	Troll Cage	1883.33	1298.99	48.2929	1	goscript:go_troll_cage
+209	27091	141072	Troll Cage	1889.76	1297.68	48.1727	1	goscript:go_troll_cage
+209	27092	141071	Troll Cage	1881.33	1297.46	48.3304	1	goscript:go_troll_cage
+209	27093	141070	Troll Cage	1890.96	1294.47	48.1535	1	goscript:go_troll_cage
+229	87839	175244	Emberseer In	216.443	-286.135	76.9406	0	script:instance_blackrock_spire
+229	87841	175153	Emberseer Out	113.751	-258.945	91.5603	1	script:instance_blackrock_spire
+229	87842	175705	Doors	175.127	-258.945	91.5603	0	script:instance_blackrock_spire
+229	87843	175185	Doodad_Drake_Rider_portcullis	194.235	-420.225	110.761	1	script:instance_blackrock_spire
+229	87844	175186	Doodad_Portcullis_TOBOSSROOMS	92.9595	-435.59	110.954	0	script:instance_blackrock_spire
+229	87845	164726	Doodad_PortcullisActive01	108.036	-420.331	110.954	0	script:instance_blackrock_spire
+229	87854	175946	Doodad_BOSSGATE01	45.1933	-259.712	106.533	1	script:instance_blackrock_spire
+229	87855	175947	Doodad_BOSSGATE02	45.1933	-312.52	106.533	1	script:instance_blackrock_spire
+229	87910	164725	Dragonspine Door	126.879	-319.109	70.935	1	
+230	15295	161524	ArenaGate03	585.739	-147.762	-52.8988	1	script:instance_blackrock_depths
+230	15298	170571	Bar Door	870.693	-228.936	-43.7509	1	script:instance_blackrock_depths
+230	15304	170568	Cell Door	589.74	-141.631	-68.4205	1	
+230	15306	174566	Relic Coffer Door	806.764	-335.402	-49.3422	1	goai
+230	15309	161523	ArenaGate04	555.751	-199.744	-52.908	0	script:instance_blackrock_depths
+230	15329	174555	Relic Coffer Door	797.782	-349.003	-49.3422	1	goai
+230	15330	174556	Relic Coffer Door	797.862	-343.729	-49.3422	1	goai
+230	15331	174557	Relic Coffer Door	802.325	-339.54	-49.3422	1	goai
+230	15332	161522	ArenaGate02	637.64	-177.801	-52.8988	1	script:instance_blackrock_depths
+230	15334	170577	Doodad_BlackRockDoors03	1262.85	-293.797	-78.1676	1	script:instance_blackrock_depths
+230	15335	170556	Doodad_BlackRockDoors01	496.211	121.043	0	1	
+230	15351	161460	The Shadowforge Lock	615.614	-49.7823	-60.0557	1	goai+script:instance_blackrock_depths
+230	15352	161516	BigDoorDummyCollision02	702.108	-125.745	-45.7123	1	smart:1/161460/3+script:instance_blackrock_depths
+230	15363	174560	Relic Coffer Door	810.909	-363.11	-49.3422	1	goai
+230	15364	174561	Relic Coffer Door	816.412	-363.597	-49.3422	1	goai
+230	15365	174562	Relic Coffer Door	820.844	-359.464	-49.3422	1	goai
+230	15380	170561	Supply Room Door	404.642	-60.5172	-63.8164	1	
+230	15536	174564	Relic Coffer Door	829.574	-351.323	-49.3422	1	goai
+230	15540	170573	Golem Room North	1389.55	-555.851	-92.0093	1	script:instance_blackrock_depths
+230	15551	170576	Doodad_BlackRockDoors02	1230.33	-205.21	-85.6843	0	script:instance_blackrock_depths
+230	15576	157923	Giant Doors	723.106	-105.874	-71.4839	0	smart:1/161460/1+script:instance_blackrock_depths
+230	15605	170562	Cell Door	284.599	-85.7571	-76.9561	1	
+230	15606	170564	Cell Door	375.598	-189.419	-70.0353	1	
+230	15607	170569	Cell Door	630.367	-160.274	-71.0334	1	
+230	15617	170559	Shadowforge Gate	496.397	16.0126	-70.2566	1	
+230	15628	170567	Cell Door	556.919	-243.199	-70.249	1	
+230	15639	161461	Giant Door Mechanism	614.021	-46.8877	-59.636	1	smart:1/161460/0+script:instance_blackrock_depths
+230	15640	161462	Giant Door Fake Collision	723.114	-105.856	-71.4763	1	smart:1/161460/2
+230	15645	170566	Cell Door	550.306	-277.685	-75.2609	1	
+230	15646	174565	Dark Coffer	804.315	-356.08	-49.3661	1	goai
+230	15651	170574	Golem Room South	1370.65	-555.846	-92.0093	1	script:instance_blackrock_depths
+230	15662	170555	Doodad_BurningGiantWheel01	436.751	-343.548	0	1	
+230	15664	170570	East Garrison Door	560.531	-51.8159	-60.094	1	
+230	17904	174554	Relic Coffer Door	802.021	-353.522	-49.3422	1	goai
+230	17906	170558	The Lyceum	1311.48	-343.072	-92.0093	1	script:instance_blackrock_depths
+230	18197	170557	Doodad_BlackRockDoorSingle01	488.845	87.2209	0	1	
+230	18216	170565	Cell Door	412.167	-202.4	-65.0041	1	
+230	18280	161525	ArenaGate01	607.668	-229.653	-52.8988	1	script:instance_blackrock_depths
+230	35801	174563	Relic Coffer Door	825.268	-355.339	-49.3422	1	goai
+230	35807	170572	Doodad_BlackRockIronDoor02	1449.13	-342.325	-92.0093	1	
+230	35810	170563	Cell Door	319.473	-216.317	-77.7557	1	
+230	35820	170575	Thone Room Doors	1380.12	-710.482	-92.0093	1	script:instance_blackrock_depths
+230	35821	170560	Shadowforge Gate	569.589	-9.36154	-70.2566	1	
+230	35864	174558	Relic Coffer Door	811.128	-331.38	-49.3422	1	goai
+230	39923	164688	Ironfel	525.067	-238.766	-41.0167	0	
+230	39924	174559	Relic Coffer Door	806.742	-358.63	-49.3422	1	goai
+230	43094	174553	Secret Door	804.221	-356.07	-48.9646	1	goai+script:instance_blackrock_depths
+289	18892	175570	Gate	288.435	92.9581	109.974	0	script:instance_scholomance
+289	35798	177371	Gate	204.326	0.011124	76.1678	0	script:instance_scholomance
+289	43178	175610	Door	172.045	99.4433	105.135	1	smart:1/177385/0
+289	43179	175613	Iron Gate	261.929	64.9468	110.028	1	
+289	43184	177375	Gate	151.773	-0.602287	88.9039	0	script:instance_scholomance
+289	43185	175616	Iron Gate	166.337	153.214	109.639	0	
+289	43186	175617	Iron Gate	91.0901	100.655	97.6291	1	
+289	43187	177372	Gate	159.746	-0.767021	76.1678	0	script:instance_scholomance
+289	43188	177373	Gate	181.054	-21.3466	76.1317	0	script:instance_scholomance
+289	43189	175618	Iron Gate	135.951	59.0352	102.766	1	
+289	43190	175614	Iron Gate	260.844	137.045	110.028	1	
+289	43191	179724	Doodad_PallyDoor01	94.1333	181.318	93.2171	0	
+289	43192	175167	Viewing Room Door	174.378	77.9398	104.802	1	
+289	43195	177370	Door	57.4782	142.856	83.4797	0	
+289	43196	177376	Gate	209.065	0.011116	88.9113	0	script:instance_scholomance
+289	43197	175615	Iron Gate	199.721	125.504	110.028	1	
+289	43198	175611	Iron Gate	201.211	58.2171	128.794	1	
+289	43199	175612	Iron Gate	247.466	37.5645	115.725	1	
+289	43200	175619	Door	198.878	180.594	110.108	0	
+289	43201	177374	Gate	179.137	29.0423	88.8537	0	smart:0/1853/6+smart:0/1853/7+script:instance_scholomance
+289	43202	175620	Iron Gate	241.679	181.246	95.8874	0	
+289	43203	177377	Gate	181.244	-29.1116	88.9104	0	script:instance_scholomance
+329	6851	175368	Service Entrance Gate	3624.91	-3642.16	138.445	1	goai
+329	6852	175372	Doodad_LargePortcullis04	3650.43	-3535.92	137.868	0	smart:0/10435/11+smart:0/10435/9
+329	6908	175373	Doodad_LargePortcullis05	4037.15	-3469.15	121.804	1	script:instance_stratholme
+329	6911	175374	Doodad_LargePortcullis06	4039.97	-3504.3	121.711	1	script:instance_stratholme
+329	9985	175375	Doodad_LargePortcullis01	3677.37	-3212.33	127.081	0	
+329	10881	175376	Doodad_LargePortcullis02	3692.86	-3244.1	127.346	0	
+329	11165	175377	Doodad_LargePortcullis03	3661.38	-3569.44	138.133	0	smart:0/10435/10+smart:0/10435/8
+329	11414	175379	Doodad_ZigguratDoor02	3851.7	-3522.96	144.213	1	script:instance_stratholme
+329	11415	175380	Doodad_ZigguratDoor01	3853.47	-3722.94	148.094	1	script:instance_stratholme
+329	11416	175381	Doodad_ZigguratDoor03	4038.13	-3649.91	135.658	1	script:instance_stratholme
+329	11417	176424	Doodad_GuildInstanceBLOCKER	3929.59	-3384.95	119.008	1	smart:0/16031/8
+329	11808	175405	Doodad_ZigguratDoor04	4032.85	-3388.84	119.667	1	smart:9/1043900/3+script:instance_stratholme
+329	12044	176194	Hall of the High Command	3541.94	-3068.55	135.657	1	
+329	20916	175967	The Bastion Door	3645.56	-3136.76	134.76	1	
+329	20917	175968	Hoard Door	3567.34	-3050.77	135.651	1	
+329	24059	175969	Doodad_DwarvenTunnelPortcullis04	3575.01	-2984	125.33	0	
+329	35848	175796	Doodad_ZigguratDoor05	4032.69	-3364.54	115.054	1	smart:0/10440/15+smart:0/10440/16+smart:0/10440/17+script:instance_stratholme
+329	47281	175350	Doodad_SmallPortcullis04	3621.54	-3335.55	123.501	0	script:instance_stratholme
+329	47282	175351	Doodad_SmallPortcullis03	3603.04	-3335.24	125.354	0	script:instance_stratholme
+329	47707	175352	King's Square Gate	3571.57	-3451.68	136.357	1	
+329	47985	175353	King's Square Gate	3555.83	-3434.89	136.357	1	
+329	48786	175354	Doodad_SmallPortcullis09	3931.2	-3549.38	133.961	0	script:instance_stratholme
+329	49006	175355	Doodad_SmallPortcullis08	3908.55	-3545.29	135.908	0	script:instance_stratholme
+329	49413	175356	Gauntlet Gate	3782.58	-3590.48	143.987	1	
+329	49592	175357	Gauntlet Gate	3727.29	-3599.08	142.22	1	goai
+329	49594	175358	Slaughter Square Gate	3960.6	-3392.89	119.662	1	script:instance_stratholme
+329	49649	175359	Doodad_SmallPortcullis11	3908.78	-3320.21	120.904	1	
+329	268437	181071	Ysida's Cage	4044.34	-3334.22	115.06	1	smart:0/16031/2
+429	508	177213	Door	10.5911	-154.998	-2.69379	1	
+429	509	179550	Door	83.2552	630.546	-24.6315	1	
+429	29747	179503	Doodad_DireMaulBossForceField01	-38.9651	813.709	-27.3178	1	smart:0/11496/2+script:instance_dire_maul
+429	29748	179506	Doodad_DiremaulMagicVortex01	-38.7563	812.587	-3.8761	1	
+429	29750	177219	Gordok Courtyard Door	385.327	374.232	-1.34314	1	goai
+429	29751	177221	Door	50.5863	501.94	-23.1499	1	
+429	29752	177211	Door	-41.8254	159.874	-3.44834	1	
+429	29753	177212	Door	10.7216	159.459	-3.44834	1	
+429	29754	177215	Door	255.408	10.3791	-2.69381	1	
+429	29755	179549	Door	351.568	88.6734	-36.393	1	
+429	29756	177217	Gordok Inner Door	491.204	515.133	29.4675	1	goai
+429	268275	176907	Conservatory Door	131.286	-278.89	-56.5211	1	smart:0/14241/10+goai
+429	268276	177220	Crumble Wall	252.327	-404.921	-120.62	1	smart:0/11492/13+goai
+540	4700	182539	Grand Warlock Chamber Door	141.516	266.366	-11.5682	1	script:instance_shattered_halls
+540	4712	182540	Grand Warlock Chamber Door	214.488	266.167	-11.5181	1	script:instance_shattered_halls
+542	22252	181766	Doodad_Hellfire_DW_PrisonEntry01	-2.96045	-115.525	-29.8004	1	script:instance_blood_furnace
+542	22289	181811	Doodad_Hellfire_DW_PrisonEntry02	327.221	34.7391	25.2633	0	script:instance_blood_furnace
+542	22290	181812	Doodad_Hellfire_DW_PrisonEntry03	327.221	149.84	23.8318	1	script:instance_blood_furnace
+542	22291	181813	Prison Cell Door	365.545	69.3179	11.1708	1	
+542	22292	181814	Prison Cell Door	366.847	100.435	11.1708	1	
+542	22293	181815	Prison Cell Door	287.979	99.5641	11.1708	1	
+542	22294	181816	Prison Cell Door	288.815	68.8318	11.5749	1	
+542	22295	181817	Prison Cell Door	495.532	84.4274	11.1708	1	script:instance_blood_furnace
+542	22296	181818	Prison Cell Door	416.665	83.5567	11.1708	1	script:instance_blood_furnace
+542	22297	181819	Doodad_Hellfire_DW_PrisonEntry04	456.291	34.1513	23.8317	1	script:instance_blood_furnace
+542	22298	181820	Prison Cell Door	494.697	115.16	11.5749	1	script:instance_blood_furnace
+542	22299	181821	Prison Cell Door	417.967	114.674	11.1708	1	script:instance_blood_furnace
+542	22300	181822	Doodad_Hellfire_DW_PrisonEntry05	455.753	149.726	24.3749	0	script:instance_blood_furnace
+542	22301	181823	Doodad_Hellfire_DW_SummonDoor01	260.408	-125.812	-10.3249	1	script:instance_blood_furnace
+545	830	183049	Main Chambers Door	-95.5584	-437.625	4.94624	1	script:instance_steam_vault
+545	831	184125	Main Chambers Access Panel	98.8157	-316.336	-6.68396	1	goscript:go_main_chambers_access_panel+script:instance_steam_vault
+545	832	184126	Main Chambers Access Panel	-332.35	-117.159	-6.70766	1	goscript:go_main_chambers_access_panel+script:instance_steam_vault
+552	26213	183965	Stasis Pod Omega	445.835	-208.129	73.9555	1	script:instance_arcatraz
+552	26214	184802	Warden's Shield	445.786	-169.263	43.0466	0	script:instance_arcatraz
+552	26215	184319	Containment Core Security Field Beta	199.911	102.009	23.6937	1	script:instance_arcatraz
+552	26216	184318	Containment Core Security Field Alpha	199.827	117.488	23.8766	1	script:instance_arcatraz
+552	26220	183962	Stasis Pod Gamma	477.488	-174.455	61.5633	1	script:instance_arcatraz
+552	30817	183964	Stasis Pod Delta	414.255	-175.364	61.5589	1	script:instance_arcatraz
+552	30818	183963	Stasis Pod Beta	407.962	-151.243	61.5632	1	script:instance_arcatraz
+552	30819	183363	Brazier	455.298	16.4321	48.2747	1	
+552	30820	183362	Brazier	439.832	32.7644	48.2747	1	
+552	30821	183961	Stasis Pod Alpha	484.1	-150.403	61.5632	1	script:instance_arcatraz
+554	9887	184632	Mo'arg 1 Door	236.46	52.3636	1.65354	0	script:instance_mechanar
+554	9888	184322	Mo'arg 2 Door	242.874	52.3148	1.59633	0	script:instance_mechanar
+554	9889	184449	Nethermancer Encounter Door	267.928	52.3148	27.0425	0	script:instance_mechanar
+555	24142	183295	Screaming Hall Door	-156.503	-313.76	17.0189	1	script:instance_shadow_labyrinth
+555	24143	183296	Refectory Door	-381.266	-38.9899	12.6214	1	script:instance_shadow_labyrinth
+556	7280	183398	Doodad_Auchindoun_Door_Swinging01	44.7716	150.721	-0.034146	1	script:instance_sethekk_halls
+556	67620	183051	Sethekk Cage	-161.007	157.316	0.010762	1	smart:9/1895600/3
+557	2134514	185522	Shaffar's Stasis Chamber	-235.563	-13.4403	17.066	1	goai
+557	2134517	185519	Mana-Tombs Stasis Chamber	8.73419	-223.864	-0.954936	1	goai
+560	30239	184393	Prison Door	2230.56	118.124	83.053	1	script:instance_old_hillsbrad
+574	65411	186691	Doodad_VR_ForgeFire_Third	362.374	-16.842	24.6786	1	script:instance_utgarde_keep
+574	65412	186692	Doodad_VR_ForgeFire_First	359.877	-14.4443	24.6786	1	script:instance_utgarde_keep
+574	65413	186693	Doodad_VR_ForgeFire_Second	359.866	-18.2358	24.6835	1	script:instance_utgarde_keep
+574	65414	186694	Giant Portcullis	152.178	-156.131	179.377	1	script:instance_utgarde_keep
+574	65428	186756	Giant Portcullis	205.41	-129.293	6.95065	1	script:instance_utgarde_keep
+574	65429	186608	Giant Portcullis	40.0663	28.4071	113.253	0	
+574	65433	186612	Giant Portcullis	168.765	-201.194	179.377	0	
+575	65434	191745	Doodad_Utgarde_Mirror_FX01	296.355	-356.967	91.4652	0	script:instance_utgarde_pinnacle
+575	65440	192173	Doodad_VR_Portcullis01	477.496	-477.183	103.064	1	script:instance_utgarde_pinnacle
+575	65472	192174	Doodad_VR_Portculliswithchain01	445.062	-325.52	100.953	1	script:instance_utgarde_pinnacle
+578	1507	189986	Dragon Cage	945.794	1025.96	359.967	1	
+578	1953	189986	Dragon Cage	936.102	1063.24	359.967	1	
+578	2102	189986	Dragon Cage	933.268	1042.21	359.967	1	
+578	3586	193995	Dragon Cage Door	945.794	1025.96	359.967	1	script:instance_oculus
+578	3953	193995	Dragon Cage Door	936.102	1063.24	359.967	1	script:instance_oculus
+578	4314	193995	Dragon Cage Door	933.268	1042.21	359.967	1	script:instance_oculus
+585	468	188075	Doodad_Sunwell_Fire_Barrier_ext01	45.9157	-797.592	-52.4865	1	
+585	469	188119	Doodad_Sunwell_Ice_Barrier01	-384.951	-659.807	-51.2358	0	
+585	470	188421	Doodad_Sunwell_BossForceField01	-324.043	-595.184	-59.2553	0	
+585	471	188523	Doodad_Sunwell_BossCollision01	-325.218	-595.859	-51.2358	0	
+585	472	188524	Doodad_Sunwell_BossCollision02	-326.934	-595.61	-51.2358	0	
+585	99798	188165	Doodad_Kael_Explode_FX_Left01	138.353	190.139	-16.8306	1	goai
+585	99799	188166	Doodad_Kael_Explode_FX_Right01	158.751	190.51	-16.8794	1	goai
+585	99802	187979	Doodad_SunwellRaid_Gate_02	254.45	-29.3623	5.57768	1	script:instance_magisters_terrace
+585	99803	187990	Doodad_SunwellRaid_Gate_07	3.43622	-448.192	-5.71188	0	
+585	99804	187764	Rohendor, The Second Gate	-15.9063	-421.996	-47.1748	1	
+585	99805	187765	Archonisus, The Third Gate	-108.729	-598.276	-6.37283	1	
+585	99806	187766	Agamath, The First Gate	72.4223	-587.323	1.59501	1	
+585	99807	187770	Doodad_SunwellRaid_Gate_04	127.101	61.3613	-15.1793	1	script:instance_magisters_terrace
+585	99808	188064	Asylum Door	149.927	125.694	-7.26305	0	script:instance_magisters_terrace
+585	99809	188065	Assembly Chamber Door	215.131	0.396177	9.41158	0	script:instance_magisters_terrace
+585	99810	188081	Sanctum Planetarium	-214.195	-251.216	-72.2626	0	
+585	99812	188118	Doodad_SunwellRaid_Gate_08	-71.2024	-523.018	0.144581	0	
+585	99813	187896	Doodad_SunwellRaid_Gate_05	231.232	-236.83	0.579835	1	script:instance_magisters_terrace
+595	67452	175369	Elders' Square Service Entrance	1818.82	627.569	107.792	1	
+595	67453	175370	Doodad_SmallPortcullis05	1904.85	602.359	108.435	1	
+595	67454	188685	Festival Lane Gate	2349.09	1227.32	130.269	1	
+595	67455	188686	Doodad_LD_hidden_door_room01	2473.27	1121.36	149.963	1	script:instance_culling_of_stratholme
+595	67457	188687	Festival Lane Gate	2342.43	1248.43	131.507	1	
+595	67462	191788	City Entrance Gate	2241.28	1475.46	131.855	1	script:instance_culling_of_stratholme
+595	67464	187711	Crusaders' Square Gate	2325.64	1422.77	128.04	0	
+595	67465	187712	Market Row Gate	2256.25	1331.31	124.195	1	
+595	67490	187723	Crusaders' Square Gate	2310.16	1454.54	127.775	0	
+595	67592	187579	Market Row Gate	2235.83	1331.63	126.049	1	
+599	65556	191527	Doodad_UL_SkyRoom_Floor01	909.745	345.068	203.394	1	script:instance_halls_of_stone
+599	65557	191292	Doodad_UL_Ulduar_doors06	896.37	666.683	197.879	0	
+599	65558	191293	Doodad_UL_Ulduar_doors04	1048.15	527.051	209.189	0	
+599	65559	191294	Doodad_UL_Ulduar_doors05	1017.82	453.865	209.189	0	
+599	65560	191295	Doodad_UL_Ulduar_doors03	1048.15	631.077	209.189	0	
+599	65561	191296	Doodad_UL_Ulduar_doors02	1206.56	666.977	197.738	1	script:instance_halls_of_stone
+599	65562	193906	Sjonnir Console	1314.21	666.193	189.397	1	script:instance_halls_of_stone
+599	65567	191669	Tribunal Head - Center	888.559	323.302	205.345	1	script:instance_halls_of_stone
+599	65568	191670	Tribunal Head - Right	887.285	367.833	205.345	1	script:instance_halls_of_stone
+599	65569	191671	Tribunal Head - Left	930.975	323.753	205.345	1	script:instance_halls_of_stone
+599	65570	191459	Doodad_UL_Ulduar_doors07	1153.23	720.171	197.738	0	
+600	65694	189975	Doodad_DT_bigDoor01	-341.934	-576.302	10.9868	0	
+600	65697	189299	Ritual Crystal	-392.416	-724.865	29.4156	0	script:instance_drak_tharon_keep
+600	65700	189300	Ritual Crystal	-365.279	-751.087	29.4156	0	script:instance_drak_tharon_keep
+600	65701	189301	Ritual Crystal	-365.41	-724.865	29.4156	0	script:instance_drak_tharon_keep
+600	65702	189302	Ritual Crystal	-392.286	-751.087	29.4156	0	script:instance_drak_tharon_keep
+601	67434	192395	Doodad_Azjol_Door_Small_04	530.584	628.017	780.981	1	script:instance_azjol_nerub
+601	67436	192396	Doodad_Azjol_Door_Boss_01	550.422	254.681	211.522	0	script:instance_azjol_nerub
+601	67438	192397	Doodad_Azjol_Door_Boss_02	550.387	256.197	210.127	0	script:instance_azjol_nerub
+601	67440	192398	Doodad_Azjol_Door_Boss_03	551.93	252.178	210.784	0	script:instance_azjol_nerub
+602	65573	191324	Doodad_UL_Ulduar_doors02	1219.26	34.0884	62.2243	0	
+602	65574	191325	Doodad_UL_Ulduar_doors07	1277.44	-164.663	53.5171	1	script:instance_halls_of_lightning
+602	65575	191326	Doodad_UL_Ulduar_doors05	1074.3	-232.213	62.5531	1	script:instance_halls_of_lightning
+602	65576	191327	Doodad_UL_Ulduar_doors06	1176.2	-232.487	53.8625	0	
+602	65577	191328	Doodad_UL_Ulduar_doors04	1074.3	-31.9046	62.5531	0	
+602	65584	191415	Doodad_UL_Ulduar_doors09	1331.93	176.425	55.1985	0	
+602	65585	191416	Doodad_UL_Ulduar_doors10	1332.17	-115.781	24.723	0	
+604	65594	192564	Doodad_GunDrak_Key_Snake05	1775.16	743.455	119.073	0	script:instance_gundrak
+604	65595	192565	Doodad_GunDrak_Key_Mammoth01	1775.16	743.455	119.073	0	script:instance_gundrak
+604	65596	192566	Doodad_GunDrak_Key_Rhino01	1775.16	743.455	119.073	1	script:instance_gundrak
+604	65597	192567	Doodad_GunDrak_Key_Troll01	1775.16	743.455	119.073	0	script:instance_gundrak
+604	65598	192568	Gal'darah Door	1848.03	743.816	135.949	0	script:instance_gundrak
+604	65599	192569	Eck Underwater Grate	1622.89	857.706	108.755	1	script:instance_gundrak
+604	65630	192632	Eck Door	1772.7	878.415	124.118	1	script:instance_gundrak
+604	65631	192633	Doodad_GunDrak_Collision_01	1775.16	743.455	119.073	1	goai+script:instance_gundrak
+604	65637	193208	Doodad_DT_bigDoor01	1947.65	814.002	135.295	1	script:instance_gundrak
+604	65638	193209	Doodad_DT_bigDoor02	1947.65	672.852	135.295	1	script:instance_gundrak
+608	5139	191556	Cell	1908.06	844.885	41.1377	1	script:instance_violet_hold
+608	6091	191557	Cell	1921.51	797.133	41.5831	1	
+608	7462	191558	Cell	1954.73	822.575	57.172	1	
+608	7616	191559	Cell	1957.5	803.284	57.172	1	
+608	7757	191560	Cell	1954.31	784.77	57.172	1	
+608	7931	191562	Cell	1854.57	860.96	47.6405	1	script:instance_violet_hold
+608	8964	191563	Cell	1892.01	871.239	47.6405	1	script:instance_violet_hold
+608	13215	193611	Activation Crystal	1940.8	774	53.592	1	goai+script:instance_violet_hold
+608	16534	193611	Activation Crystal	1855	844	40.6313	1	goai+script:instance_violet_hold
+608	16821	193611	Activation Crystal	1846	780.629	40.5764	1	goai+script:instance_violet_hold
+608	16822	193611	Activation Crystal	1911.34	860.6	48.3596	1	goai+script:instance_violet_hold
+608	16826	193611	Activation Crystal	1917.58	802.5	39	1	goai+script:instance_violet_hold
+608	16832	191564	Cell	1872.45	868.998	47.6405	1	script:instance_violet_hold
+608	16846	191565	Cell	1931.87	859.01	54.923	1	script:instance_violet_hold
+608	17181	191566	Cell	1847.81	752.476	49.3023	1	script:instance_violet_hold
+608	17867	193615	Intro Activation Crystal	1828.3	797.309	46.1355	1	
+608	18129	191606	Cell	1895.07	733.715	57.6715	1	script:instance_violet_hold
+608	18131	191722	Cell	1938.43	754.695	28.7801	1	script:instance_violet_hold
+608	18517	191723	Prison Seal	1822.59	803.928	44.3647	0	script:instance_violet_hold
+619	67330	193564	Doodad_Azjol_Platform_FX_01	528.005	-846.296	11.2026	1	script:instance_ahnkahet
+619	67331	193093	Ancient Nerubian Device	655.729	-719.049	18.0264	1	goai+script:instance_ahnkahet
+619	67332	193094	Ancient Nerubian Device	692.465	-783.911	18.0264	1	goai+script:instance_ahnkahet
+619	67337	192236	Taldaram Door	550.141	-865.111	11.6117	1	script:instance_ahnkahet
+650	150073	195648	East Portcullis	746.646	556.925	412.412	0	script:instance_trial_of_the_champion
+650	150074	195649	South Portcullis	685.51	618.055	412.412	0	script:instance_trial_of_the_champion
+650	150075	195485	Web Door	844.685	623.408	159.109	0	
+650	150076	195650	North Portcullis	807.839	618.055	412.412	0	script:instance_trial_of_the_champion
+650	150077	195647	Main Gate	746.698	677.469	412.339	0	script:instance_trial_of_the_champion
+658	305	201885	Ice Wall	932.267	-80.6684	591.676	1	script:instance_pit_of_saron
+658	150235	201848	Halls of Reflection Portcullis	1106.11	251.749	627.814	1	script:instance_pit_of_saron
+668	150206	202302	Frostmourne	5309.36	2006.55	709.341	1	script:instance_halls_of_reflection
+668	150210	197342	Doodad_IceCrown_Door_02	5520.77	2229.04	733.04	0	script:instance_halls_of_reflection
+668	150221	197343	Doodad_IceCrown_Door_03	5582.81	2230.62	733.04	0	script:instance_halls_of_reflection
+668	150229	202236	Frostmourne Altar	5309.34	2006.52	709.316	1	script:instance_halls_of_reflection
+668	150291	201976	Doodad_IceCrown_Door_04	5264.61	1959.44	707.724	0	script:instance_halls_of_reflection
+668	150294	197341	Impenetrable Door	5358.96	2058.75	707.724	1	script:instance_halls_of_reflection
+668	150301	190236	Gate	4926.09	1554.96	163.292	1	
+668	150303	201596	Cave In	5275.91	1693.72	786.151	0	script:instance_halls_of_reflection

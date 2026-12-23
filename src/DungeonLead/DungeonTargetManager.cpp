@@ -248,7 +248,7 @@ bool DungeonTargetManager::Update(PlayerbotAI* botAI)
                     continue;
                 // a boss standing near a pack row is not that row's to pull or mark
                 DungeonLeadKernel::BossScanFacts bf;
-                bf.boss = IsBoss(c) || IsRouteBossEntry(route, c->GetEntry());
+                bf.boss = IsBoss(c) || (route && DungeonPacks::IsRouteBossUnit(*route, c));
                 bf.bossRow = pack.bossPack;
                 bf.ownEntry = std::find(pack.expectedEntries.begin(), pack.expectedEntries.end(), c->GetEntry()) !=
                               pack.expectedEntries.end();

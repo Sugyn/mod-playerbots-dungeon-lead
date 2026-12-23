@@ -25,6 +25,13 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 q = route_sql.q
 
 
+def csv_line(values):
+    """One CSV line, a field with a comma quoted as the file has it."""
+    buf = io.StringIO()
+    csv.writer(buf, lineterminator="").writerow(list(values))
+    return buf.getvalue()
+
+
 def num(v):
     return v if v not in ("", None) else "NULL"
 
@@ -58,6 +65,59 @@ def tsv_block(lfg, route, old_lines):
     return [line for _, line in sorted(out, key=lambda e: e[0])]
 
 
+def write_csv(lfg, route):
+    """Replaces the dungeon's lines in data/dungeon_routes.csv with `route` (CSV field dicts, in step order), at the place
+    of its first line."""
+    path = os.path.join(ROOT, "data", "dungeon_routes.csv")
+    text = open(path).read().splitlines()
+    fields = text[0].split(",")
+    out, put = [text[0]], False
+    for line in text[1:]:
+        if next(csv.reader([line]))[0] == str(lfg):
+            if not put:
+                out += [csv_line(r[f] for f in fields) for r in route]
+                put = True
+            continue
+        out.append(line)
+    if not put:
+        sys.exit(f"lfg {lfg}: no route in {path}")
+    open(path, "w").write("\n".join(out) + "\n")
+
+
+def route_values(rows):
+    """The "(...)" value tuples of a route's rows (CSV field dicts), in step order, for the route SQL files."""
+    return [f"({r['lfg_id']},{r['map']},{r['difficulty']},{q(r['lfg_name'])},{q(r['wing'])},{r['step']},{q(r['kind'])},"
+            f"{q(r['boss'])},{num(r['entry'])},{num(r['x'])},{num(r['y'])},{num(r['z'])},{q(r['note'])})"
+            for r in sorted(rows, key=lambda r: int(r["step"]))]
+
+
+def script(groups):
+    """A route SQL update from [(label or None, lfg id, value tuples)]."""
+    return route_sql.NOTE + "\n" + route_sql.load_script(groups)
+
+
+def write_base_sql(lfg, vals):
+    """Replaces the dungeon's rows in sql/playerbots_dungeon_route.sql with `vals`."""
+    sql = os.path.join(ROOT, "sql", "playerbots_dungeon_route.sql")
+    lines = open(sql).read().split("\n")
+    idx = [i for i, l in enumerate(lines) if l.startswith(f"({lfg},")]
+    end = lines[idx[-1]][-1]
+    newl = [v + "," for v in vals]
+    newl[-1] = newl[-1][:-1] + end
+    lines[idx[0]:idx[-1] + 1] = newl
+    open(sql, "w").write(route_sql.with_guard_count("\n".join(lines)))
+
+
+def write_tsv(lfg, route):
+    """Replaces the dungeon's lines in data/routes.tsv (see tsv_block)."""
+    tsv = os.path.join(ROOT, "data", "routes.tsv")
+    lines = open(tsv).read().split("\n")
+    ti = [i for i, l in enumerate(lines) if l.startswith(f"{lfg}\t")]
+    if ti:  # a heroic id the TSV does not list has no block to rewrite
+        lines[ti[0]:ti[-1] + 1] = tsv_block(lfg, route, [lines[i] for i in ti])
+        open(tsv, "w").write("\n".join(lines))
+
+
 def main():
     lfg, before, rows_path, update, why = sys.argv[1], int(sys.argv[2]), sys.argv[3], sys.argv[4], sys.argv[5]
     new = []
@@ -86,11 +146,11 @@ def main():
             for i, n in enumerate(new):
                 row = dict(tmpl, step=str(before + i), kind=n["kind"], boss=n["boss"], entry=n["entry"], x=n["x"], y=n["y"],
                            z=n["z"], source="spawn", note=n["note"], old_step="")
-                out.append(",".join(row[f] for f in fields))
+                out.append(csv_line(row[f] for f in fields))
                 route.append(row)
         if step >= before:
             r["step"] = str(step + len(new))
-            line = ",".join(r[f] for f in fields)
+            line = csv_line(r[f] for f in fields)
         out.append(line)
         route.append(r)
     if not route:
@@ -98,37 +158,13 @@ def main():
     open(path, "w").write("\n".join([head] + out) + "\n")
 
     name = route[0]["lfg_name"]
-    mapid, diff = route[0]["map"], route[0]["difficulty"]
-    wing = route[0]["wing"]
-    def values(rows):
-        return [f"({lfg},{mapid},{diff},{q(name)},{q(r['wing'])},{r['step']},{q(r['kind'])},{q(r['boss'])},"
-                f"{num(r['entry'])},{num(r['x'])},{num(r['y'])},{num(r['z'])},{q(r['note'])})"
-                for r in sorted(rows, key=lambda r: int(r["step"]))]
-
-    def script(vals):
-        return route_sql.NOTE + "\n" + route_sql.load_script([(None, int(lfg), vals)])
-
-    vals = values(route)
+    vals = route_values(route)
     with open(os.path.join(ROOT, "sql", "updates", update + ".sql"), "w") as f:
-        f.write("".join(f"-- {ln}\n" for ln in why.splitlines()) + f"-- Replaces the {name} route.\n" + script(vals))
+        f.write("".join(f"-- {ln}\n" for ln in why.splitlines()) + f"-- Replaces the {name} route.\n" + script([(None, int(lfg), vals)]))
     with open(os.path.join(ROOT, "sql", "updates", update + ".rollback.sql"), "w") as f:
-        f.write(f"-- Rollback of {update}: puts the previous {name} route back.\n" + script(values(previous)))
-
-    sql = os.path.join(ROOT, "sql", "playerbots_dungeon_route.sql")
-    lines = open(sql).read().split("\n")
-    idx = [i for i, l in enumerate(lines) if l.startswith(f"({lfg},{mapid},")]
-    end = lines[idx[-1]][-1]
-    newl = [v + "," for v in vals]
-    newl[-1] = newl[-1][:-1] + end
-    lines[idx[0]:idx[-1] + 1] = newl
-    open(sql, "w").write(route_sql.with_guard_count("\n".join(lines)))
-
-    tsv = os.path.join(ROOT, "data", "routes.tsv")
-    lines = open(tsv).read().split("\n")
-    ti = [i for i, l in enumerate(lines) if l.startswith(f"{lfg}\t")]
-    if ti:  # a heroic id the TSV does not list has no block to rewrite
-        lines[ti[0]:ti[-1] + 1] = tsv_block(lfg, route, [lines[i] for i in ti])
-        open(tsv, "w").write("\n".join(lines))
+        f.write(f"-- Rollback of {update}: puts the previous {name} route back.\n" + script([(None, int(lfg), route_values(previous))]))
+    write_base_sql(lfg, vals)
+    write_tsv(lfg, route)
     print(f"lfg {lfg}: {len(new)} steps inserted before step {before}; route has {len(route)} steps")
 
 

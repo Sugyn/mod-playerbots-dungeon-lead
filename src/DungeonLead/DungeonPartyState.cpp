@@ -245,6 +245,16 @@ DungeonPartySnapshot DungeonPartyState::Evaluate(PlayerbotAI* leaderAI)
     for (Group::MemberSlot const& slot : group->GetMemberSlots())
     {
         Player* member = ObjectAccessor::FindPlayer(slot.guid);
+        // A member below the route's authored jump while the leader is above it - a bot revived there, or a real
+        // player who has jumped - stays there: the party does not wait for it, does not count its distance and does
+        // not try to bring it up (DungeonLeadKernel::MemberLeftOut)
+        if (member && st && member != bot)
+            if (DungeonRoute const* jr = st->lfgId ? sDungeonRouteMgr.GetByLfgId(st->lfgId) : nullptr)
+                if (DungeonRouteStep const* js = jr->JumpStep())
+                    if (DungeonLeadKernel::MemberLeftOut(member->IsAlive(), member->GetMap() == bot->GetMap(),
+                                                         member->GetPositionZ(), bot->GetPositionZ(), js->dropZ) ||
+                        DungeonLead::JumpAirborne(*st, member, getMSTime()))  // in its flight: 350 yd of air is no distance
+                        continue;
         DungeonLeadKernel::PartyMemberFacts m;
         m.isSelf = slot.guid == bot->GetGUID();
         m.isMaster = masterGuid && slot.guid == masterGuid;

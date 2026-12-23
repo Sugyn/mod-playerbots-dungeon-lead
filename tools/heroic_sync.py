@@ -4,8 +4,8 @@
   tools/heroic_sync.py <update name> "<why>" <normal id>:<heroic id> [<normal id>:<heroic id> ...]
 
 For each pair the heroic route becomes the current normal route, relabelled for heroic (the heroic id and
-dungeon name, difficulty 1), with the steps numbered 1..N. The heroic route's `heroic_only` rows stay where
-they are: each one follows the row it follows now (rows that do not exist in the normal route are not
+dungeon name, difficulty 1), with the steps numbered 1..N. The heroic route's `heroic_only` rows and its rows
+listed in ALLOWED_DIFFERENCES of tools/route_parity.py (the heroic pack rows) stay where they are: each one follows the row it follows now (rows that do not exist in the normal route are not
 matched, the tool stops), or opens the route when nothing precedes it. To change a `heroic_only` row, edit
 it in data/dungeon_routes.csv first, then run the tool.
 
@@ -28,11 +28,14 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 q = route_sql.q
 
 
-def sync_route(normal_rows, heroic_rows, heroic_id):
+def sync_route(normal_rows, heroic_rows, heroic_id, allowed=None, stand_only=None):
     """The heroic route (CSV rows, steps 1..N) for `heroic_id`: `normal_rows` relabelled, with the
-    `heroic_only` rows of `heroic_rows` kept after the row they follow. A row is found by its kind, name
+    `heroic_only` rows and allowed rows (route_parity.ALLOWED_DIFFERENCES) of `heroic_rows` kept after the row they follow. A row is found by its kind, name
     and entry and, when the route repeats that, by which of the repeats it is (the 2nd "Pack" row)."""
     head = heroic_rows[0]
+    allowed = route_parity.ALLOWED_DIFFERENCES if allowed is None else allowed
+    stand_only = route_parity.STAND_ONLY_NOTES if stand_only is None else stand_only
+    extra = lambda r: r["kind"] == "heroic_only" or route_parity.is_allowed(allowed, heroic_id, "heroic", r, normal_rows)
     ident = lambda r: (r["kind"], r["boss"], r["entry"])
 
     def keyed(rows):
@@ -47,11 +50,11 @@ def sync_route(normal_rows, heroic_rows, heroic_id):
     after, before, previous = {}, [], None
     seen = {}
     for r in heroic_rows:
-        if r["kind"] != "heroic_only":
+        if not extra(r):
             seen[ident(r)] = seen.get(ident(r), 0) + 1
             previous = (ident(r), seen[ident(r)])
             if previous not in known:
-                sys.exit(f"lfg {heroic_id}: the heroic row {r['boss']!r} is not in the normal route, so a heroic_only "
+                sys.exit(f"lfg {heroic_id}: the heroic row {r['boss']!r} is not in the normal route, so an extra (heroic_only or allowed) "
                          f"row cannot be placed after it")
         elif previous is None:
             before.append(r)
@@ -61,9 +64,18 @@ def sync_route(normal_rows, heroic_rows, heroic_id):
     for k, r in normal:
         out.append(r)
         out += after.get(k, [])
+    # a row of STAND_ONLY_NOTES keeps the `stand=` token its heroic row has
+    stands = {}
+    for r in heroic_rows:
+        token = route_parity.STAND_TOKEN.search(r["note"])
+        if token and (heroic_id, r["boss"]) in stand_only:
+            stands[(r["kind"], r["boss"], r["entry"])] = token.group(0).lstrip("; ").strip()
     result = []
     for step, r in enumerate(out, 1):
         n = dict(r)
+        token = stands.get(ident(r))
+        if token and (heroic_id, r["boss"]) in stand_only and not route_parity.STAND_TOKEN.search(n["note"]):
+            n["note"] = n["note"] + ("; " if n["note"] else "") + token
         n.update(lfg_id=str(heroic_id), lfg_name=head["lfg_name"], map=head["map"], difficulty="1",
                  expansion=head["expansion"], step=str(step))
         result.append(n)

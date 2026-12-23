@@ -1307,13 +1307,19 @@ namespace
 
 namespace
 {
-    // The row's boss name for a creature entry ("" when the route has none).
-    std::string BossRowName(DungeonRoute const* route, uint32 entry)
+    // The name of the row the creature is the boss of ("" when the route has none).
+    // A creature that is gone, or whose entry changed since it joined the fight, is told by the joining entry, for a
+    // boss row only (a heroic_only row's unit is told by its spawn).
+    std::string BossRowName(DungeonRoute const* route, Creature const* c, uint32 entry)
     {
-        if (route)
-            for (DungeonRouteStep const& s : route->steps)
-                if (s.NodeType() == DungeonRouteNodeType::Boss && s.entry == entry)
-                    return s.boss;
+        if (!route)
+            return std::string();
+        if (c)
+            if (DungeonRouteStep const* row = DungeonPacks::RouteBossRow(*route, c))
+                return row->boss;
+        for (DungeonRouteStep const& s : route->steps)
+            if (s.kind == DungeonRouteKind::Boss && s.NodeType() == DungeonRouteNodeType::Boss && s.entry == entry)
+                return s.boss;
         return std::string();
     }
 
@@ -1357,7 +1363,7 @@ namespace
         JsonLine j;
         j.Num("fight_id", uint32_t(st.fightId))
             .Num("fight_ms", uint32_t(st.fightStartTs ? GetMSTimeDiffToNow(st.fightStartTs) : 0))
-            .Str("name", BossRowName(route, fb.entry))
+            .Str("name", BossRowName(route, boss, fb.entry))
             .Raw("unit", UnitJson(boss))
             .Num("health_pct", boss->GetHealthPct())
             .Bool("attackable", UnitAttackable(boss))
@@ -1398,7 +1404,7 @@ namespace
                     JsonLine()
                         .Num("fight_id", uint32_t(st.fightId))
                         .Num("fight_ms", uint32_t(st.fightStartTs ? GetMSTimeDiffToNow(st.fightStartTs) : 0))
-                        .Str("name", BossRowName(route, fb.entry))
+                        .Str("name", BossRowName(route, boss, fb.entry))
                         .Str("why", DungeonLeadKernel::ToString(change))
                         .Num("entry_from", fb.view.entry)
                         .Num("entry_to", cur.entry)
@@ -1594,8 +1600,7 @@ void DungeonLead::ObserveCombatEvidence(PlayerbotAI* botAI, DungeonLeadState& st
             continue;
         st.fightUnits.push_back(c->GetGUID());
         uint32 const unitEntry = c->GetEntry();
-        if (fightRoute && std::any_of(fightRoute->steps.begin(), fightRoute->steps.end(), [unitEntry](DungeonRouteStep const& s)
-                                      { return s.NodeType() == DungeonRouteNodeType::Boss && s.entry == unitEntry; }))
+        if (fightRoute && DungeonPacks::IsRouteBossUnit(*fightRoute, c))
         {
             DungeonLeadState::FightBoss boss;
             boss.guid = c->GetGUID();
@@ -1640,8 +1645,8 @@ void DungeonLead::ObserveCombatEvidence(PlayerbotAI* botAI, DungeonLeadState& st
             RecordEventV2(botAI, "mob_died", JsonLine().Num("fight_id", uint32_t(st.fightId)).Raw("unit", UnitJson(c)).Done());
             // A route boss killed while the party worked on another step (it came down to a nearby
             // fight) is done: remember it, or its own step finds nobody and the run aborts on
-            // "not found". Bosses only (EntryKillMemoryEligible) - trash steps share entries across
-            // packs.
+            // "not found". Boss rows only (EntryKillMemoryEligible) - trash steps share entries across
+            // packs; a heroic_only row is told by the spawn spot of the unit (RememberKill, below).
             if (DungeonRoute const* route = st.lfgId ? sDungeonRouteMgr.GetByLfgId(st.lfgId) : nullptr)
             {
                 // Any route creature, by its spawn spot (the static spawn data - the home position
@@ -1652,7 +1657,7 @@ void DungeonLead::ObserveCombatEvidence(PlayerbotAI* botAI, DungeonLeadState& st
                                          [&](DungeonRouteStep const& s) { return s.entry == c->GetEntry(); }))
                     sDungeonRouteMgr.RememberKill(st.instanceId, c->GetEntry(), spawn->posX, spawn->posY, spawn->posZ);
                 for (uint32 i = 0; i < route->steps.size(); ++i)
-                    if (EntryKillMemoryEligible(route->steps[i].NodeType()) && route->steps[i].entry == c->GetEntry() &&
+                    if (EntryKillMemoryEligible(route->steps[i].kind, route->steps[i].entry) && route->steps[i].entry == c->GetEntry() &&
                         !sDungeonRouteMgr.IsStepKilled(st.instanceId, c->GetEntry()))
                     {
                         sDungeonRouteMgr.MarkStepKilled(st.instanceId, c->GetEntry());
@@ -1678,14 +1683,7 @@ void DungeonLead::ObserveCombatEvidence(PlayerbotAI* botAI, DungeonLeadState& st
         {
             Creature* c = ObjectAccessor::GetCreature(*bot, boss.guid);
             bool const alive = c && c->IsAlive();
-            std::string name;
-            if (fightRoute)
-                for (DungeonRouteStep const& s : fightRoute->steps)
-                    if (s.NodeType() == DungeonRouteNodeType::Boss && s.entry == boss.entry)
-                    {
-                        name = s.boss;
-                        break;
-                    }
+            std::string const name = BossRowName(fightRoute, c, boss.entry);
             JsonLine one;
             one.Str("name", name).Bool("alive", alive);
             if (alive)
@@ -3192,6 +3190,8 @@ void DungeonLead::GuardActiveSessions()
         if (!bot->IsAlive())
             continue;  // nothing below applies to a corpse
         DungeonLead::FollowDrop(botAI, st);
+        DungeonLead::TickJumpStep(botAI, st, party);
+        DungeonLead::UpdateJumpHolds(botAI, st);
 
         // Observability only - the reapply below is unconditional regardless of this check (a
         // FOLLOWER-only wipe wouldn't show up here at all, see below), but logging specifically
@@ -3782,13 +3782,13 @@ bool DungeonLeadNextAction::EvaluateUseful()
     if (st.paused)
     {
         // "startdungeon pause": stand still until "startdungeon continue" (out of combat here)
-        if (bot->isMoving() && !st.dropJumping)  // never cut a jump short in the air
+        if (bot->isMoving() && !DungeonLead::MidJump(st, bot, getMSTime()))  // never cut a jump short in the air
             bot->StopMoving();
         return false;
     }
     if (st.state == DungeonLeadKernel::LeadState::Travelling && DungeonPullController::StopForPull(botAI, st))
     {
-        if (bot->isMoving() && !st.dropJumping)  // never cut a jump short in the air
+        if (bot->isMoving() && !DungeonLead::MidJump(st, bot, getMSTime()))  // never cut a jump short in the air
             bot->StopMoving();
         return false;  // in pull range: the pull controller takes it from here
     }
@@ -4100,11 +4100,47 @@ void DungeonLead::SetPackState(PlayerbotAI* botAI, DungeonLeadState& st, Dungeon
 DungeonPackSighting DungeonLead::TrackPack(PlayerbotAI* botAI, DungeonLeadState& st, DungeonPack const& pack)
 {
     bool const samePack = st.packId == pack.id;
+    // The lock names creature objects; a group that is respawned (its leader resets) comes back as new
+    // ones, and a pack locked to creatures that are gone sees nothing at its spot and waits for the stuck
+    // timeout (DungeonLeadKernel::PackLockStale). Once the locked creatures have all been out of the world for
+    // kPackLockGoneMs in a row (a respawn takes a few seconds to come back) the lock goes: the pack is resolved
+    // by its spawn area again. The tick it goes does not settle the pack by the kill memory (below).
+    bool lockReleased = false;
+    if (samePack && st.packState == DungeonLeadKernel::PackState::Engaged && !st.packLocked.empty())
+    {
+        size_t inWorld = 0;
+        for (ObjectGuid const& g : st.packLocked)
+            if (ObjectAccessor::GetCreature(*botAI->GetBot(), g))
+                ++inWorld;
+        bool const fighting = botAI->GetBot()->IsInCombat() || !st.fightUnits.empty();
+        uint32 goneMs = 0;
+        if (inWorld == 0 && !fighting)
+            goneMs = DungeonLeadKernel::ObserveGapClock(st.packLockGone, getMSTime());
+        else
+            st.packLockGone = DungeonLeadKernel::GapClock();
+        if (DungeonLeadKernel::PackLockStale(st.packLocked.size(), inWorld, fighting, goneMs))
+        {
+            DungeonLead::RecordEventV2(botAI, "pack_lock_released",
+                                       DungeonLeadKernel::JsonLine()
+                                           .Num("pack_id", uint32_t(pack.id))
+                                           .Str("name", pack.name)
+                                           .Num("locked", uint32_t(st.packLocked.size()))
+                                           .Num("gone_ms", goneMs)
+                                           .Done());
+            st.packLocked.clear();
+            st.packLockGone = DungeonLeadKernel::GapClock();
+            st.packResolutionKey = 0;
+            SetPackState(botAI, st, pack, DungeonLeadKernel::PackState::Unknown);
+            lockReleased = true;
+        }
+    }
+    else
+        st.packLockGone = DungeonLeadKernel::GapClock();
     std::vector<ObjectGuid> const noLock;
     DungeonPackSighting sighting =
         DungeonPacks::Observe(botAI->GetBot(), pack, st.instanceId, samePack ? st.packLocked : noLock);
     DungeonLeadKernel::PackState const prev = samePack ? st.packState : DungeonLeadKernel::PackState::Unknown;
-    if (!sighting.observation.rememberedKilled && prev != DungeonLeadKernel::PackState::Cleared &&
+    if (!lockReleased && !sighting.observation.rememberedKilled && prev != DungeonLeadKernel::PackState::Cleared &&
         prev != DungeonLeadKernel::PackState::Skipped)
     {
         bool killedAtSpot = false;
@@ -4126,7 +4162,7 @@ DungeonPackSighting DungeonLead::TrackPack(PlayerbotAI* botAI, DungeonLeadState&
     }
     // A boss the instance credits as done, with nothing of it alive or found: done, wherever the
     // leader stands (the memory above only knows kills it saw).
-    if (sDungeonLeadConfig.dungeonLeadBossStateFromInstance && pack.bossPack && !sighting.observation.rememberedKilled && prev != DungeonLeadKernel::PackState::Cleared &&
+    if (!lockReleased && sDungeonLeadConfig.dungeonLeadBossStateFromInstance && pack.bossPack && !sighting.observation.rememberedKilled && prev != DungeonLeadKernel::PackState::Cleared &&
         prev != DungeonLeadKernel::PackState::Skipped && sighting.observation.found == 0 &&
         pack.id >= 1 && DungeonLeadKernel::BossStateSyncAllowed(!st.fightUnits.empty(), botAI->GetBot()->IsInCombat()))
     {
@@ -4236,6 +4272,8 @@ void DungeonLead::AdvanceStep(DungeonLeadState& st, bool confirmed)
     st.unstuckUsed = false;
     st.dropAttempts = 0;
     st.dropLastRefused = 0;
+    st.meshEndTs = 0;
+    st.ResetJump();
     st.eventWaitMs = st.eventWaitLastTs = st.talkTriedTs = 0;
     st.talkNpcStillSince = 0;
     st.talkGoneTold = false;
@@ -4249,6 +4287,7 @@ void DungeonLead::AdvanceStep(DungeonLeadState& st, bool confirmed)
     st.packId = 0;
     st.packState = DungeonLeadKernel::PackState::Unknown;
     st.packLocked.clear();
+    st.packLockGone = DungeonLeadKernel::GapClock();
     st.pullState = DungeonLeadKernel::PullState::None;
     st.pullStateTs = 0;
     st.pullAttempts = 0;
@@ -4286,6 +4325,7 @@ void DungeonLead::ResetStepState(DungeonLeadState& st)
     st.packId = 0;
     st.packState = DungeonLeadKernel::PackState::Unknown;
     st.packLocked.clear();
+    st.packLockGone = DungeonLeadKernel::GapClock();
     st.pullState = DungeonLeadKernel::PullState::None;
     st.pullStateTs = 0;
     st.pullAttempts = 0;
@@ -4299,6 +4339,7 @@ void DungeonLead::ResetStepState(DungeonLeadState& st)
     st.pullStopSince = 0;
     st.standIdleMs = st.standIdleLastTs = 0;
     st.standHoldTold = false;
+    st.anchorLatch = 0;
     st.firstHitTold = false;
     st.markHoldTold = false;
     st.anchorSet = false;
@@ -4313,6 +4354,8 @@ void DungeonLead::ResetStepState(DungeonLeadState& st)
     st.unstuckUsed = false;
     st.dropAttempts = 0;
     st.dropLastRefused = 0;
+    st.meshEndTs = 0;
+    st.ResetJump();
     st.eventWaitMs = st.eventWaitLastTs = st.talkTriedTs = 0;
     st.talkNpcStillSince = 0;
     st.talkGoneTold = false;
@@ -4497,15 +4540,28 @@ void DungeonLead::RestoreCheckpoint(PlayerbotAI* botAI, DungeonLeadState& st)
                                  .Done());
 }
 
-// Whether the route walk passes the step without walking it: done, killed (a boss that died in a fight
-// on another step), not walkable and not mandatory, or an optional fight the config skips.
-static bool StepPassed(DungeonLeadState const& st, DungeonRouteStep const& s, size_t index)
+// The faction the instance's scripts see the party as (InstanceScript::GetTeamIdInInstance: the creating player's team, the connected group leader's when there is one),
+// which decides which unit a spawn turns into; the bot's own while the instance has none yet.
+static bool PartyIsAlliance(Player* bot)
 {
-    return (index < st.visited.size() && st.visited[index]) || (index < st.wipesAtStep.size() &&
+    if (InstanceScript* script = bot->GetInstanceScript())
+        if (TeamId const team = script->GetTeamIdInInstance(); team != TEAM_NEUTRAL)
+            return team == TEAM_ALLIANCE;
+    return bot->GetTeamId() == TEAM_ALLIANCE;
+}
+
+// Whether the route walk passes the step without walking it: done, killed (a boss that died in a fight
+// on another step), not walkable and not mandatory, an optional fight the config skips, or a row for the
+// other faction (`team=`).
+static bool StepPassed(DungeonLeadState const& st, DungeonRouteStep const& s, size_t index, bool partyAlliance)
+{
+    return (index < st.visited.size() && st.visited[index]) ||
+           DungeonLeadKernel::RowAbsentForTeam(s.team, partyAlliance) || (index < st.wipesAtStep.size() &&
             DungeonLeadKernel::SkipAfterWipe(SkipOptionalEligible(s.kind, s.entry), st.wipesAtStep[index])) ||
            (!s.IsWalkable() && !s.IsMandatory()) ||
            (sDungeonLeadConfig.dungeonLeadSkipOptional && SkipOptionalEligible(s.kind, s.entry)) ||
-           (s.entry && EntryKillMemoryEligible(s.NodeType()) && sDungeonRouteMgr.IsStepKilled(st.instanceId, s.entry));
+           (s.entry && EntryKillMemoryEligible(s.kind, s.entry) && sDungeonRouteMgr.IsStepKilled(st.instanceId, s.entry)) ||
+           DungeonPacks::HeroicRowKilled(st.instanceId, s);
 }
 
 // The route is over (no step left, or the guard pass ended it, CheckRouteEnd): says so, writes the run
@@ -4643,10 +4699,11 @@ bool DungeonLead::CheckRouteEnd(PlayerbotAI* botAI, DungeonLeadState& st, Dungeo
         return true;
 
     std::vector<DungeonLeadKernel::RouteStepFacts> stepFacts(route->steps.size());
+    bool const partyAlliance = PartyIsAlliance(bot);
     for (size_t i = st.stepIndex; i < route->steps.size(); ++i)
     {
         DungeonRouteStep const& step = route->steps[i];
-        stepFacts[i].passed = StepPassed(st, step, i);
+        stepFacts[i].passed = StepPassed(st, step, i, partyAlliance);
         stepFacts[i].mandatory = step.IsMandatory();
         stepFacts[i].pathAnchor = step.IsPathAnchor();
     }
@@ -4739,13 +4796,14 @@ bool DungeonLeadNextAction::Execute(Event /*event*/)
 
     // advance to the next step that is worth walking to
     uint32 const stepBefore = st.stepIndex;
+    bool const partyAlliance = PartyIsAlliance(bot);
     while (st.stepIndex < route->steps.size())
     {
         DungeonRouteStep const& s = route->steps[st.stepIndex];
         // SkipOptional skips optional fights only (SkipOptionalEligible) - a path anchor on an
         // optional row is a Travel node and must stay, or routes that need it stop being walkable;
         // `required` trash is a Pull node too but is mandatory.
-        // Entry-wide kill memory only ever applies to boss steps (see EntryKillMemoryEligible) - a
+        // Entry-wide kill memory only ever applies to boss rows (see EntryKillMemoryEligible) - a
         // trash step with the same entry as an earlier cleared pack must still be reached and
         // observed on its own.
         //
@@ -4755,8 +4813,41 @@ bool DungeonLeadNextAction::Execute(Event /*event*/)
         // advancing and leaves stepIndex pointing at it, so the dispatch below can run it through the
         // same objective-failure policy (retry rounds, then Partial) as any other mandatory
         // objective that can't be completed, instead of the route reporting Complete without it.
-        if (!StepPassed(st, s, st.stepIndex))
-            break;
+        // A row for the other faction's unit: passed at once, once told (it is no failure and no skipped stop)
+        if (DungeonLeadKernel::RowAbsentForTeam(s.team, partyAlliance) && st.stepIndex < st.visited.size() &&
+            !st.visited[st.stepIndex])
+        {
+            st.visited[st.stepIndex] = 1;
+            DungeonLead::RecordEvent(botAI, "objective_absent", s.boss,
+                                     DungeonLeadKernel::JsonLine()
+                                         .Str("name", s.boss)
+                                         .Num("step", uint32_t(st.stepIndex))
+                                         .Num("entry", uint32_t(s.entry))
+                                         .Num("spots", uint32_t(s.spawnSpots.size()))
+                                         .Str("team", s.team == DungeonLeadKernel::TeamNoteKind::Alliance ? "alliance" : "horde")
+                                         .Done());
+        }
+        if (!StepPassed(st, s, st.stepIndex, partyAlliance))
+        {
+            // A path anchor with a zone (near=) is walked from the zone only: a party that stands elsewhere
+            // (the entrance after a wipe, a run started away from it) passes the row without a visit.
+            if (!(s.IsPathAnchor() && s.hasNear))
+                break;
+            bool const latched = st.anchorLatch == st.stepIndex + 1;
+            float const leaderDist = bot->GetExactDist(s.nearX, s.nearY, s.nearZ);
+            if (DungeonLeadKernel::AnchorNeeded(true, leaderDist, s.nearR, latched))
+            {
+                st.anchorLatch = st.stepIndex + 1;
+                break;
+            }
+            DungeonLead::RecordEventV2(botAI, "anchor_not_needed",
+                                       DungeonLeadKernel::JsonLine()
+                                           .Str("name", s.boss)
+                                           .Num("step", uint32_t(st.stepIndex))
+                                           .Num("zone_dist", leaderDist)
+                                           .Num("zone_r", s.nearR)
+                                           .Done());
+        }
         ++st.stepIndex;
     }
     // Skipped past steps (one already killed - e.g. a boss that died in a fight on its own step):
@@ -4772,6 +4863,11 @@ bool DungeonLeadNextAction::Execute(Event /*event*/)
     }
 
     DungeonRouteStep const& step = route->steps[st.stepIndex];
+
+    // An authored jump (a path anchor with `drop=`): the party gathers at the take-off and goes down by
+    // DungeonLead::TickJumpStep; once the leader is below, this step is done.
+    if (step.hasDrop && DungeonLead::HandleJumpStep(botAI, st, step, /*arrived*/ false))
+        return true;
 
     // Walking time on this step (AdvanceStepWalkClock): past StepWalkLimitSeconds it fails, so no
     // walk that keeps "making progress" in a circle holds the run forever. Walked steps only -
@@ -4911,9 +5007,9 @@ bool DungeonLeadNextAction::Execute(Event /*event*/)
         botAI->TellMasterNoFacing(out);
         LOG_INFO("playerbots.dungeonlead", "[DungeonLead] {} step {} '{}' already dead, next", bot->GetName(), step.step, step.boss);
         DungeonLead::RecordEvent(botAI, "already_dead", step.boss);
-        // Only remember a boss kill instance-wide; a cleared trash pack must not make a
+        // Only remember a boss row's kill instance-wide; a cleared trash pack must not make a
         // later, still-live pack with the same entry look already dead too.
-        if (step.entry && EntryKillMemoryEligible(step.NodeType()))
+        if (step.entry && EntryKillMemoryEligible(step.kind, step.entry))
             sDungeonRouteMgr.MarkStepKilled(st.instanceId, step.entry);
         DungeonLead::AdvanceStep(st, /*confirmed*/ true);
         return true;
@@ -4946,12 +5042,16 @@ bool DungeonLeadNextAction::Execute(Event /*event*/)
 
     float dist = bot->GetExactDist(dest.GetPositionX(), dest.GetPositionY(), dest.GetPositionZ());
     // a stand spot is reached closer than ArriveDistance: the party is held at it, away from the unit
-    float const arriveDist = step.hasStand ? DungeonLeadKernel::StandArriveYd(sDungeonLeadConfig.dungeonLeadArriveDistance)
-                                           : sDungeonLeadConfig.dungeonLeadArriveDistance;
+    float const arriveDist = step.hasStand || step.hasDrop
+                                 ? DungeonLeadKernel::StandArriveYd(sDungeonLeadConfig.dungeonLeadArriveDistance)
+                                 : sDungeonLeadConfig.dungeonLeadArriveDistance;
     if (dist <= arriveDist)
     {
         if (!pack.Exists())
         {
+            // An authored jump is not done by reaching it: the party goes down from here.
+            if (step.hasDrop && DungeonLead::HandleJumpStep(botAI, st, step, /*arrived*/ true))
+                return true;
             // A travel node is done once reached - there is nothing to fight or confirm.
             LOG_INFO("playerbots.dungeonlead", "[DungeonLead] {} passed step {} '{}'", bot->GetName(), step.step, step.boss);
             DungeonLead::RecordEvent(botAI, "travel_reached", step.boss);
@@ -5476,7 +5576,8 @@ bool DungeonLeadNextAction::WalkUseStep(DungeonLeadState& st, WorldPosition cons
         (chest && user == bot &&
          DungeonLeadKernel::ChestApproachNeeded(go->IsWithinDistInMap(bot), st.useAttempts, bot->GetExactDist(go))))
         return MoveRouteTo(st, WorldPosition(go), step);
-    bot->StopMoving();
+    if (!DungeonLead::MidJump(st, bot, getMSTime()))
+        bot->StopMoving();
     // A `confirm=state` step: an object that is out of its spawn state already (used by a player, or
     // saved so and loaded again, which leaves it not selectable) is done; one that is not selectable
     // yet ignores a use without a word (a containment sphere before its boss is dead), so the step
@@ -5857,7 +5958,8 @@ bool DungeonLeadNextAction::WalkTalkStep(DungeonLeadState& st, WorldPosition con
         return true;
     st.talkTriedTs = getMSTime();
 
-    bot->StopMoving();
+    if (!DungeonLead::MidJump(st, bot, getMSTime()))
+        bot->StopMoving();
     bot->SetFacingToObject(npc);
     WorldPacket hello(CMSG_GOSSIP_HELLO);
     hello << npc->GetGUID();
@@ -6028,6 +6130,50 @@ namespace
 
     constexpr float kDropJumpSpeedXY = 8.0f;
     constexpr float kDropJumpSpeedZ = 4.0f;
+
+    bool AirPath(Unit const* unit, PathGenerator const& path, float tx, float ty, float tz)
+    {
+        return DungeonLead::PathHangsInAir(unit, path.GetPathType(), path.GetPath().size(), path.GetActualEndPosition(),
+                                           tx, ty, tz);
+    }
+}
+
+bool DungeonLead::MapHasJumpRoute(Unit const* unit)
+{
+    Map const* map = unit ? unit->GetMap() : nullptr;
+    if (!map || !map->IsDungeon())
+        return false;
+    for (DungeonRoute const* route : sDungeonRouteMgr.GetByMap(map->GetId(), uint32(map->GetDifficulty())))
+        if (route && route->JumpStep())
+            return true;
+    return false;
+}
+
+bool DungeonLead::PathHangsInAir(Unit const* walker, uint32 pathType, size_t pointCount, G3D::Vector3 const& end,
+                                 float tx, float ty, float tz)
+{
+    using namespace DungeonLeadKernel;
+    float const sx = walker->GetPositionX(), sy = walker->GetPositionY(), sz = walker->GetPositionZ();
+    float const endToDest = std::sqrt((end.x - tx) * (end.x - tx) + (end.y - ty) * (end.y - ty) +
+                                      (end.z - tz) * (end.z - tz));
+    float const len = std::sqrt((tx - sx) * (tx - sx) + (ty - sy) * (ty - sy) + (tz - sz) * (tz - sz));
+    if (!PathIsStraightToDest(pathType & PATHFIND_INCOMPLETE, pointCount, endToDest, len))
+        return false;
+    // only a dungeon whose route has an authored jump is judged: every other one walks its lines as before
+    if (!AirRuleApplies(MapHasJumpRoute(walker)))
+        return false;
+    int run = 0, longest = 0;
+    for (float d = kAirProbeStepYd; d <= std::min(len, kAirProbeLenYd); d += kAirProbeStepYd)
+    {
+        float const t = d / len;
+        float const px = sx + (tx - sx) * t, py = sy + (ty - sy) * t, pz = sz + (tz - sz) * t;
+        // the floor at or below the point: none at all is rock, which a line may run through
+        float const floorZ = walker->GetMapHeight(px, py, pz, true, kAirSearchYd);
+        bool const air = AirSample(floorZ > INVALID_HEIGHT + 1.0f, pz - floorZ);
+        run = air ? run + 1 : 0;
+        longest = std::max(longest, run);
+    }
+    return LineHangsInAir(longest);
 }
 
 bool DungeonLeadNextAction::TryStartDrop(DungeonLeadState& st, WorldPosition const& dest)
@@ -6054,7 +6200,8 @@ bool DungeonLeadNextAction::TryStartDrop(DungeonLeadState& st, WorldPosition con
     PathType const pathType = path.GetPathType();
     G3D::Vector3 const end = path.GetActualEndPosition();
     f.pathEndsShort = DropPathEndsShort(pathType & PATHFIND_NOPATH, pathType & PATHFIND_INCOMPLETE,
-                                        bot->GetExactDist2d(end.x, end.y), msWithoutProgress);
+                                        bot->GetExactDist2d(end.x, end.y), msWithoutProgress) ||
+                      AirPath(bot, path, dx, dy, dz);  // the mesh ends here, whatever the path's end says
     if (!f.pathEndsShort)
         return false;
     f.attemptsOnStep = st.dropAttempts;
@@ -6216,6 +6363,7 @@ namespace
         Player* bot = botAI->GetBot();
         uint32 const ms = GetMSTimeDiffToNow(st.dropJumpTs);
         st.dropJumping = false;
+        st.meshEndTs = 0;
         if (landed)
         {
             st.dropDoneTs = getMSTime();
@@ -6311,7 +6459,7 @@ void DungeonLead::HoldForPlayer(PlayerbotAI* botAI, DungeonLeadState& st, Dungeo
 
     // Standing where it is: a walk that follow started towards the corpse is stopped (a fight that
     // is running, and a jump in the air, are left alone).
-    if (DungeonLeadKernel::HoldStopsLeader(true, bot->IsInCombat(), bot->isMoving(), st.dropJumping))
+    if (DungeonLeadKernel::HoldStopsLeader(true, bot->IsInCombat(), bot->isMoving(), DungeonLead::MidJump(st, bot, getMSTime())))
         bot->StopMoving();
 
     // Said in party chat, to the real players of the group only (SayToParty reaches no one else): once
@@ -6395,6 +6543,469 @@ void DungeonLead::FollowDrop(PlayerbotAI* botAI, DungeonLeadState& st)
                           .Num("to_edge", toEdge)
                           .Done());
         m->GetMotionMaster()->MoveJump(st.dropToX, st.dropToY, st.dropToZ, kDropJumpSpeedXY, kDropJumpSpeedZ);
+    }
+}
+
+namespace
+{
+    // The route's authored jump when the session stands on it: the step the walk is on, with its landing.
+    DungeonRouteStep const* CurrentJumpStep(DungeonLeadState const& st)
+    {
+        DungeonRoute const* route = st.lfgId ? sDungeonRouteMgr.GetByLfgId(st.lfgId) : nullptr;
+        if (!route || st.stepIndex >= route->steps.size() || !route->steps[st.stepIndex].hasDrop)
+            return nullptr;
+        return &route->steps[st.stepIndex];
+    }
+
+    bool JumpSentIn(DungeonLeadState const& st, ObjectGuid guid)
+    {
+        return std::any_of(st.jumpSent.begin(), st.jumpSent.end(), [&](auto const& e) { return e.first == guid; });
+    }
+
+    // What the jump events share: the step, where the member is, and what it is about to do.
+    DungeonLeadKernel::JsonLine JumpLine(DungeonLeadState const& st, DungeonRouteStep const& step, char const* phase)
+    {
+        return DungeonLeadKernel::JsonLine()
+            .Str("phase", phase)
+            .Str("name", step.boss)
+            .Num("step", uint32_t(st.stepIndex))
+            .Num("to_x", step.dropX)
+            .Num("to_y", step.dropY)
+            .Num("to_z", step.dropZ);
+    }
+
+    void SendDown(PlayerbotAI* leaderAI, DungeonLeadState& st, DungeonRouteStep const& step, Player* m, uint32 now)
+    {
+        st.jumpSent.emplace_back(m->GetGUID(), now ? now : 1);
+        DungeonLead::PublishJumpFlight(m, now ? now : 1, step.dropZ);  // the bot's multipliers allow nothing in the air
+        st.jumpLastTs = now ? now : 1;
+        st.jumpLastGuid = m->GetGUID();
+        st.jumpTurnTs = 0;
+        DungeonLead::RecordEventV2(leaderAI, "jump",
+                                   JumpLine(st, step, "jump")
+                                       .Str("who", m->GetName())
+                                       .Bool("leader", m == leaderAI->GetBot())
+                                       .Num("z", m->GetPositionZ())
+                                       .Num("fall", m->GetPositionZ() - step.dropZ)
+                                       .Done());
+        m->StopMoving();
+        m->GetMotionMaster()->Clear();  // no follow is left underneath the jump
+        m->GetMotionMaster()->MoveJump(step.dropX, step.dropY, step.dropZ, DungeonLeadKernel::kJumpSpeedXY,
+                                       DungeonLeadKernel::kJumpSpeedZ);
+    }
+}
+
+bool DungeonLead::JumpInFlight(DungeonLeadState const& st, Player const* m, uint32 now)
+{
+    for (auto const& sent : st.jumpSent)
+        if (sent.first == m->GetGUID() && sent.second &&
+            getMSTimeDiff(sent.second, now) < DungeonLeadKernel::kJumpFlightMaxMs + DungeonLeadKernel::kJumpFlightMarginMs)
+            return true;
+    return false;
+}
+
+bool DungeonLead::MidJump(DungeonLeadState const& st, Player const* m, uint32 now)
+{
+    return st.dropJumping || JumpAirborne(st, m, now);
+}
+
+bool DungeonLead::JumpAirborne(DungeonLeadState const& st, Player const* m, uint32 now)
+{
+    DungeonRoute const* route = st.lfgId ? sDungeonRouteMgr.GetByLfgId(st.lfgId) : nullptr;
+    DungeonRouteStep const* jump = route ? route->JumpStep() : nullptr;
+    if (!jump || !m)
+        return false;
+    for (auto const& sent : st.jumpSent)  // every entry, as JumpInFlight: a member can be sent again after a wipe
+        if (sent.first == m->GetGUID() && sent.second &&
+            DungeonLeadKernel::JumpAirborne(true, getMSTimeDiff(sent.second, now), m->GetPositionZ(), jump->dropZ))
+            return true;
+    return false;
+}
+
+bool DungeonLead::HandleJumpStep(PlayerbotAI* botAI, DungeonLeadState& st, DungeonRouteStep const& step, bool arrived)
+{
+    using namespace DungeonLeadKernel;
+    Player* bot = botAI->GetBot();
+    uint32 const now = getMSTime();
+    bool const leaderBelow = BelowDrop(bot->GetPositionZ(), step.dropZ);
+    if (JumpStepFinished(st.jumpPhase, leaderBelow))
+    {
+        // down: the step is done (also for a leader that was revived or brought below, with no jump of its own)
+        RecordEventV2(botAI, "jump", JumpLine(st, step, "finished").Str("how", ToString(st.jumpPhase)).Num("z", bot->GetPositionZ()).Done());
+        RecordEvent(botAI, "travel_reached", step.boss);
+        // the landing is the last good spot, never the ledge the leader left (as after a staged drop)
+        st.lastGoodSet = true;
+        st.lastGoodX = bot->GetPositionX();
+        st.lastGoodY = bot->GetPositionY();
+        st.lastGoodZ = bot->GetPositionZ();
+        AdvanceStep(st, /*confirmed*/ true);
+        return true;
+    }
+    if (st.jumpPhase == JumpPhase::Done && !leaderBelow)
+    {
+        // the order ran its course and the leader is still up (it was not at the edge in its turn): a few more
+        // tries, then the objective policy - never an endless loop at the edge
+        RecordEventV2(botAI, "jump", JumpLine(st, step, "not_down").Num("attempt", uint32_t(st.dropAttempts)).Done());
+        ++st.dropAttempts;
+        st.ResetJump();
+        if (st.dropAttempts >= kDropMaxAttemptsPerStep)
+        {
+            FailObjective(botAI, st, step, DungeonFailureDomain::Navigation, DungeonFailureReason::ObjectiveTimeout,
+                          "jump_not_down");
+            return true;
+        }
+    }
+    if (!leaderBelow && (st.jumpPhase == JumpPhase::Gather || st.jumpPhase == JumpPhase::Jumping) && !bot->IsInCombat() &&
+        !DungeonLead::JumpInFlight(st, bot, now) &&
+        !AtJumpEdge(bot->GetExactDist2d(step.x, step.y), bot->GetPositionZ() - step.z))
+    {
+        // pulled away from the edge by a fight (or put off it): out of combat, the leader walks back to the edge -
+        // the walk arrives closer than ArriveDistance, which is the edge's own radius. The step's walk limit
+        // (StepWalkLimitSeconds) runs while it walks: it is the bound of a leader that keeps being pulled away.
+        return false;
+    }
+    if (leaderBelow || st.jumpPhase != JumpPhase::None)
+    {
+        // the order runs (TickJumpStep): no walk, and no clock of the walk runs out meanwhile
+        st.walkStepMs = 0;
+        st.stuckTs = now;
+        st.stuckAttempts = 0;
+        st.meshEndTs = 0;
+        return true;
+    }
+    if (!arrived)
+        return false;
+    st.jumpPhase = JumpPhase::Gather;
+    st.jumpPhaseTs = now ? now : 1;
+    st.jumpTold = false;
+    st.jumpPlayerFirst = false;
+    st.jumpSent.clear();
+    st.walkStepMs = 0;
+    RecordEventV2(botAI, "jump",
+                  JumpLine(st, step, "gather")
+                      .Num("x", bot->GetPositionX())
+                      .Num("y", bot->GetPositionY())
+                      .Num("z", bot->GetPositionZ())
+                      .Done());
+    return true;
+}
+
+void DungeonLead::TickJumpStep(PlayerbotAI* botAI, DungeonLeadState& st, DungeonPartySnapshot const& party)
+{
+    using namespace DungeonLeadKernel;
+    Player* bot = botAI->GetBot();
+    Group* group = bot->GetGroup();
+    DungeonRouteStep const* jump = CurrentJumpStep(st);
+    if (!jump && st.jumpPhase != JumpPhase::None)
+        st.ResetJump();
+    if (!jump || !group)
+        return;
+    uint32 const now = getMSTime();
+    // Nothing new starts while the session is paused, held for its player, or its player is gone (dead, offline, left
+    // the party): jumps in the air go on, and the gather's clock stands still
+    bool const masterGone = MasterUnavailable(party.facts);
+    bool startHeld = JumpStartHeld(st.paused, st.playerHold, masterGone);
+    // A real player who has gone down before the party gathered starts the jump: the leader and the bots go
+    // to the edge and follow him (the player's absence is not a wait for him here)
+    if (!startHeld && st.jumpPhase == JumpPhase::None && !BelowDrop(bot->GetPositionZ(), jump->dropZ))
+        for (GroupReference* ref = group->GetFirstMember(); ref; ref = ref->next())
+            if (Player* m = ref->GetSource(); m && m->IsInWorld() && m->IsInMap(bot) && !DungeonLead::IsBotActor(m) &&
+                                              m->IsAlive() && BelowDrop(m->GetPositionZ(), jump->dropZ))
+            {
+                st.jumpPhase = JumpPhase::Gather;
+                st.jumpPhaseTs = now ? now : 1;
+                st.jumpSent.clear();
+                RecordEventV2(botAI, "jump", JumpLine(st, *jump, "gather").Str("why", "player_first").Done());
+                break;
+            }
+    // The leader has landed: the landing is the last good spot from now on, not the ledge it left (at the surface the
+    // leader counts as off the ground, the bed being 12 yards below, and the recovery's put-back would take it up
+    // there). Before the step is finished - nothing between the landing and then can use the old spot.
+    if ((st.jumpPhase == JumpPhase::Jumping || st.jumpPhase == JumpPhase::Done) && bot->IsAlive() &&
+        JumpLanded(bot->GetPositionZ(), jump->dropZ))
+    {
+        st.lastGoodSet = true;
+        st.lastGoodX = jump->dropX;
+        st.lastGoodY = jump->dropY;
+        st.lastGoodZ = jump->dropZ;
+    }
+    if (st.jumpPhase == JumpPhase::None || st.jumpPhase == JumpPhase::Done)
+        return;
+    float const tx = jump->x, ty = jump->y, tz = jump->z, lz = jump->dropZ;
+
+    // who is in the party, as the gather and the order see them
+    struct Seen
+    {
+        Player* p;
+        bool bot;
+        float flat;
+        float above;  // over the take-off
+        bool below;
+    };
+    std::vector<Seen> seen;
+    for (GroupReference* ref = group->GetFirstMember(); ref; ref = ref->next())
+    {
+        Player* m = ref->GetSource();
+        if (!m || !m->IsInWorld() || !m->IsInMap(bot))
+            continue;
+        seen.push_back({m, DungeonLead::IsBotActor(m), m->GetExactDist2d(tx, ty), m->GetPositionZ() - tz,
+                        BelowDrop(m->GetPositionZ(), lz)});
+    }
+
+    // a master who lies dead below the drop is not waited for: the way to him is the jump
+    bool masterDeadBelow = false;
+    for (Seen const& s : seen)
+        if (!s.bot && st.masterGuid && s.p->GetGUID() == st.masterGuid && !s.p->IsAlive() && s.below)
+            masterDeadBelow = true;
+    startHeld = JumpStartHeld(st.paused, st.playerHold, masterGone, masterDeadBelow);
+
+    if (st.jumpPhase == JumpPhase::Gather)
+    {
+        JumpGatherFacts f;
+        bool player = false;
+        for (Seen const& s : seen)
+        {
+            if (!s.bot)
+            {
+                player = true;
+                if (s.p->IsAlive() && (s.below || PlayerHasJumped(s.p->GetPositionZ(), s.flat, tz)))
+                    f.playerJumped = true;
+            }
+            if (s.below)
+                continue;  // already down: not waited for
+            if (!s.p->IsAlive())
+            {
+                ++f.deadAbove;
+                continue;
+            }
+            if (s.p->IsInCombat())
+                f.anyInCombat = true;
+            if (DungeonPartyState::IsEatingOrDrinking(s.p))
+                f.anyEating = true;
+            f.minHealthPct = std::min<uint8_t>(f.minHealthPct, uint8_t(s.p->GetHealthPct()));
+            if (s.bot && !AtJumpEdge(s.flat, s.above))
+                ++f.botsNotAtEdge;
+            if (!s.bot && s.flat > kJumpPlayerNearYd)
+                ++f.playersAway;
+        }
+        f.leaderAtEdge = AtJumpEdge(bot->GetExactDist2d(tx, ty), bot->GetPositionZ() - tz);
+        // the wait counts from the leader's return to the edge (after a long fight it would end at once), and not
+        // while the session is paused, held for its player, or its player is gone. No bound of its own besides: the
+        // walk back to the edge has the step's walk limit, the wait at the edge kJumpGatherMaxMs, and the wait for a
+        // player the normal 15-minute rule
+        if (!JumpGatherClockRuns(f.leaderAtEdge, startHeld))
+            st.jumpPhaseTs = now ? now : 1;
+        f.msGathering = getMSTimeDiff(st.jumpPhaseTs, now);
+        // a real player who is the party's only healer has gone down ahead: said once per run
+        if (f.playerJumped && !st.jumpHealerTold)
+        {
+            bool botHealer = false;
+            Player* playerHealer = nullptr;
+            for (Seen const& s : seen)
+            {
+                if (!s.p->IsAlive() || !PlayerbotAI::IsHeal(s.p))
+                    continue;
+                if (s.bot)
+                    botHealer = true;
+                else if (s.below)
+                    playerHealer = s.p;
+            }
+            if (playerHealer && !botHealer)
+            {
+                st.jumpHealerTold = true;
+                botAI->SayToParty("Dungeon lead: you are our only healer and went down alone - my bots come down after "
+                                  "you now");
+            }
+        }
+        // a real player is told where the way goes, once: the module never moves him
+        if (player && !st.jumpTold && !botAI->GetRealPlayersInGroup().empty())
+        {
+            st.jumpTold = true;
+            botAI->SayToParty("Dungeon lead: the way on goes down by a jump into the lake far below, through a hole in "
+                              "the web about 5 by 7 yards, right beside me toward the lake. Jump exactly there - the "
+                              "water under it is deep (no fall damage), but webs and ledges around the hole are deadly "
+                              "and missing it kills. I stay here until you have jumped and do not move you: if you go "
+                              "first my bots follow, if they go first they wait down there for you");
+        }
+        if (startHeld)
+            return;  // nothing starts: the party stays gathered
+        JumpGather const verdict = DecideJumpGather(f);
+        if (verdict == JumpGather::Wait)
+            return;
+        st.jumpPlayerFirst = verdict == JumpGather::GoPlayerJumped;
+        st.jumpPhase = JumpPhase::Jumping;
+        st.jumpPhaseTs = now ? now : 1;
+        st.jumpLastTs = 0;
+        st.jumpTurnTs = 0;
+        st.jumpSent.clear();
+        RecordEventV2(botAI, "jump",
+                      JumpLine(st, *jump, "go")
+                          .Str("why", ToString(verdict))
+                          .Num("gather_ms", f.msGathering)
+                          .Num("min_health", uint32_t(f.minHealthPct))
+                          .Num("bots_not_at_edge", uint32_t(f.botsNotAtEdge))
+                          .Num("dead_above", uint32_t(f.deadAbove))
+                          .Num("players_away", uint32_t(f.playersAway))
+                          .Done());
+        return;
+    }
+
+    // Jumping: the bots go down one after another
+    // a jumper that is not down in time is put on the landing (a bot only: a real player is never moved)
+    bool lastLanded = !st.jumpLastTs;
+    for (auto& [guid, ts] : st.jumpSent)
+    {
+        Player* m = ObjectAccessor::FindPlayer(guid);
+        bool const landed = !m || !m->IsAlive() || JumpLanded(m->GetPositionZ(), lz);
+        if (guid == st.jumpLastGuid)
+            lastLanded = landed;
+        if (!ts || landed || getMSTimeDiff(ts, now) < kJumpFlightMaxMs)
+            continue;
+        ts = 0;
+        if (guid == st.jumpLastGuid)
+            lastLanded = true;
+        if (!m || !DungeonLead::IsBotActor(m))
+            continue;
+        RecordEventV2(botAI, "jump",
+                      JumpLine(st, *jump, "placed").Str("who", m->GetName()).Num("z", m->GetPositionZ()).Done());
+        m->NearTeleportTo(jump->dropX, jump->dropY, jump->dropZ, m->GetOrientation());
+    }
+    std::vector<JumpMember> order;
+    std::vector<Player*> orderPlayers;
+    for (Seen const& s : seen)
+    {
+        if (!s.bot)
+            continue;
+        JumpMember jm;
+        jm.tank = PlayerbotAI::IsTank(s.p);
+        jm.leader = s.p == bot;
+        jm.alive = s.p->IsAlive();
+        jm.below = s.below;
+        jm.atEdge = AtJumpEdge(s.flat, s.above);
+        jm.sent = JumpSentIn(st, s.p->GetGUID());
+        order.push_back(jm);
+        orderPlayers.push_back(s.p);
+    }
+    int waiting = -1;
+    bool playerAbove = false;
+    bool playerInGroup = false;
+    bool belowInCombat = false;  // a bot that has gone down is fighting: the leader goes to it at once
+    for (Seen const& s : seen)
+    {
+        if (!s.bot)
+        {
+            playerInGroup = true;
+            playerAbove = playerAbove || (s.p->IsAlive() && !s.below);
+        }
+        else if (s.below && s.p->IsAlive() && s.p->IsInCombat())
+            belowInCombat = true;
+    }
+    // with a real player in the party the leader goes last, and stays at the hole until he has jumped
+    int const next = NextJumper(order, waiting, playerInGroup);
+    // the leader's turn while a bot that is down fights: it goes though the player is gone (not while paused)
+    bool const leaderDown = BelowDrop(bot->GetPositionZ(), lz) || DungeonLead::JumpAirborne(st, bot, now);
+    bool const orderHeld = JumpStartHeld(st.paused, st.playerHold, masterGone, masterDeadBelow,
+                                         belowInCombat && next >= 0 && orderPlayers[next] == bot, leaderDown);
+    if (orderHeld && (next >= 0 || waiting >= 0))
+    {
+        // no bot is sent while held, and no clock of the order runs; the ones in the air are watched above
+        st.jumpPhaseTs = now ? now : 1;
+        if (st.jumpTurnTs)
+            st.jumpTurnTs = now ? now : 1;
+        return;
+    }
+    if (next >= 0)
+    {
+        if (!JumpTurnReady(st.jumpLastTs ? getMSTimeDiff(st.jumpLastTs, now) : kJumpSpacingMs, lastLanded))
+            return;
+        if (orderPlayers[next] == bot && playerInGroup &&
+            !LeaderMayJump(playerAbove && !belowInCombat, getMSTimeDiff(std::max(st.jumpLastTs, st.jumpPhaseTs), now)))
+        {
+            if (!st.jumpMarkerTold)
+            {
+                st.jumpMarkerTold = true;
+                RecordEventV2(botAI, "jump", JumpLine(st, *jump, "marker").Done());
+            }
+            return;
+        }
+        SendDown(botAI, st, *jump, orderPlayers[next], now);
+        return;
+    }
+    if (waiting >= 0)
+    {
+        // whose turn it is is not at the edge: its turn is waited for, for a while
+        if (!st.jumpTurnTs)
+            st.jumpTurnTs = now ? now : 1;
+        else if (getMSTimeDiff(st.jumpTurnTs, now) >= kJumpTurnMaxMs)
+        {
+            RecordEventV2(botAI, "jump",
+                          JumpLine(st, *jump, "passed").Str("who", orderPlayers[waiting]->GetName()).Done());
+            st.jumpSent.emplace_back(orderPlayers[waiting]->GetGUID(), 0u);
+            st.jumpTurnTs = 0;
+        }
+        return;
+    }
+    // every bot that could go has gone: done once the last one is down (or its flight's bound is over)
+    if (st.jumpLastTs && !JumpTurnReady(getMSTimeDiff(st.jumpLastTs, now), lastLanded))
+        return;
+    uint32 const goneMs = getMSTimeDiff(st.jumpPhaseTs, now);
+    st.jumpPhase = JumpPhase::Done;
+    st.jumpPhaseTs = now ? now : 1;
+    RecordEventV2(botAI, "jump",
+                  JumpLine(st, *jump, "done")
+                      .Num("sent", uint32_t(std::count_if(st.jumpSent.begin(), st.jumpSent.end(), [](auto const& e) { return e.second != 0; })))
+                      .Bool("player_first", st.jumpPlayerFirst)
+                      .Num("ms", goneMs)
+                      .Done());
+}
+
+// The follow hold of the party's bots (RunBackGate::jumpHold), every pass, in a dungeon whose route has the
+// authored jump: a bot's own follow walks a straight line to its target, and across the drop that line is air.
+// The leader holds on the jump step from the gather on, and while it and a living real player (the master it
+// follows) are on different sides of the drop; the others while the order runs and while they and the leader are on
+// different sides (a bot below while the leader walks in from above stays where it is).
+void DungeonLead::UpdateJumpHolds(PlayerbotAI* botAI, DungeonLeadState& st)
+{
+    using namespace DungeonLeadKernel;
+    Player* bot = botAI->GetBot();
+    Group* group = bot->GetGroup();
+    DungeonRoute const* route = st.lfgId ? sDungeonRouteMgr.GetByLfgId(st.lfgId) : nullptr;
+    DungeonRouteStep const* jump = route ? route->JumpStep() : nullptr;
+    if (!jump || !group)
+        return;
+    uint32 const now = getMSTime();
+    bool const onStep = CurrentJumpStep(st) != nullptr;
+    JumpPhase const phase = onStep ? st.jumpPhase : JumpPhase::None;
+    bool const leaderBelow = BelowDrop(bot->GetPositionZ(), jump->dropZ);
+    bool playerOtherSide = false;
+    for (GroupReference* ref = group->GetFirstMember(); ref; ref = ref->next())
+        if (Player* m = ref->GetSource(); m && m->IsInWorld() && m->IsInMap(bot) && !DungeonLead::IsBotActor(m) &&
+                                          m->IsAlive() && BelowDrop(m->GetPositionZ(), jump->dropZ) != leaderBelow)
+            playerOtherSide = true;
+    for (GroupReference* ref = group->GetFirstMember(); ref; ref = ref->next())
+    {
+        Player* m = ref->GetSource();
+        if (!m || !m->IsInWorld() || !m->IsInMap(bot) || !DungeonLead::IsBotActor(m))
+            continue;
+        bool hold = false;
+        if (m->IsAlive())  // a dead bot is released by its own AI (or the run back), not held
+        {
+            if (m == bot)
+                hold = phase != JumpPhase::None || playerOtherSide;
+            else
+                hold = MemberHeldByJump(phase == JumpPhase::Jumping,
+                                        AtJumpEdge(m->GetExactDist2d(jump->x, jump->y), m->GetPositionZ() - jump->z),
+                                        leaderBelow, BelowDrop(m->GetPositionZ(), jump->dropZ), JumpInFlight(st, bot, now));
+        }
+        PublishJumpHold(m, hold);
+        // The follow action is only one way a bot follows: the core's own follow movement goes on without it, and
+        // that is the straight line down. A held bot that is not in flight loses it and stops.
+        if (ClearsFollowGenerator(hold, JumpAirborne(st, m, now),
+                                  m->GetMotionMaster()->GetCurrentMovementGeneratorType() == FOLLOW_MOTION_TYPE))
+        {
+            m->GetMotionMaster()->Clear();
+            m->StopMoving();
+        }
     }
 }
 
@@ -6612,6 +7223,10 @@ bool DungeonLeadNextAction::MoveRouteTo(DungeonLeadState& st, WorldPosition cons
     // geometry) and NOT_USING_PATH (no mmaps) are never walked.
     uint32 const typeOk = PATHFIND_NORMAL | PATHFIND_INCOMPLETE | PATHFIND_FARFROMPOLY | PATHFIND_SHORT;
 
+    // The mesh ends where the leader stands: a partial path that is only a straight line to the
+    // destination is never walked (AirPath) - it would send the party through the air.
+    bool meshEnd = false;
+
     if (disToDest < kPathFinderDis)
     {
         // A short hop follows an accepted path too, never MovePoint's straight-line fallback.
@@ -6632,6 +7247,11 @@ bool DungeonLeadNextAction::MoveRouteTo(DungeonLeadState& st, WorldPosition cons
         path.CalculatePath(dx, dy, dz);
         PathType type = path.GetPathType();
         bool canReach = !(type & (~typeOk));
+        if (canReach && AirPath(bot, path, dx, dy, dz))
+        {
+            meshEnd = true;
+            canReach = false;
+        }
         if (canReach)
         {
             G3D::Vector3 const& endPos = path.GetActualEndPosition();
@@ -6651,6 +7271,48 @@ bool DungeonLeadNextAction::MoveRouteTo(DungeonLeadState& st, WorldPosition cons
                 return MoveAlongPath(path.GetPath(), path.getPathLength());
             }
         }
+    }
+
+    if (meshEnd)
+    {
+        // Standing at the last valid point (the staged drop has been given its tries above). The
+        // earlier stops of the route are no way on from here and a probe would only walk the party
+        // back and forth, so: hold a bounded time, then end the objective.
+        uint32 const nowMs = getMSTime();
+        if (!st.meshEndTs)
+        {
+            st.meshEndTs = nowMs ? nowMs : 1;
+            DungeonLead::RecordEventV2(botAI, "mesh_end",
+                                       DungeonLeadKernel::JsonLine()
+                                           .Str("phase", "start")
+                                           .Str("objective", step.boss)
+                                           .Num("x", bot->GetPositionX())
+                                           .Num("y", bot->GetPositionY())
+                                           .Num("z", bot->GetPositionZ())
+                                           .Num("dest_x", dx)
+                                           .Num("dest_y", dy)
+                                           .Num("dest_z", dz)
+                                           .Num("hold_ms", DungeonLeadKernel::kMeshEndHoldMs)
+                                           .Done());
+        }
+        uint32 const heldMs = getMSTimeDiff(st.meshEndTs, nowMs);
+        if (DungeonLeadKernel::DecideMeshEnd(heldMs) == DungeonLeadKernel::MeshEndVerdict::Hold)
+        {
+            if (bot->isMoving() && !DungeonLead::MidJump(st, bot, getMSTime()))
+                bot->StopMoving();
+            return true;
+        }
+        st.meshEndTs = 0;
+        DungeonLead::RecordEventV2(botAI, "mesh_end",
+                                   DungeonLeadKernel::JsonLine()
+                                       .Str("phase", "give_up")
+                                       .Str("objective", step.boss)
+                                       .Num("held_ms", heldMs)
+                                       .Num("drop_attempts", uint32_t(st.dropAttempts))
+                                       .Done());
+        DungeonLead::FailObjective(botAI, st, step, DungeonFailureDomain::Navigation, DungeonFailureReason::PathFailed,
+                                   "path");
+        return true;
     }
 
     // No usable path to the step at all - typically far away, e.g. walking back from the entrance
@@ -6846,7 +7508,7 @@ bool StartDungChatShortcutAction::Execute(Event event)
             // Stop the route walk where it is - a point move already under way would keep going
             // to its end. Not in combat: the fight's own movement (chase, positioning) is upstream's.
             st.paused = true;
-            if (!bot->IsInCombat() && bot->isMoving())
+            if (!bot->IsInCombat() && bot->isMoving() && !DungeonLead::MidJump(st, bot, getMSTime()))  // not in a jump
                 bot->StopMoving();
             DungeonLead::RecordEvent(botAI, "pause", DungeonLeadKernel::ToString(st.state));
             botAI->TellMaster("Dungeon lead: PAUSED - staying put until 'startdungeon continue'");
@@ -6938,7 +7600,7 @@ bool CanaryTestChatShortcutAction::Execute(Event event)
         return false;
 
     // Manipulates other bots server-wide, not just this whisper's own party - unlike every other
-    // command in this file, gated behind GM level rather than open to anyone (see README).
+    // command in this file, gated behind GM level rather than open to anyone (see docs/testing.md).
     if (!master->GetSession() || master->GetSession()->GetSecurity() < SEC_GAMEMASTER)
     {
         botAI->TellMaster("canarytest: GM level required (this queues OTHER bots server-wide, not just yours)");

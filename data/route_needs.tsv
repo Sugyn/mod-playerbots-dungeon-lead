@@ -1,0 +1,222 @@
+# Route needs: what each step of a route asks of the party, as categories of the capability table (data/capabilities.tsv).
+# Written by tools/gen_route_needs.py from the route (data/dungeon_routes.csv), the creatures around each step (the world
+# database) and data/threat_table.tsv. Regenerate it, do not edit it. The rules are in the generator's header.
+#   step 0         the whole route (the group needs a healer, and a way back from a death)
+#   severity       must: the step cannot be played without it; want: the step is easier with it
+#   fallback       what the plan does when the party has no tool for the need (logged as no_tool): kill_order, line_of_sight,
+#                  tank_positioning, none
+#   because        the creatures (entry and name) the need comes from
+lfg_id	map	step	kind	boss	category	subtype	severity	fallback	because
+6	36	0	route		heal	direct	must	none	a party gets hurt
+6	36	0	route		resurrection	any	want	none	a death in the run
+6	36	1	boss	Rhahk'Zor	taunt	single	must	tank_positioning	644 Rhahk'Zor,1725 Defias Watchman
+6	36	3	optional	Defias Miner	taunt	single	must	tank_positioning	634 Defias Overseer,1729 Defias Evoker
+6	36	3	optional	Defias Miner	cc	humanoid	want	kill_order	634 Defias Overseer,1729 Defias Evoker
+6	36	3	optional	Defias Miner	interrupt	ranged	want	line_of_sight	1729 Defias Evoker
+6	36	3	optional	Defias Miner	ranged_pull	any	want	line_of_sight	1729 Defias Evoker
+6	36	4	optional	Defias Miner	taunt	single	must	tank_positioning	634 Defias Overseer,1729 Defias Evoker
+6	36	4	optional	Defias Miner	cc	humanoid	want	kill_order	634 Defias Overseer,1729 Defias Evoker
+6	36	4	optional	Defias Miner	interrupt	ranged	want	line_of_sight	1729 Defias Evoker
+6	36	4	optional	Defias Miner	ranged_pull	any	want	line_of_sight	1729 Defias Evoker
+6	36	6	optional	Defias Miner	taunt	single	must	tank_positioning	1729 Defias Evoker
+6	36	6	optional	Defias Miner	interrupt	ranged	want	line_of_sight	1729 Defias Evoker
+6	36	6	optional	Defias Miner	ranged_pull	any	want	line_of_sight	1729 Defias Evoker
+6	36	11	optional	Goblin Woodcarver	taunt	single	must	tank_positioning	641 Goblin Woodcarver,642 Sneed's Shredder
+6	36	11	optional	Goblin Woodcarver	dispel	magic	want	kill_order	642 Sneed's Shredder
+6	36	12	boss	Sneed's Shredder	taunt	single	must	tank_positioning	641 Goblin Woodcarver,642 Sneed's Shredder
+6	36	12	boss	Sneed's Shredder	dispel	magic	want	kill_order	642 Sneed's Shredder
+6	36	14	optional	Goblin Woodcarver	taunt	single	must	tank_positioning	641 Goblin Woodcarver,4417 Defias Taskmaster
+6	36	14	optional	Goblin Woodcarver	cc	humanoid	want	kill_order	641 Goblin Woodcarver,4417 Defias Taskmaster
+6	36	14	optional	Goblin Woodcarver	ranged_pull	any	want	line_of_sight	641 Goblin Woodcarver,4416 Defias Strip Miner,4417 Defias Taskmaster
+6	36	15	optional	Defias Strip Miner	taunt	single	must	tank_positioning	641 Goblin Woodcarver,4417 Defias Taskmaster
+6	36	15	optional	Defias Strip Miner	cc	humanoid	want	kill_order	641 Goblin Woodcarver,4417 Defias Taskmaster
+6	36	15	optional	Defias Strip Miner	ranged_pull	any	want	line_of_sight	641 Goblin Woodcarver,4416 Defias Strip Miner,4417 Defias Taskmaster
+6	36	16	optional	Defias Strip Miner	taunt	single	must	tank_positioning	641 Goblin Woodcarver,4417 Defias Taskmaster,4418 Defias Wizard
+6	36	16	optional	Defias Strip Miner	cc	humanoid	want	kill_order	641 Goblin Woodcarver,4417 Defias Taskmaster,4418 Defias Wizard
+6	36	16	optional	Defias Strip Miner	interrupt	ranged	want	line_of_sight	4418 Defias Wizard
+6	36	16	optional	Defias Strip Miner	ranged_pull	any	want	line_of_sight	4418 Defias Wizard
+6	36	16	optional	Defias Strip Miner	dispel	magic	want	kill_order	4418 Defias Wizard
+6	36	17	optional	Defias Strip Miner	taunt	single	must	tank_positioning	4417 Defias Taskmaster
+6	36	19	optional	Defias Strip Miner	taunt	single	must	tank_positioning	641 Goblin Woodcarver,4418 Defias Wizard
+6	36	19	optional	Defias Strip Miner	cc	humanoid	want	kill_order	641 Goblin Woodcarver,4418 Defias Wizard
+6	36	19	optional	Defias Strip Miner	interrupt	ranged	want	line_of_sight	4418 Defias Wizard
+6	36	19	optional	Defias Strip Miner	ranged_pull	any	want	line_of_sight	4418 Defias Wizard
+6	36	19	optional	Defias Strip Miner	dispel	magic	want	kill_order	4418 Defias Wizard
+6	36	20	optional	Defias Strip Miner	taunt	single	must	tank_positioning	641 Goblin Woodcarver,4417 Defias Taskmaster,4418 Defias Wizard
+6	36	20	optional	Defias Strip Miner	cc	humanoid	want	kill_order	641 Goblin Woodcarver,4417 Defias Taskmaster,4418 Defias Wizard
+6	36	20	optional	Defias Strip Miner	interrupt	ranged	want	line_of_sight	4418 Defias Wizard
+6	36	20	optional	Defias Strip Miner	ranged_pull	any	want	line_of_sight	4418 Defias Wizard
+6	36	20	optional	Defias Strip Miner	dispel	magic	want	kill_order	4418 Defias Wizard
+6	36	21	optional	Defias Strip Miner	taunt	single	must	tank_positioning	641 Goblin Woodcarver,4417 Defias Taskmaster,4418 Defias Wizard
+6	36	21	optional	Defias Strip Miner	cc	humanoid	want	kill_order	641 Goblin Woodcarver,4417 Defias Taskmaster,4418 Defias Wizard
+6	36	21	optional	Defias Strip Miner	interrupt	ranged	want	line_of_sight	4418 Defias Wizard
+6	36	21	optional	Defias Strip Miner	ranged_pull	any	want	line_of_sight	4418 Defias Wizard
+6	36	21	optional	Defias Strip Miner	dispel	magic	want	kill_order	4418 Defias Wizard
+6	36	22	optional	Goblin Woodcarver	taunt	single	must	tank_positioning	641 Goblin Woodcarver,4417 Defias Taskmaster,4418 Defias Wizard
+6	36	22	optional	Goblin Woodcarver	cc	humanoid	want	kill_order	641 Goblin Woodcarver,4417 Defias Taskmaster,4418 Defias Wizard
+6	36	22	optional	Goblin Woodcarver	interrupt	ranged	want	line_of_sight	4418 Defias Wizard
+6	36	22	optional	Goblin Woodcarver	ranged_pull	any	want	line_of_sight	4418 Defias Wizard
+6	36	22	optional	Goblin Woodcarver	dispel	magic	want	kill_order	4418 Defias Wizard
+6	36	23	optional	Defias Strip Miner	taunt	single	must	tank_positioning	641 Goblin Woodcarver,4417 Defias Taskmaster,4418 Defias Wizard
+6	36	23	optional	Defias Strip Miner	cc	humanoid	want	kill_order	641 Goblin Woodcarver,4417 Defias Taskmaster,4418 Defias Wizard
+6	36	23	optional	Defias Strip Miner	interrupt	ranged	want	line_of_sight	4418 Defias Wizard
+6	36	23	optional	Defias Strip Miner	ranged_pull	any	want	line_of_sight	4418 Defias Wizard
+6	36	23	optional	Defias Strip Miner	dispel	magic	want	kill_order	4418 Defias Wizard
+6	36	26	optional	Goblin Craftsman	taunt	single	must	tank_positioning	1731 Goblin Craftsman
+6	36	27	optional	Goblin Craftsman	taunt	single	must	tank_positioning	1731 Goblin Craftsman
+6	36	28	optional	Goblin Craftsman	taunt	single	must	tank_positioning	622 Goblin Engineer,1731 Goblin Craftsman
+6	36	28	optional	Goblin Craftsman	cc	humanoid	want	kill_order	622 Goblin Engineer,1731 Goblin Craftsman
+6	36	29	optional	Goblin Engineer	taunt	single	must	tank_positioning	622 Goblin Engineer,1731 Goblin Craftsman
+6	36	29	optional	Goblin Engineer	cc	humanoid	want	kill_order	622 Goblin Engineer,1731 Goblin Craftsman
+6	36	32	optional	Goblin Craftsman	taunt	single	must	tank_positioning	622 Goblin Engineer,1731 Goblin Craftsman
+6	36	32	optional	Goblin Craftsman	cc	humanoid	want	kill_order	622 Goblin Engineer,1731 Goblin Craftsman
+6	36	34	optional	Goblin Engineer	taunt	single	must	tank_positioning	622 Goblin Engineer,1731 Goblin Craftsman,1763 Gilnid
+6	36	34	optional	Goblin Engineer	cc	humanoid	want	kill_order	622 Goblin Engineer,1731 Goblin Craftsman
+6	36	34	optional	Goblin Engineer	ranged_pull	any	want	line_of_sight	622 Goblin Engineer,1731 Goblin Craftsman,1763 Gilnid
+6	36	35	optional	Goblin Engineer	taunt	single	must	tank_positioning	622 Goblin Engineer,1731 Goblin Craftsman
+6	36	35	optional	Goblin Engineer	cc	humanoid	want	kill_order	622 Goblin Engineer,1731 Goblin Craftsman
+6	36	36	optional	Goblin Craftsman	taunt	single	must	tank_positioning	622 Goblin Engineer,1731 Goblin Craftsman,1763 Gilnid
+6	36	36	optional	Goblin Craftsman	cc	humanoid	want	kill_order	622 Goblin Engineer,1731 Goblin Craftsman
+6	36	36	optional	Goblin Craftsman	ranged_pull	any	want	line_of_sight	622 Goblin Engineer,1731 Goblin Craftsman,1763 Gilnid
+6	36	38	optional	Goblin Craftsman	taunt	single	must	tank_positioning	622 Goblin Engineer,1731 Goblin Craftsman
+6	36	38	optional	Goblin Craftsman	cc	humanoid	want	kill_order	622 Goblin Engineer,1731 Goblin Craftsman
+6	36	41	boss	Gilnid	taunt	single	must	tank_positioning	622 Goblin Engineer,1731 Goblin Craftsman,1763 Gilnid
+6	36	41	boss	Gilnid	cc	humanoid	want	kill_order	622 Goblin Engineer,1731 Goblin Craftsman
+6	36	41	boss	Gilnid	ranged_pull	any	want	line_of_sight	622 Goblin Engineer,1731 Goblin Craftsman,1763 Gilnid
+6	36	42	optional	Defias Taskmaster	taunt	single	must	tank_positioning	4417 Defias Taskmaster
+6	36	43	optional	Defias Strip Miner	taunt	single	must	tank_positioning	4417 Defias Taskmaster
+6	36	44	optional	Defias Strip Miner	taunt	single	must	tank_positioning	634 Defias Overseer,4417 Defias Taskmaster
+6	36	44	optional	Defias Strip Miner	cc	humanoid	want	kill_order	634 Defias Overseer,4417 Defias Taskmaster
+6	36	44	optional	Defias Strip Miner	ranged_pull	any	want	line_of_sight	634 Defias Overseer,4416 Defias Strip Miner,4417 Defias Taskmaster
+6	36	45	optional	Defias Strip Miner	taunt	single	must	tank_positioning	634 Defias Overseer
+6	36	46	optional	Defias Strip Miner	taunt	single	must	tank_positioning	634 Defias Overseer,4418 Defias Wizard
+6	36	46	optional	Defias Strip Miner	cc	humanoid	want	kill_order	634 Defias Overseer,4418 Defias Wizard
+6	36	46	optional	Defias Strip Miner	interrupt	ranged	want	line_of_sight	4418 Defias Wizard
+6	36	46	optional	Defias Strip Miner	ranged_pull	any	want	line_of_sight	4418 Defias Wizard
+6	36	46	optional	Defias Strip Miner	dispel	magic	want	kill_order	4418 Defias Wizard
+6	36	51	optional	Defias Strip Miner	taunt	single	must	tank_positioning	634 Defias Overseer,1729 Defias Evoker,4418 Defias Wizard
+6	36	51	optional	Defias Strip Miner	cc	humanoid	want	kill_order	634 Defias Overseer,1729 Defias Evoker,4418 Defias Wizard
+6	36	51	optional	Defias Strip Miner	interrupt	ranged	want	line_of_sight	1729 Defias Evoker,4418 Defias Wizard
+6	36	51	optional	Defias Strip Miner	ranged_pull	any	want	line_of_sight	1729 Defias Evoker,4418 Defias Wizard
+6	36	51	optional	Defias Strip Miner	dispel	magic	want	kill_order	4418 Defias Wizard
+6	36	52	optional	Defias Strip Miner	taunt	single	must	tank_positioning	634 Defias Overseer,1729 Defias Evoker,4418 Defias Wizard
+6	36	52	optional	Defias Strip Miner	cc	humanoid	want	kill_order	634 Defias Overseer,1729 Defias Evoker,4418 Defias Wizard
+6	36	52	optional	Defias Strip Miner	interrupt	ranged	want	line_of_sight	1729 Defias Evoker,4418 Defias Wizard
+6	36	52	optional	Defias Strip Miner	ranged_pull	any	want	line_of_sight	1729 Defias Evoker,4418 Defias Wizard
+6	36	52	optional	Defias Strip Miner	dispel	magic	want	kill_order	4418 Defias Wizard
+6	36	57	optional	Defias Squallshaper	taunt	single	must	tank_positioning	657 Defias Pirate,1732 Defias Squallshaper
+6	36	57	optional	Defias Squallshaper	cc	humanoid	want	kill_order	657 Defias Pirate,1732 Defias Squallshaper
+6	36	57	optional	Defias Squallshaper	ranged_pull	any	want	line_of_sight	1732 Defias Squallshaper
+6	36	58	optional	Defias Pirate	taunt	single	must	tank_positioning	657 Defias Pirate,1732 Defias Squallshaper
+6	36	58	optional	Defias Pirate	cc	humanoid	want	kill_order	657 Defias Pirate,1732 Defias Squallshaper
+6	36	58	optional	Defias Pirate	ranged_pull	any	want	line_of_sight	1732 Defias Squallshaper
+6	36	59	optional	Defias Squallshaper	taunt	single	must	tank_positioning	657 Defias Pirate,1732 Defias Squallshaper
+6	36	59	optional	Defias Squallshaper	cc	humanoid	want	kill_order	657 Defias Pirate,1732 Defias Squallshaper
+6	36	59	optional	Defias Squallshaper	ranged_pull	any	want	line_of_sight	1732 Defias Squallshaper
+6	36	60	optional	Defias Squallshaper	taunt	single	must	tank_positioning	657 Defias Pirate,1732 Defias Squallshaper
+6	36	60	optional	Defias Squallshaper	cc	humanoid	want	kill_order	657 Defias Pirate,1732 Defias Squallshaper
+6	36	60	optional	Defias Squallshaper	ranged_pull	any	want	line_of_sight	1732 Defias Squallshaper
+6	36	61	optional	Defias Pirate	taunt	single	must	tank_positioning	657 Defias Pirate,1732 Defias Squallshaper
+6	36	61	optional	Defias Pirate	cc	humanoid	want	kill_order	657 Defias Pirate,1732 Defias Squallshaper
+6	36	61	optional	Defias Pirate	ranged_pull	any	want	line_of_sight	1732 Defias Squallshaper
+6	36	62	optional	Defias Squallshaper	taunt	single	must	tank_positioning	657 Defias Pirate,1732 Defias Squallshaper
+6	36	62	optional	Defias Squallshaper	cc	humanoid	want	kill_order	657 Defias Pirate,1732 Defias Squallshaper
+6	36	62	optional	Defias Squallshaper	ranged_pull	any	want	line_of_sight	1732 Defias Squallshaper
+6	36	63	optional	Defias Pirate	taunt	single	must	tank_positioning	657 Defias Pirate,1732 Defias Squallshaper
+6	36	63	optional	Defias Pirate	cc	humanoid	want	kill_order	657 Defias Pirate,1732 Defias Squallshaper
+6	36	63	optional	Defias Pirate	ranged_pull	any	want	line_of_sight	1732 Defias Squallshaper
+6	36	64	optional	Defias Pirate	taunt	single	must	tank_positioning	657 Defias Pirate,1732 Defias Squallshaper
+6	36	64	optional	Defias Pirate	cc	humanoid	want	kill_order	657 Defias Pirate,1732 Defias Squallshaper
+6	36	64	optional	Defias Pirate	ranged_pull	any	want	line_of_sight	1732 Defias Squallshaper
+6	36	65	optional	Defias Blackguard	taunt	single	must	tank_positioning	636 Defias Blackguard
+6	36	66	boss	Mr. Smite	taunt	single	must	tank_positioning	646 Mr. Smite,657 Defias Pirate,1732 Defias Squallshaper,3947 Goblin Shipbuilder
+6	36	66	boss	Mr. Smite	cc	humanoid	want	kill_order	657 Defias Pirate,1732 Defias Squallshaper,3947 Goblin Shipbuilder
+6	36	66	boss	Mr. Smite	ranged_pull	any	want	line_of_sight	1732 Defias Squallshaper
+6	36	67	optional	Defias Squallshaper	taunt	single	must	tank_positioning	646 Mr. Smite,657 Defias Pirate,1732 Defias Squallshaper
+6	36	67	optional	Defias Squallshaper	cc	humanoid	want	kill_order	657 Defias Pirate,1732 Defias Squallshaper
+6	36	67	optional	Defias Squallshaper	ranged_pull	any	want	line_of_sight	1732 Defias Squallshaper
+6	36	68	optional	Defias Pirate	taunt	single	must	tank_positioning	657 Defias Pirate,1732 Defias Squallshaper
+6	36	68	optional	Defias Pirate	cc	humanoid	want	kill_order	657 Defias Pirate,1732 Defias Squallshaper
+6	36	68	optional	Defias Pirate	ranged_pull	any	want	line_of_sight	1732 Defias Squallshaper
+6	36	69	optional	Goblin Shipbuilder	taunt	single	must	tank_positioning	645 Cookie,657 Defias Pirate,3947 Goblin Shipbuilder
+6	36	69	optional	Goblin Shipbuilder	cc	humanoid	want	kill_order	657 Defias Pirate,3947 Goblin Shipbuilder
+6	36	69	optional	Goblin Shipbuilder	interrupt	ranged	want	line_of_sight	645 Cookie
+6	36	69	optional	Goblin Shipbuilder	ranged_pull	any	want	line_of_sight	645 Cookie
+6	36	69	optional	Goblin Shipbuilder	dispel	poison	want	kill_order	645 Cookie
+6	36	70	optional	Cookie	taunt	single	must	tank_positioning	645 Cookie,657 Defias Pirate,3947 Goblin Shipbuilder
+6	36	70	optional	Cookie	cc	humanoid	want	kill_order	657 Defias Pirate,3947 Goblin Shipbuilder
+6	36	70	optional	Cookie	interrupt	ranged	want	line_of_sight	645 Cookie
+6	36	70	optional	Cookie	ranged_pull	any	want	line_of_sight	645 Cookie
+6	36	70	optional	Cookie	dispel	poison	want	kill_order	645 Cookie
+6	36	71	optional	Defias Pirate	taunt	single	must	tank_positioning	645 Cookie,657 Defias Pirate,1732 Defias Squallshaper
+6	36	71	optional	Defias Pirate	cc	humanoid	want	kill_order	657 Defias Pirate,1732 Defias Squallshaper
+6	36	71	optional	Defias Pirate	interrupt	ranged	want	line_of_sight	645 Cookie
+6	36	71	optional	Defias Pirate	ranged_pull	any	want	line_of_sight	645 Cookie,1732 Defias Squallshaper
+6	36	71	optional	Defias Pirate	dispel	poison	want	kill_order	645 Cookie
+6	36	72	optional	Defias Squallshaper	taunt	single	must	tank_positioning	657 Defias Pirate,1732 Defias Squallshaper
+6	36	72	optional	Defias Squallshaper	cc	humanoid	want	kill_order	657 Defias Pirate,1732 Defias Squallshaper
+6	36	72	optional	Defias Squallshaper	ranged_pull	any	want	line_of_sight	1732 Defias Squallshaper
+6	36	73	optional	Defias Squallshaper	taunt	single	must	tank_positioning	1732 Defias Squallshaper,3947 Goblin Shipbuilder
+6	36	73	optional	Defias Squallshaper	cc	humanoid	want	kill_order	1732 Defias Squallshaper,3947 Goblin Shipbuilder
+6	36	73	optional	Defias Squallshaper	ranged_pull	any	want	line_of_sight	1732 Defias Squallshaper
+6	36	76	optional	Defias Pirate	taunt	single	must	tank_positioning	646 Mr. Smite,657 Defias Pirate,1732 Defias Squallshaper,3947 Goblin Shipbuilder
+6	36	76	optional	Defias Pirate	cc	humanoid	want	kill_order	657 Defias Pirate,1732 Defias Squallshaper,3947 Goblin Shipbuilder
+6	36	76	optional	Defias Pirate	ranged_pull	any	want	line_of_sight	1732 Defias Squallshaper
+6	36	77	optional	Defias Squallshaper	taunt	single	must	tank_positioning	657 Defias Pirate,1732 Defias Squallshaper,3947 Goblin Shipbuilder
+6	36	77	optional	Defias Squallshaper	cc	humanoid	want	kill_order	657 Defias Pirate,1732 Defias Squallshaper,3947 Goblin Shipbuilder
+6	36	77	optional	Defias Squallshaper	ranged_pull	any	want	line_of_sight	1732 Defias Squallshaper
+6	36	78	optional	Defias Pirate	taunt	single	must	tank_positioning	657 Defias Pirate,1732 Defias Squallshaper,3947 Goblin Shipbuilder
+6	36	78	optional	Defias Pirate	cc	humanoid	want	kill_order	657 Defias Pirate,1732 Defias Squallshaper,3947 Goblin Shipbuilder
+6	36	78	optional	Defias Pirate	ranged_pull	any	want	line_of_sight	1732 Defias Squallshaper
+6	36	79	optional	Goblin Shipbuilder	taunt	single	must	tank_positioning	657 Defias Pirate,1732 Defias Squallshaper,3947 Goblin Shipbuilder
+6	36	79	optional	Goblin Shipbuilder	cc	humanoid	want	kill_order	657 Defias Pirate,1732 Defias Squallshaper,3947 Goblin Shipbuilder
+6	36	79	optional	Goblin Shipbuilder	ranged_pull	any	want	line_of_sight	1732 Defias Squallshaper
+6	36	80	optional	Defias Squallshaper	taunt	single	must	tank_positioning	657 Defias Pirate,1732 Defias Squallshaper,3947 Goblin Shipbuilder
+6	36	80	optional	Defias Squallshaper	cc	humanoid	want	kill_order	657 Defias Pirate,1732 Defias Squallshaper,3947 Goblin Shipbuilder
+6	36	80	optional	Defias Squallshaper	ranged_pull	any	want	line_of_sight	1732 Defias Squallshaper
+6	36	81	optional	Goblin Shipbuilder	taunt	single	must	tank_positioning	657 Defias Pirate,1732 Defias Squallshaper,3947 Goblin Shipbuilder
+6	36	81	optional	Goblin Shipbuilder	cc	humanoid	want	kill_order	657 Defias Pirate,1732 Defias Squallshaper,3947 Goblin Shipbuilder
+6	36	81	optional	Goblin Shipbuilder	ranged_pull	any	want	line_of_sight	1732 Defias Squallshaper
+6	36	82	optional	Goblin Shipbuilder	taunt	single	must	tank_positioning	657 Defias Pirate,1732 Defias Squallshaper,3947 Goblin Shipbuilder
+6	36	82	optional	Goblin Shipbuilder	cc	humanoid	want	kill_order	657 Defias Pirate,1732 Defias Squallshaper,3947 Goblin Shipbuilder
+6	36	82	optional	Goblin Shipbuilder	ranged_pull	any	want	line_of_sight	1732 Defias Squallshaper
+6	36	83	optional	Goblin Shipbuilder	taunt	single	must	tank_positioning	1732 Defias Squallshaper,3947 Goblin Shipbuilder
+6	36	83	optional	Goblin Shipbuilder	cc	humanoid	want	kill_order	1732 Defias Squallshaper,3947 Goblin Shipbuilder
+6	36	83	optional	Goblin Shipbuilder	ranged_pull	any	want	line_of_sight	1732 Defias Squallshaper
+6	36	85	optional	Defias Squallshaper	taunt	single	must	tank_positioning	657 Defias Pirate,1732 Defias Squallshaper,3947 Goblin Shipbuilder
+6	36	85	optional	Defias Squallshaper	cc	humanoid	want	kill_order	657 Defias Pirate,1732 Defias Squallshaper,3947 Goblin Shipbuilder
+6	36	85	optional	Defias Squallshaper	ranged_pull	any	want	line_of_sight	1732 Defias Squallshaper
+6	36	86	optional	Goblin Shipbuilder	taunt	single	must	tank_positioning	636 Defias Blackguard,657 Defias Pirate,1732 Defias Squallshaper,3947 Goblin Shipbuilder
+6	36	86	optional	Goblin Shipbuilder	cc	humanoid	want	kill_order	636 Defias Blackguard,657 Defias Pirate,1732 Defias Squallshaper,3947 Goblin Shipbuilder
+6	36	86	optional	Goblin Shipbuilder	ranged_pull	any	want	line_of_sight	1732 Defias Squallshaper
+6	36	87	optional	Defias Squallshaper	taunt	single	must	tank_positioning	657 Defias Pirate,1732 Defias Squallshaper,3947 Goblin Shipbuilder
+6	36	87	optional	Defias Squallshaper	cc	humanoid	want	kill_order	657 Defias Pirate,1732 Defias Squallshaper,3947 Goblin Shipbuilder
+6	36	87	optional	Defias Squallshaper	ranged_pull	any	want	line_of_sight	1732 Defias Squallshaper
+6	36	88	optional	Goblin Shipbuilder	taunt	single	must	tank_positioning	636 Defias Blackguard,639 Edwin VanCleef,1732 Defias Squallshaper,3947 Goblin Shipbuilder
+6	36	88	optional	Goblin Shipbuilder	cc	humanoid	want	kill_order	636 Defias Blackguard,1732 Defias Squallshaper,3947 Goblin Shipbuilder
+6	36	88	optional	Goblin Shipbuilder	ranged_pull	any	want	line_of_sight	1732 Defias Squallshaper
+6	36	90	optional	Defias Squallshaper	taunt	single	must	tank_positioning	636 Defias Blackguard,639 Edwin VanCleef,657 Defias Pirate,1732 Defias Squallshaper,3947 Goblin Shipbuilder
+6	36	90	optional	Defias Squallshaper	cc	humanoid	want	kill_order	636 Defias Blackguard,657 Defias Pirate,1732 Defias Squallshaper,3947 Goblin Shipbuilder
+6	36	90	optional	Defias Squallshaper	ranged_pull	any	want	line_of_sight	1732 Defias Squallshaper
+6	36	91	optional	Defias Pirate	taunt	single	must	tank_positioning	636 Defias Blackguard,657 Defias Pirate,1732 Defias Squallshaper,3947 Goblin Shipbuilder
+6	36	91	optional	Defias Pirate	cc	humanoid	want	kill_order	636 Defias Blackguard,657 Defias Pirate,1732 Defias Squallshaper,3947 Goblin Shipbuilder
+6	36	91	optional	Defias Pirate	ranged_pull	any	want	line_of_sight	1732 Defias Squallshaper
+6	36	92	optional	Defias Pirate	taunt	single	must	tank_positioning	657 Defias Pirate,1732 Defias Squallshaper
+6	36	92	optional	Defias Pirate	cc	humanoid	want	kill_order	657 Defias Pirate,1732 Defias Squallshaper
+6	36	92	optional	Defias Pirate	ranged_pull	any	want	line_of_sight	1732 Defias Squallshaper
+6	36	93	optional	Defias Squallshaper	taunt	single	must	tank_positioning	657 Defias Pirate,1732 Defias Squallshaper
+6	36	93	optional	Defias Squallshaper	cc	humanoid	want	kill_order	657 Defias Pirate,1732 Defias Squallshaper
+6	36	93	optional	Defias Squallshaper	ranged_pull	any	want	line_of_sight	1732 Defias Squallshaper
+6	36	94	optional	Defias Pirate	taunt	single	must	tank_positioning	636 Defias Blackguard,639 Edwin VanCleef,647 Captain Greenskin,657 Defias Pirate,1732 Defias Squallshaper,3947 Goblin Shipbuilder
+6	36	94	optional	Defias Pirate	cc	humanoid	want	kill_order	636 Defias Blackguard,657 Defias Pirate,1732 Defias Squallshaper,3947 Goblin Shipbuilder
+6	36	94	optional	Defias Pirate	interrupt	ranged	want	line_of_sight	647 Captain Greenskin
+6	36	94	optional	Defias Pirate	ranged_pull	any	want	line_of_sight	647 Captain Greenskin,1732 Defias Squallshaper
+6	36	94	optional	Defias Pirate	dispel	poison	want	kill_order	647 Captain Greenskin
+6	36	95	boss	Captain Greenskin	taunt	single	must	tank_positioning	636 Defias Blackguard,647 Captain Greenskin,657 Defias Pirate,1732 Defias Squallshaper
+6	36	95	boss	Captain Greenskin	cc	humanoid	want	kill_order	636 Defias Blackguard,657 Defias Pirate,1732 Defias Squallshaper
+6	36	95	boss	Captain Greenskin	interrupt	ranged	want	line_of_sight	647 Captain Greenskin
+6	36	95	boss	Captain Greenskin	ranged_pull	any	want	line_of_sight	647 Captain Greenskin,1732 Defias Squallshaper
+6	36	95	boss	Captain Greenskin	dispel	poison	want	kill_order	647 Captain Greenskin
+6	36	96	boss	Edwin VanCleef	taunt	single	must	tank_positioning	636 Defias Blackguard,639 Edwin VanCleef,657 Defias Pirate,1732 Defias Squallshaper,3947 Goblin Shipbuilder
+6	36	96	boss	Edwin VanCleef	cc	humanoid	want	kill_order	636 Defias Blackguard,657 Defias Pirate,1732 Defias Squallshaper,3947 Goblin Shipbuilder
+6	36	96	boss	Edwin VanCleef	ranged_pull	any	want	line_of_sight	1732 Defias Squallshaper

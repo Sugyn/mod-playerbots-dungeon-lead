@@ -18,8 +18,10 @@
 #include "PathGenerator.h"
 #include "GameObject.h"
 #include "Log.h"
+#include "ObjectMgr.h"
 #include "Player.h"
 #include "Playerbots.h"
+#include "SmartScriptMgr.h"
 #include "Timer.h"
 
 using DungeonLeadKernel::InteractionState;
@@ -62,18 +64,45 @@ namespace
         return true;
     }
 
+    // Whether the game object spawn is a door (game object type 0): a lever that activates anything else
+    // (a chest, a second lever, a trap) says nothing about which door it opens.
+    bool LinkedSpawnIsDoor(ObjectGuid::LowType spawnId)
+    {
+        GameObjectData const* data = sObjectMgr->GetGameObjectData(spawnId);
+        GameObjectTemplate const* info = data ? sObjectMgr->GetGameObjectTemplate(data->id) : nullptr;
+        return info && DungeonLeadKernel::LinkTargetIsDoor(info->type);
+    }
+
+    // The doors the scripts of a lever activate (SmartAI of the lever's spawn, then of its entry: the
+    // action "activate game object" on a target given by spawn). `hasLinks` when it names any,
+    // `linksThisDoor` when `door` is one of them.
+    void LeverLinks(GameObject* lever, GameObject* door, bool& hasLinks, bool& linksThisDoor)
+    {
+        hasLinks = linksThisDoor = false;
+        for (int32 key : {-int32(lever->GetSpawnId()), int32(lever->GetEntry())})
+            for (SmartScriptHolder const& e : sSmartScriptMgr->GetScript(key, SMART_SCRIPT_TYPE_GAMEOBJECT))
+                if (e.GetActionType() == SMART_ACTION_ACTIVATE_GOBJECT && e.GetTargetType() == SMART_TARGET_GAMEOBJECT_GUID &&
+                    LinkedSpawnIsDoor(e.target.goGUID.dbGuid))
+                {
+                    hasLinks = true;
+                    if (e.target.goGUID.dbGuid == door->GetSpawnId())
+                        linksThisDoor = true;
+                }
+    }
+
     // How a player would open this door: who acts, on what. A lock that opens by hand (no skill) ->
     // the leader on the door; a key lock -> a bot in the party with the key, on the door (never a
     // real player - `playerKey` names the key when only a player holds it, and the door is then
     // only waited for); otherwise a lever next to the door on the leader's side. Event doors
     // (no lock, no lever) -> nobody.
     bool FindOpener(PlayerbotAI* botAI, GameObject* door, Player*& actor, GameObject*& target, std::string& how,
-                    uint32& playerKey)
+                    uint32& playerKey, bool& pathRefused)
     {
         Player* bot = botAI->GetBot();
         actor = nullptr;
         target = nullptr;
         playerKey = 0;
+        pathRefused = false;
         if (LockEntry const* lock = sLockStore.LookupEntry(door->GetGOInfo()->GetLockId()))
             for (uint8 i = 0; i < MAX_LOCK_CASE && !actor; ++i)
             {
@@ -123,28 +152,40 @@ namespace
 
         // The lever closest to the door is its own: neighbouring doors can each have a lever close
         // by, with the other doors' levers also within kLeverRange - taking the first one found
-        // would open a neighbour's door.
-        GameObject* best = nullptr;
-        float bestDist = 0.f;
+        // would open a neighbour's door. A lever whose script names a door (SmartAI: activate a game
+        // object by its spawn) is judged by that: it is taken for the door it names and never for
+        // another one (DungeonLeadKernel::ChooseLever).
+        std::vector<GameObject*> levers;
+        std::vector<DungeonLeadKernel::LeverCandidate> candidates;
         for (ObjectGuid const& guid :
              botAI->GetAiObjectContext()->GetValue<GuidVector>("nearest game objects no los")->Get())
         {
             GameObject* go = botAI->GetGameObject(guid);
             if (!go || go->GetGoType() != GAMEOBJECT_TYPE_BUTTON || go->GetDistance(door) > kLeverRange ||
-                go->HasGameObjectFlag(GO_FLAG_NOT_SELECTABLE) || !ReachableWithoutDoor(bot, go, door))
+                go->HasGameObjectFlag(GO_FLAG_NOT_SELECTABLE))
                 continue;
-            float const d = go->GetDistance(door);
-            if (!best || d < bestDist)
-            {
-                best = go;
-                bestDist = d;
-            }
+            DungeonLeadKernel::LeverCandidate c;
+            c.distToDoor = go->GetDistance(door);
+            c.reachable = ReachableWithoutDoor(bot, go, door);
+            c.sameSide = DungeonLeadKernel::SameSideOfDoor(
+                DungeonLeadKernel::DoorSide(door->GetPositionX(), door->GetPositionY(), door->GetOrientation(),
+                                            bot->GetPositionX(), bot->GetPositionY()),
+                DungeonLeadKernel::DoorSide(door->GetPositionX(), door->GetPositionY(), door->GetOrientation(),
+                                            go->GetPositionX(), go->GetPositionY()));
+            bool hasLinks = false, linksThisDoor = false;
+            LeverLinks(go, door, hasLinks, linksThisDoor);
+            c.link = DungeonLeadKernel::LeverLinkOf(hasLinks, linksThisDoor);
+            levers.push_back(go);
+            candidates.push_back(c);
         }
-        if (!best)
+        int const pick = DungeonLeadKernel::ChooseLever(candidates);
+        if (pick < 0)
             return false;
+        GameObject* best = levers[pick];
         actor = bot;
         target = best;
         how = "lever=" + std::to_string(best->GetEntry());
+        pathRefused = candidates[pick].link == DungeonLeadKernel::LeverLink::ThisDoor && !candidates[pick].reachable;
         return true;
     }
 
@@ -245,10 +286,11 @@ bool DungeonInteractionController::Update(PlayerbotAI* botAI)
     GameObject* opener = nullptr;
     std::string how;
     uint32 playerKey = 0;
+    bool pathRefused = false;  // the lever is the one the database names for the door, though the path test refused it
     // The world is still watched while paused or fighting (the door may open on its own), but
     // nothing is used then.
     f.canAct = go && DungeonLeadKernel::InteractionMayAct(st.interactionActed, st.paused, DungeonPartyState::LeaderFightsEnemy(bot)) &&
-               FindOpener(botAI, go, actor, opener, how, playerKey);
+               FindOpener(botAI, go, actor, opener, how, playerKey, pathRefused);
     if (!f.canAct && playerKey && !st.interactionAskedPlayer)
     {
         st.interactionAskedPlayer = true;
@@ -265,6 +307,11 @@ bool DungeonInteractionController::Update(PlayerbotAI* botAI)
         LOG_INFO("playerbots.dungeonlead", "[DungeonLead] {} opening {} - {} by {}", bot->GetName(), go->GetName(), how,
                  actor->GetName());
         DungeonLead::RecordEvent(botAI, "door_opened_by_us", go->GetName() + " " + how + " by=" + actor->GetName());
+        if (pathRefused)
+            LOG_INFO("playerbots.dungeonlead",
+                     "[DungeonLead] {} the script of {} names door {}: taken although the path test refused it (the leader is "
+                     "on its side of the door)",
+                     bot->GetName(), how, go->GetEntry());
     }
     if (next == st.interactionState)
         return true;

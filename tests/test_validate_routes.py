@@ -265,8 +265,47 @@ class ConfirmStateTest(unittest.TestCase):
         self.assertIn("not a known value", errors[0])
 
 
+class NearZoneTest(unittest.TestCase):
+    """`near=<x>/<y>/<z>/<r>` names the one place a path anchor row is walked from
+    (DungeonLeadKernel::ParseNearNote)."""
+
+    @staticmethod
+    def row(note, entry="1", kind="optional"):
+        return f"1,Test Dungeon,1,0,0,-,1,{kind},Bridge,{entry},-98.4,-305.6,26.8,derived,{note}\n"
+
+    def check(self, note, **kw):
+        _, errors, _, _, _ = run_validate([self.row(note, **kw)])
+        return [e for e in errors if "near" in e]
+
+    def test_a_path_anchor_takes_the_token(self):
+        self.assertEqual(self.check("path bridge; near=233/-464/81/70"), [])
+        self.assertEqual(self.check("near=-213.3/-375.25/50.5/5"), [])
+        self.assertEqual(self.check("near=1/2/3/300 (more)"), [])
+
+    def test_other_rows_error(self):
+        errors = self.check("near=233/-464/81/70", entry="17723")
+        self.assertEqual(len(errors), 1, errors)
+        self.assertIn("near= is for path anchor rows", errors[0])
+
+    def test_malformed_tokens_error(self):
+        for token in ("near=1/2/3", "near=1,2,3,4", "near=a/b/c/d", "near=", "near=1/2/3/", "near=1/2/3/4/5",
+                      "near=5./2/3/40", "near=12345678/2/3/40"):
+            errors = self.check(token)
+            self.assertEqual(len(errors), 1, (token, errors))
+
+    def test_second_token_and_limits_error(self):
+        self.assertEqual(len(self.check("near=1/2/3/40; near=1/2/3/50")), 1)
+        self.assertEqual(len(self.check("near=1/2/3/4.9")), 1)
+        self.assertEqual(len(self.check("near=1/2/3/300.5")), 1)
+        self.assertEqual(len(self.check("near=20000/2/3/40")), 1)
+
+    def test_a_word_ending_in_near_is_no_token(self):
+        self.assertEqual(self.check("nearby=1/2", entry="17723"), [])
+        self.assertEqual(self.check("linear=1/2/3/40", entry="17723"), [])
+
+
 class StandSpotTest(unittest.TestCase):
-    """`stand=<x>/<y>/<z>` names where the party holds a boss, required, event or heroic_only fight
+    """`stand=<x>/<y>/<z>` names where the party holds a boss, required, optional, event or heroic_only fight
     (DungeonLeadKernel::ParseStandNote, CheckStandPlacement)."""
 
     @staticmethod
@@ -277,15 +316,15 @@ class StandSpotTest(unittest.TestCase):
         _, errors, warnings, _, _ = run_validate([self.with_note(kind, note, **kw)])
         return [e for e in errors if "stand" in e], [w for w in warnings if "stand" in w]
 
-    def test_event_boss_required_and_heroic_only_rows_take_the_token(self):
-        for kind in ("event", "boss", "required", "heroic_only"):
+    def test_rows_with_a_fight_take_the_token(self):
+        for kind in ("event", "boss", "required", "optional", "heroic_only"):
             self.assertEqual(self.check(kind, "waves; stand=-379/-761/28.5"), ([], []), kind)
 
     def test_other_kinds_error(self):
-        for kind in ("optional", "door", "use", "talk", "skip"):
-            errors, _ = self.check(kind, "stand=-379/-761/28.5")
+        for kind, entry in (("door", "26631"), ("use", "26631"), ("talk", "26631"), ("skip", "26631"), ("optional", "1")):
+            errors, _ = self.check(kind, "stand=-379/-761/28.5", entry=entry)
             self.assertEqual(len(errors), 1, (kind, errors))
-            self.assertIn("stand= is for boss, required, event and heroic_only rows", errors[0])
+            self.assertIn("stand= is for boss, required, optional (not path anchors), event and heroic_only rows", errors[0])
 
     def test_malformed_token_errors(self):
         for token in ("stand=1/2", "stand=1,2,3", "stand=a/b/c", "stand=", "stand=-379/-761/", "stand=1/2/3/4",
@@ -338,6 +377,53 @@ class StandSpotTest(unittest.TestCase):
 
     def test_negative_and_decimal_numbers_parse(self):
         self.assertEqual(self.check("event", "stand=-379.25/-761.5/28.5"), ([], []))
+
+
+class DropLandingTest(unittest.TestCase):
+    """`drop=<x>/<y>/<z>` names the landing of an authored jump on a path anchor row
+    (DungeonLeadKernel::ParseDropNote, CheckDropPlacement)."""
+
+    @staticmethod
+    def with_note(note, entry="1", x="525", y="553", z="645.6"):
+        return f"1,Test Dungeon,1,0,0,-,1,optional,Jump,{entry},{x},{y},{z},spawn,{note}\n"
+
+    def check(self, note, **kw):
+        _, errors, _, _, _ = run_validate([self.with_note(note, **kw)])
+        return [e for e in errors if "drop" in e]
+
+    def test_a_path_anchor_takes_the_token(self):
+        self.assertEqual(self.check("jump; drop=530/553/288.5"), [])
+
+    def test_other_rows_error(self):
+        errors = self.check("drop=530/553/288.5", entry="28921")
+        self.assertEqual(len(errors), 1, errors)
+        self.assertIn("drop= is for path anchor rows", errors[0])
+
+    def test_malformed_token_errors(self):
+        for token in ("drop=1/2", "drop=a/b/c", "drop=", "drop=530,553,288"):
+            errors = self.check(token)
+            self.assertEqual(len(errors), 1, (token, errors))
+            self.assertIn("is not three numbers", errors[0])
+
+    def test_a_second_token_errors(self):
+        errors = self.check("drop=530/553/288.5; drop=530/553/280")
+        self.assertEqual(len(errors), 1, errors)
+        self.assertIn("appears 2 times", errors[0])
+
+    def test_a_short_fall_is_the_staged_drops(self):
+        errors = self.check("drop=530/553/600")
+        self.assertEqual(len(errors), 1, errors)
+        self.assertIn("a shorter fall is the staged drop's", errors[0])
+
+    def test_a_landing_far_to_the_side_errors(self):
+        errors = self.check("drop=600/553/288.5")
+        self.assertEqual(len(errors), 1, errors)
+        self.assertIn("sideways", errors[0])
+
+    def test_a_row_without_a_position_errors(self):
+        errors = self.check("drop=530/553/288.5", x="0", y="0", z="0")
+        self.assertEqual(len(errors), 1, errors)
+        self.assertIn("needs the row's own position", errors[0])
 
 
 class KillFirstTest(unittest.TestCase):
@@ -444,3 +530,39 @@ class TestColumnLengths(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TeamRowTest(unittest.TestCase):
+    """`team=alliance` / `team=horde` makes a row one faction's only (DungeonLeadKernel::ParseTeamNote)."""
+
+    @staticmethod
+    def with_note(note, entry="26796", kind="heroic_only"):
+        return f"1,Test Dungeon,1,0,0,-,1,{kind},Commander,{entry},424.5,186.0,-34.9,spawn,{note}\n"
+
+    def check(self, note, **kw):
+        _, errors, _, _, _ = run_validate([self.with_note(note, **kw)])
+        return [e for e in errors if "team" in e]
+
+    def test_both_factions_are_accepted(self):
+        self.assertEqual(self.check("heroic only; stand=404/173.8/-34.9; team=horde"), [])
+        self.assertEqual(self.check("team=alliance"), [])
+        self.assertEqual(self.check("(team=alliance), more"), [])
+
+    def test_other_values_error(self):
+        for token in ("team=", "team=Horde", "team=both", "team=hordes", "team=alliance_"):
+            errors = self.check(token)
+            self.assertEqual(len(errors), 1, (token, errors))
+            self.assertIn("not 'alliance' or 'horde'", errors[0])
+
+    def test_a_second_token_errors(self):
+        errors = self.check("team=horde; team=alliance")
+        self.assertEqual(len(errors), 1, errors)
+        self.assertIn("appears 2 times", errors[0])
+
+    def test_a_path_anchor_has_no_unit(self):
+        errors = self.check("team=horde", entry="1", kind="optional")
+        self.assertEqual(len(errors), 1, errors)
+        self.assertIn("unit or object of their own", errors[0])
+
+    def test_a_word_that_only_ends_in_it_is_no_token(self):
+        self.assertEqual(self.check("steam=horde"), [])

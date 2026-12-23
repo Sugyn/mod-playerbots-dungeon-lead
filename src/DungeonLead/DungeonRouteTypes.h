@@ -19,6 +19,7 @@
 
 #include <cstdint>
 #include <string>
+#include <vector>
 
 // The DB column stays a plain VARCHAR - this is the C++-side representation, parsed once at
 // Load(). A typo becomes Unknown, logged as an error at load time and rejected ahead of time by
@@ -107,15 +108,57 @@ inline DungeonRouteNodeType ClassifyRouteStep(DungeonRouteKind kind, uint32_t en
     return DungeonRouteNodeType::Travel;
 }
 
-// Whether a kill at this node type may be remembered instance-wide by creature entry
+// Whether a kill at this row may be remembered instance-wide by creature entry
 // (DungeonRouteMgr::MarkStepKilled/IsStepKilled), so a later step with the same entry is treated
-// as already cleared without re-observing it. Bosses only: a route commonly places several
+// as already cleared without re-observing it. Boss rows only: a route commonly places several
 // spatially distinct trash packs under the same creature entry, and an instance-wide memory would
 // silently bypass every pack after the first one cleared. Trash progress instead relies on the
-// per-step/pack state the route walk and DungeonPacks already track.
-inline bool EntryKillMemoryEligible(DungeonRouteNodeType nodeType)
+// per-step/pack state the route walk and DungeonPacks already track. A heroic_only row is a boss
+// node too, but its entry may be shared with creatures elsewhere in the instance (a formation's
+// leader entry spawns several times): it is remembered by where the unit spawned instead
+// (PositionKillMemory).
+inline bool EntryKillMemoryEligible(DungeonRouteKind kind, uint32_t entry)
 {
-    return nodeType == DungeonRouteNodeType::Boss;
+    return kind == DungeonRouteKind::Boss && ClassifyRouteStep(kind, entry) == DungeonRouteNodeType::Boss;
+}
+
+// A heroic_only row's kill is remembered by the spawn spot of the unit that died (RememberKill/KilledNear):
+// only a unit of the row's entry that spawned at the row's position clears the row.
+inline bool PositionKillMemory(DungeonRouteKind kind, uint32_t entry)
+{
+    return kind == DungeonRouteKind::HeroicOnly && ClassifyRouteStep(kind, entry) == DungeonRouteNodeType::Boss;
+}
+
+// A creature seen to die in an instance: its entry and where it spawned (the static spawn spot - the home
+// position moves with patrols and pulls).
+struct RememberedKillPoint
+{
+    uint32_t entry;
+    float x, y, z;
+};
+
+// Whether a unit of `entry` that spawned within `radius` yards (3D) of (x, y, z) is among the kills.
+inline bool KilledNearPoint(std::vector<RememberedKillPoint> const& kills, uint32_t entry, float x, float y, float z,
+                            float radius)
+{
+    for (RememberedKillPoint const& k : kills)
+    {
+        float const dx = k.x - x, dy = k.y - y, dz = k.z - z;
+        if (k.entry == entry && dx * dx + dy * dy + dz * dz <= radius * radius)
+            return true;
+    }
+    return false;
+}
+
+// Whether a unit of `unitEntry` that spawned `spawnDistToRow` yards from the row's position is the boss of the
+// row: a boss row names every unit of its entry, a heroic_only row only the one spawned at its position (the
+// same entry elsewhere in the instance is ordinary trash, not a route boss).
+inline bool IsRouteBossUnit(DungeonRouteKind kind, uint32_t rowEntry, uint32_t unitEntry, float spawnDistToRow,
+                            float radius)
+{
+    if (!rowEntry || rowEntry != unitEntry || ClassifyRouteStep(kind, rowEntry) != DungeonRouteNodeType::Boss)
+        return false;
+    return kind == DungeonRouteKind::Boss || spawnDistToRow <= radius;
 }
 
 // How much a route objective matters if it can't be completed. Only Optional content may ever

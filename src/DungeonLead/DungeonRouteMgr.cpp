@@ -79,6 +79,47 @@ void DungeonRouteMgr::Load()
                     LOG_ERROR("playerbots", "DungeonRouteMgr: malformed stand= in the note of lfg_id={} step={} '{}' - "
                               "ignored", lfgId, step.step, step.boss);
             }
+            // `team=` is for rows with a creature or an object of one faction only; any other value is no token
+            step.team = DungeonLeadKernel::ParseTeamNote(step.note);
+            if (step.team == DungeonLeadKernel::TeamNoteKind::Malformed)
+            {
+                step.team = DungeonLeadKernel::TeamNoteKind::None;
+                LOG_ERROR("playerbots", "DungeonRouteMgr: malformed team= in the note of lfg_id={} step={} '{}' - "
+                          "ignored", lfgId, step.step, step.boss);
+            }
+            if (step.entry == kPathAnchorEntry)
+            {
+                // `near=` is for path anchor rows only: the one place the row is walked from
+                DungeonLeadKernel::NearNote const zone = DungeonLeadKernel::ParseNearNote(step.note);
+                if (zone.kind == DungeonLeadKernel::NearNoteKind::Zone)
+                {
+                    step.hasNear = true;
+                    step.nearX = zone.x;
+                    step.nearY = zone.y;
+                    step.nearZ = zone.z;
+                    step.nearR = zone.r;
+                }
+                else if (zone.kind == DungeonLeadKernel::NearNoteKind::Malformed)
+                    LOG_ERROR("playerbots", "DungeonRouteMgr: malformed near= in the note of lfg_id={} step={} '{}' - "
+                              "ignored", lfgId, step.step, step.boss);
+            }
+            // `drop=` is for a path anchor row: the landing of an authored jump (tools/validate_routes.py holds the same limits)
+            if (step.IsPathAnchor())
+            {
+                DungeonLeadKernel::StandNote const drop = DungeonLeadKernel::ParseDropNote(step.note);
+                if (drop.kind == DungeonLeadKernel::StandNoteKind::Spot &&
+                    DungeonLeadKernel::CheckDropPlacement(step.x, step.y, step.z, drop.x, drop.y, drop.z) ==
+                        DungeonLeadKernel::DropPlacement::Ok)
+                {
+                    step.hasDrop = true;
+                    step.dropX = drop.x;
+                    step.dropY = drop.y;
+                    step.dropZ = drop.z;
+                }
+                else if (drop.kind != DungeonLeadKernel::StandNoteKind::None)
+                    LOG_ERROR("playerbots", "DungeonRouteMgr: unusable drop= in the note of lfg_id={} step={} '{}' - "
+                              "ignored", lfgId, step.step, step.boss);
+            }
             if (fightRow)
             {
                 // `first=` likewise: a token that is not a list of creature entries reorders nothing
@@ -477,13 +518,7 @@ bool DungeonRouteMgr::KilledNear(uint32 instanceId, uint32 entry, float x, float
     auto it = killsByInstance.find(instanceId);
     if (it == killsByInstance.end())
         return false;
-    for (RememberedKill const& k : it->second)
-    {
-        float const dx = k.x - x, dy = k.y - y, dz = k.z - z;
-        if (k.entry == entry && dx * dx + dy * dy + dz * dz <= radius * radius)
-            return true;
-    }
-    return false;
+    return KilledNearPoint(it->second, entry, x, y, z, radius);
 }
 
 char const* ToString(DungeonRunOutcome v)

@@ -156,6 +156,21 @@ namespace
         }
     }
 
+    // Whether the unit is the pull controller's: it belongs to the row the step is on (its entry is the row's
+    // and it spawned within the distance a row's creatures spawn from its position,
+    // DungeonPacks::kMemberRadius), or it is the boss of any row of the route, a heroic-only one included
+    // (the one that spawned at its row) - a boss is never pulled by the leader's own ranged pull, wherever it stands.
+    bool InCurrentRow(DungeonRoute const& route, DungeonLeadState const& st, Creature const* c)
+    {
+        if (DungeonPacks::IsRouteBossUnit(route, c))
+            return true;
+        DungeonPack const p = st.stepIndex < route.steps.size() ? DungeonPacks::ForStep(route, st.stepIndex, st.spotIndex)
+                                                               : DungeonPack();
+        return p.Exists() &&
+               std::find(p.expectedEntries.begin(), p.expectedEntries.end(), c->GetEntry()) != p.expectedEntries.end() &&
+               c->GetHomePosition().GetExactDist(p.x, p.y, p.z) <= DungeonPacks::kMemberRadius;
+    }
+
     // The tank opens a boss fight (DungeonLeadKernel::DecideBossOpen): once per pass for the current
     // pull, the verdict, the published hold and the record of a hold at its end. `pull` is the state
     // this pass settled on (after the order of an Initiating pass was given and timed).

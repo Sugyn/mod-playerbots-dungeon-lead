@@ -27,8 +27,19 @@ namespace DungeonLead
         bool onInstanceMap = false;  // on the session's dungeon map
         DungeonLeadKernel::RunBackPhase phase = DungeonLeadKernel::RunBackPhase::None;
         bool walkHasPath = true;  // the walk order found a navmesh path (else the bot's own follow may move it)
+        bool jumpOnly = false;    // the gate exists for the jump's hold alone (no run back wrote it)
+        bool jumpHold = false;    // the party's bots go down an authored jump one after another: nobody follows meanwhile
     };
     RunBackGate RunBackGateFor(Player* bot);
+    // The jump's hold on (or off) a party bot's own follow (RunBackGate::jumpHold); the other fields of
+    // its gate stay as the run back wrote them.
+    void PublishJumpHold(Player* bot, bool hold);
+    // A member sent down the authored jump (SendDown, and the run back's own jump): while it is in the air - until it is
+    // on the landing, dead, or the flight's bound is over, whichever is first - the bot's multipliers allow no action
+    // at all (a meal or an item used in mid-air stops its movement). It keeps no session state: nothing that ends a
+    // session or kills the leader can keep it set.
+    void PublishJumpFlight(Player* bot, uint32_t sentTs, float landingZ);
+    bool InJumpFlight(Player* bot);
 
     // From GuardActiveSessions() (every pass): resurrection in place, release, the ghost's walk
     // to the portal, the walk to the party, and the teleport fallback of a failed walk.

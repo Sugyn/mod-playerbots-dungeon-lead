@@ -7,6 +7,8 @@
  */
 
 #include "DungeonRecoveryController.h"
+#include "CellImpl.h"
+#include "Creature.h"
 
 #include "DungeonLeadActions.h"
 #include "DungeonLeadConfig.h"
@@ -14,6 +16,8 @@
 #include "DungeonRouteMgr.h"
 #include "DungeonRunBack.h"
 #include "DungeonTelemetryV2.h"
+#include "GridNotifiers.h"
+#include "GridNotifiersImpl.h"
 #include "Group.h"
 #include "Log.h"
 #include "MotionMaster.h"
@@ -23,6 +27,7 @@
 #include "Timer.h"
 
 #include <cmath>
+#include <list>
 
 using DungeonLeadKernel::LeadState;
 using DungeonLeadKernel::RecoveryReason;
@@ -36,6 +41,58 @@ namespace
     bool IsBotMember(Player* p)
     {
         return DungeonLead::IsBotActor(p);
+    }
+
+    // The enemies that would take a member arriving alone at the leader's spot (DungeonLeadKernel::BringSpotDanger):
+    // hostile, not fighting the party, and either in a fight already near the spot, or awake with an aggro distance
+    // (against that member) that reaches the spot and a line of sight to it. `nearest` is the distance of the nearest
+    // one, -1 when there is none.
+    uint32 BringSpotDangers(Player* leader, Player* member, float& nearest)
+    {
+        nearest = -1.f;
+        std::list<Unit*> units;
+        float const range = DungeonLeadKernel::kBringSpotScanYd;
+        Acore::AnyUnfriendlyUnitInObjectRangeCheck check(leader, leader, range);
+        Acore::UnitListSearcher<Acore::AnyUnfriendlyUnitInObjectRangeCheck> searcher(leader, units, check);
+        Cell::VisitObjects(leader, searcher, range);
+        Group* group = leader->GetGroup();
+        uint32 count = 0;
+        for (Unit* unit : units)
+        {
+            Creature* c = unit->ToCreature();
+            if (!c || !c->IsInWorld())
+                continue;
+            DungeonLeadKernel::BringSpotUnit u;
+            u.alive = c->IsAlive();
+            u.hostile = !c->IsPet() && !c->IsTotem() && !c->IsTrigger() && !c->IsCritter() && !c->IsCivilian() &&
+                        c->GetReactState() != REACT_PASSIVE && c->IsHostileTo(leader) && leader->IsValidAttackTarget(c);
+            // fighting the party: it attacks a member (or a member's pet), or a member attacks it
+            if (Unit* victim = c->GetVictim())
+            {
+                Player* target = victim->ToPlayer();
+                if (!target && victim->GetCharmerOrOwner())
+                    target = victim->GetCharmerOrOwner()->ToPlayer();
+                u.fightsParty = target && (target == leader || (group && target->GetGroup() == group));
+            }
+            if (!u.fightsParty && group)
+                for (GroupReference* ref = group->GetFirstMember(); ref && !u.fightsParty; ref = ref->next())
+                    if (Player* member = ref->GetSource(); member && member->GetMap() == c->GetMap())
+                        u.fightsParty = member->GetVictim() == c;
+            u.inCombat = c->IsInCombat();
+            // (stunned, confused, fleeing, evading: the core does not look for anything to attack then)
+            u.asleep = c->getStandState() == UNIT_STAND_STATE_SLEEP || c->HasUnitState(UNIT_STATE_SIGHTLESS);
+            u.heightDiff = c->GetPositionZ() - leader->GetPositionZ();
+            u.dist = leader->GetExactDist(c);
+            // the attack distance reads the member's auras: a member on another map (MemberLost, or one in a far teleport with no map) is not read, the
+            // leader stands in for it (same level range; only the distance matters here)
+            u.attackDist = c->GetAttackDistance(member->FindMap() == leader->FindMap() ? member : leader);
+            u.lineOfSight = !u.inCombat && !u.asleep && u.dist <= u.attackDist && c->IsWithinLOSInMap(leader);
+            if (!DungeonLeadKernel::BringSpotDanger(u))
+                continue;
+            ++count;
+            nearest = nearest < 0.f ? u.dist : std::min(nearest, u.dist);
+        }
+        return count;
     }
 
     // What needs recovering right now, and who it is about.
@@ -126,10 +183,17 @@ bool DungeonRecoveryController::Update(PlayerbotAI* botAI, DungeonPartySnapshot 
     // ... and a pull at the pack held for the party past its still-wait.
     bool const pullHoldExpired = DungeonLeadKernel::PullHoldExpired(
         st.pullState, st.pullStateTs ? GetMSTimeDiffToNow(st.pullStateTs) : 0);
+    // the jump's start is held for the master (gone, or the hold for him): the 15-minute rule of his absence must still
+    // end the run with his reason - the recovery then sees nothing but him (JumpRecoveryObserved), so it moves nobody
+    bool const jumpWaitsForPlayer = st.jumpPhase == DungeonLeadKernel::JumpPhase::Jumping && !st.paused &&
+                                    (st.playerHold || DungeonLeadKernel::MasterUnavailable(party.facts));
     bool const eligible = (st.state == LeadState::WaitingReady || st.state == LeadState::PostCombat ||
                            st.state == LeadState::Recovery ||
                            (pullHoldExpired && (st.state == LeadState::PrePull || st.state == LeadState::BossPrep))) &&
-                          bot->IsAlive() && !st.paused;
+                          bot->IsAlive() && !st.paused &&
+                          (st.jumpPhase != DungeonLeadKernel::JumpPhase::Jumping ||  // the party is going down a jump:
+                           jumpWaitsForPlayer) &&  // only the wait for the player goes on (observed below)
+                          !DungeonLead::MidJump(st, bot, now);  // or the leader is in its flight
     Player* who = nullptr;
     // "The player is too far" from a leader that is not the party's position (dead, in the
     // graveyard's map, on its way back) is no recovery: see RecoveryObservedFor.
@@ -178,12 +242,14 @@ bool DungeonRecoveryController::Update(PlayerbotAI* botAI, DungeonPartySnapshot 
         }
         DungeonLeadKernel::ObserveRecovery(st.recovery, observed, now);
         st.escalationDeferSince = 0;
+        st.bringHold = DungeonLeadKernel::GapClock();
         // The walk back to a straggler ends with the recovery: the spline would otherwise carry the
         // leader on to the straggler's old spot, possibly back behind a door it has passed.
         if (st.recoveryWalkBack)
         {
             st.recoveryWalkBack = false;
-            if (bot->GetMotionMaster()->GetCurrentMovementGeneratorType() == ESCORT_MOTION_TYPE || bot->isMoving())
+            if ((bot->GetMotionMaster()->GetCurrentMovementGeneratorType() == ESCORT_MOTION_TYPE || bot->isMoving()) &&
+                !DungeonLead::MidJump(st, bot, now))
             {
                 bot->GetMotionMaster()->Clear();
                 bot->StopMoving();
@@ -198,6 +264,7 @@ bool DungeonRecoveryController::Update(PlayerbotAI* botAI, DungeonPartySnapshot 
     // episode as a whole stays capped - see DungeonLeadKernel::ObserveRecovery / DecideRecovery.
     if (DungeonLeadKernel::ObserveRecovery(st.recovery, observed, now, who ? who->GetGUID().GetRawValue() : 0))
     {
+        st.bringHold = DungeonLeadKernel::GapClock();  // a new recovery does not continue an old hold
         std::string detail = std::string(DungeonLeadKernel::ToString(observed)) + " member=" + (who ? who->GetName() : "-");
         if (previous != RecoveryReason::None)
             detail += " after=" + std::string(DungeonLeadKernel::ToString(previous));
@@ -320,7 +387,11 @@ bool DungeonRecoveryController::Update(PlayerbotAI* botAI, DungeonPartySnapshot 
                     path.GetPath().size() > 1)
                 {
                     G3D::Vector3 const& end = path.GetActualEndPosition();
-                    if (bot->GetExactDist(end.x, end.y, end.z) > 5.0f)
+                    // a partial path that is only a straight line to the straggler crosses whatever is between
+                    bool const air = DungeonLead::PathHangsInAir(bot, path.GetPathType(), path.GetPath().size(), end,
+                                                                 who->GetPositionX(), who->GetPositionY(),
+                                                                 who->GetPositionZ());
+                    if (!air && bot->GetExactDist(end.x, end.y, end.z) > 5.0f)
                     {
                         Movement::PointsArray points = path.GetPath();
                         bot->GetMotionMaster()->MoveSplinePath(&points);
@@ -331,7 +402,8 @@ bool DungeonRecoveryController::Update(PlayerbotAI* botAI, DungeonPartySnapshot 
             break;
         case RecoveryStep::Escalate:
         {
-            if (!newStep)
+            // (a hold that is open asks again on every tick, the step is kept)
+            if (!DungeonLeadKernel::EscalationTicks(newStep, DungeonLeadKernel::GapClockOpen(st.bringHold, now)))
                 break;
             // Never bring anyone to a leader that is itself off the ground (inside the rock): wait
             // for it to be put back on its feet (MoveRouteTo's last-good-spot move) and escalate
@@ -414,7 +486,10 @@ bool DungeonRecoveryController::Update(PlayerbotAI* botAI, DungeonPartySnapshot 
                         }
             }
             else
+            {
+                st.bringHold = DungeonLeadKernel::GapClock();
                 detail += " action=none";
+            }
             LOG_INFO("playerbots.dungeonlead", "[DungeonLead] {} recovery escalate: {}", bot->GetName(), detail);
             DungeonLead::RecordEvent(botAI, "recovery_escalate", detail);
             break;
