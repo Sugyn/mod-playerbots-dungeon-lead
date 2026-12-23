@@ -42,6 +42,7 @@
 #include "DetourNavMeshQuery.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <iterator>
 #include <map>
@@ -115,6 +116,13 @@ namespace
                     ++it;
         }
     }
+
+    // The members in the air on the authored jump: when they were sent and where the landing is. Read from the bots'
+    // own threads (their multipliers); an entry ends at the landing, at the member's death and at the flight's bound
+    // (DungeonLeadKernel::JumpFlightLive), whoever asks - or is purged here after the bound.
+    std::mutex g_flightMtx;
+    std::unordered_map<uint64, std::pair<uint32, float>> g_flights;
+    std::atomic<uint32> g_flightCount{0};
 
     struct Portal
     {
@@ -363,7 +371,9 @@ namespace
                     e.lastPathType = uint32(ahead.GetPathType()) | kAheadLegFlag;
                     ++e.legs;
                     if (ahead.GetPathType() & ~(PATHFIND_NORMAL | PATHFIND_INCOMPLETE | PATHFIND_SHORT | PATHFIND_FARFROMPOLY_END) ||
-                        ahead.GetPath().size() < 2)
+                        ahead.GetPath().size() < 2 ||
+                        DungeonLead::PathHangsInAir(walker, ahead.GetPathType(), ahead.GetPath().size(),
+                                                    ahead.GetActualEndPosition(), ax, ay, az))
                         return false;
                     Movement::PointsArray points = ahead.GetPath();
                     walker->GetMotionMaster()->Clear();
@@ -381,6 +391,9 @@ namespace
         G3D::Vector3 const& end = path.GetActualEndPosition();
         if (walker->GetExactDist(end.x, end.y, end.z) < 1.5f)
             return walker->GetExactDist(x, y, z) < 5.0f;  // the mesh ends here: no way on
+        // a partial path that is only a straight line to the target is the mesh ending here too
+        if (DungeonLead::PathHangsInAir(walker, path.GetPathType(), path.GetPath().size(), end, x, y, z))
+            return false;
         Movement::PointsArray points = path.GetPath();
         walker->GetMotionMaster()->Clear();
         walker->GetMotionMaster()->MoveSplinePath(&points);
@@ -692,6 +705,8 @@ namespace
             return true;
         if (m == leader && st.dropJumping)
             return true;
+        if (DungeonLead::JumpInFlight(st, m, now))
+            return true;  // sent down the authored jump: a fall of 350 yd is its way, not a fall through the world
         for (auto const& sent : st.dropMembersSent)
             if (sent.first == m->GetGUID() && sent.second &&
                 getMSTimeDiff(sent.second, now) < DungeonLeadKernel::kDropJumpMaxMs + 2000)
@@ -814,6 +829,75 @@ void DungeonLead::RescueFallenMembers(PlayerbotAI* leaderAI, DungeonLeadState& s
     }
 }
 
+void DungeonLead::PublishJumpHold(Player* bot, bool hold)
+{
+    if (!bot)
+        return;
+    uint64 const key = bot->GetGUID().GetRawValue();
+    uint32 const now = getMSTime();
+    RunBackGate gate;
+    bool fresh = false;
+    {
+        std::lock_guard<std::mutex> lock(g_gateMtx);
+        auto const it = g_gates.find(key);
+        if (it != g_gates.end() && getMSTimeDiff(it->second.second, now) <= kGateStaleMs)
+        {
+            gate = it->second.first;
+            fresh = true;
+        }
+    }
+    if (!hold)
+    {
+        if (!gate.jumpHold)
+            return;
+        if (gate.jumpOnly)
+        {
+            // the gate was only the hold's: gone with it (a dead bot is released by its own AI again)
+            std::lock_guard<std::mutex> lock(g_gateMtx);
+            g_gates.erase(key);
+            return;
+        }
+    }
+    if (!fresh)
+        gate.jumpOnly = true;
+    gate.inSession = true;
+    gate.onInstanceMap = true;
+    gate.jumpHold = hold;
+    PublishGate(key, gate, now);
+}
+
+void DungeonLead::PublishJumpFlight(Player* bot, uint32_t sentTs, float landingZ)
+{
+    if (!bot)
+        return;
+    uint32 const now = getMSTime();
+    std::lock_guard<std::mutex> lock(g_flightMtx);
+    for (auto it = g_flights.begin(); it != g_flights.end();)
+        if (getMSTimeDiff(it->second.first, now) >=
+            DungeonLeadKernel::kJumpFlightMaxMs + DungeonLeadKernel::kJumpFlightMarginMs)
+            it = g_flights.erase(it);  // a member that left the world in its flight
+        else
+            ++it;
+    g_flights[bot->GetGUID().GetRawValue()] = {sentTs, landingZ};
+    g_flightCount = uint32(g_flights.size());
+}
+
+bool DungeonLead::InJumpFlight(Player* bot)
+{
+    if (!bot || !g_flightCount.load())
+        return false;
+    std::lock_guard<std::mutex> lock(g_flightMtx);
+    auto const it = g_flights.find(bot->GetGUID().GetRawValue());
+    if (it == g_flights.end())
+        return false;
+    if (DungeonLeadKernel::JumpFlightLive(bot->IsAlive(), getMSTimeDiff(it->second.first, getMSTime()), bot->GetPositionZ(),
+                                          it->second.second))
+        return true;
+    g_flights.erase(it);
+    g_flightCount = uint32(g_flights.size());
+    return false;
+}
+
 DungeonLead::RunBackGate DungeonLead::RunBackGateFor(Player* bot)
 {
     if (!bot)
@@ -895,6 +979,11 @@ void DungeonLead::OrderStragglerWalk(PlayerbotAI* leaderAI, DungeonLeadState& st
     Player* leader = leaderAI->GetBot();
     if (!IsSessionBot(who) || !who->IsAlive() || who == leader || who->GetMap() != leader->GetMap())
         return;
+    // below the authored jump while the leader is above it: no way up to walk, none to bring it by
+    if (DungeonRoute const* r = sDungeonRouteMgr.GetByLfgId(st.lfgId))
+        if (DungeonRouteStep const* js = r->JumpStep())
+            if (DungeonLeadKernel::MemberStaysBelow(who->GetPositionZ(), leader->GetPositionZ(), js->dropZ))
+                return;
     uint64 const key = who->GetGUID().GetRawValue();
     if (auto const given = st.runBack.find(key); given != st.runBack.end())
     {
@@ -922,6 +1011,7 @@ void DungeonLead::RunBackMembers(PlayerbotAI* leaderAI, DungeonLeadState& st)
     DungeonRoute const* route = sDungeonRouteMgr.GetByLfgId(st.lfgId);
     DungeonRouteMgr::Entrance entrance;
     bool const haveEntrance = route && sDungeonRouteMgr.GetEntrance(*route, entrance);
+    DungeonRouteStep const* const jumpStep = route ? route->JumpStep() : nullptr;  // the route's authored jump
     uint32 const now = getMSTime();
     g_tileBudget = kTilesPerPass;
 
@@ -1190,6 +1280,23 @@ void DungeonLead::RunBackMembers(PlayerbotAI* leaderAI, DungeonLeadState& st)
             PublishGate(key, gate, now);
             continue;
         }
+        // Below the authored jump while the leader is above it (revived there, say, while the leader walks the way
+        // in again): it stays where it is - there is no way up to walk and none to bring it
+        if (jumpStep && onMap && leader->GetMap() == m->GetMap() &&
+            DungeonLeadKernel::MemberStaysBelow(m->GetPositionZ(), leader->GetPositionZ(), jumpStep->dropZ))
+        {
+            RunBackEvent(leaderAI, m, it->second, "rejoined", DungeonLeadKernel::JsonLine().Str("how", "stays_below"));
+            st.runBack.erase(it);
+            gate.phase = RunBackPhase::None;
+            PublishGate(key, gate, now);
+            continue;
+        }
+        // In the air on the authored jump: no walk leg, no teleport under it - the flight has its own bound
+        if (DungeonLead::JumpAirborne(st, m, now))
+        {
+            PublishGate(key, gate, now);
+            continue;
+        }
         DungeonRunBackEntry& e = it->second;
         e.dead = false;
         e.gaveUp = false;  // alive: held for like any bot on its way back, whatever it was before
@@ -1365,13 +1472,48 @@ void DungeonLead::RunBackMembers(PlayerbotAI* leaderAI, DungeonLeadState& st)
                 }
             }
         }
+        // The leader is below the authored jump and this bot above it: the way to it is the jump. Walk in to the
+        // take-off and go down the same way the party did; the bot is not brought over the air.
+        float walkX = leader->GetPositionX(), walkY = leader->GetPositionY(), walkZ = leader->GetPositionZ();
+        float progressDist = dist;
+        bool const viaJump = jumpStep && DungeonLeadKernel::RunBackNeedsJump(m->GetPositionZ(), leader->GetPositionZ(), jumpStep->dropZ);
+        if (viaJump)
+        {
+            walkX = jumpStep->x;
+            walkY = jumpStep->y;
+            walkZ = jumpStep->z;
+            progressDist = m->GetExactDist(walkX, walkY, walkZ);
+            if (!e.viaJump)
+            {
+                e.viaJump = true;
+                StartWalk(e, m, progressDist, DungeonLeadKernel::kRejoinMaxMs, now);
+            }
+            if (DungeonLead::JumpInFlight(st, m, now))
+                continue;  // in the air
+            if (DungeonLeadKernel::AtJumpEdge(m->GetExactDist2d(walkX, walkY), m->GetPositionZ() - walkZ) && !m->isMoving())
+            {
+                st.jumpSent.emplace_back(m->GetGUID(), now ? now : 1);
+                PublishJumpFlight(m, now ? now : 1, jumpStep->dropZ);
+                RunBackEvent(leaderAI, m, e, "jump",
+                             DungeonLeadKernel::JsonLine().Num("fall", m->GetPositionZ() - jumpStep->dropZ));
+                m->GetMotionMaster()->Clear();  // it stands at the edge: nothing of the walk is left underneath the jump
+                m->GetMotionMaster()->MoveJump(jumpStep->dropX, jumpStep->dropY, jumpStep->dropZ,
+                                               DungeonLeadKernel::kJumpSpeedXY, DungeonLeadKernel::kJumpSpeedZ);
+                continue;
+            }
+        }
+        else if (e.viaJump)
+        {
+            e.viaJump = false;  // down (or the leader is up again): the walk to the leader starts afresh
+            StartWalk(e, m, dist, DungeonLeadKernel::kRejoinMaxMs, now);
+        }
         if (!OnWalkLeg(m))
         {
-            e.pathFound = WalkLeg(m, leader->GetPositionX(), leader->GetPositionY(), leader->GetPositionZ(), e);
+            e.pathFound = WalkLeg(m, walkX, walkY, walkZ, e);
             gate.walkHasPath = e.pathFound;  // the follow gate learns this pass's answer
             PublishGate(key, gate, now);
         }
-        WalkFallback const verdict = Advance(e, dist, now);
+        WalkFallback const verdict = Advance(e, progressDist, now);
         if (verdict != WalkFallback::None && RetryDue(e.retryTs, now))
         {
             RunBackEvent(leaderAI, m, e, "fallback",

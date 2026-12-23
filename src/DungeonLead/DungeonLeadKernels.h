@@ -19,6 +19,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
 #include <deque>
 #include <string>
@@ -2891,6 +2892,27 @@ namespace DungeonLeadKernel
     constexpr float kNoLeadLimit = 1.0e9f;
     constexpr float kPackLeadRadius = 30.0f;
 
+    // A spawn within the member radius can stand under the row's spot (a goblin of the foundry floor under the ramp its
+    // entry is also pulled on): more than kOtherLevelYd above or below it and steeper than 45 degrees is another floor, and
+    // the unit is no part of the row's group.
+    constexpr float kOtherLevelYd = 8.0f;
+    inline bool SpawnOnOtherLevel(float horizontalYd, float heightDiff)
+    {
+        float const dz = std::fabs(heightDiff);
+        return dz > kOtherLevelYd && horizontalYd < dz;
+    }
+
+    // A creature that wanders on a deck or a gallery whose floor the navigation mesh does not close can drop through it and
+    // go on below, straight under its home. The walk prefers the live position of a row's unit, so it led the party over the
+    // edge after it, to a place no player climbs back from. An idle unit more than kOtherLevelYd straight above or below its
+    // own home (the measure of SpawnOnOtherLevel) is not where its row can be fought: for an optional row it counts as gone,
+    // like a corpse. Never a unit in a fight, one that walks a path of its own or one that flies, and never a boss row.
+    inline bool UnitFellFromRow(bool optionalRow, bool bossRow, bool inCombat, bool walksPath, bool flies, float horizontalYd,
+                                float heightDiff)
+    {
+        return optionalRow && !bossRow && !inCombat && !walksPath && !flies && SpawnOnOtherLevel(horizontalYd, heightDiff);
+    }
+
     // The row's own group is dead: a corpse that spawned at the row, or a remembered kill there
     // (`rowKilled`, which outlives the corpse) shows it, and no unit of the entry that spawned at
     // the row is alive - the same rule as RememberedKillClears, so a group with a member still
@@ -3069,6 +3091,21 @@ namespace DungeonLeadKernel
         return killedAtSpot && !packEngaged && aliveSeen == 0 && leaderDistToPack <= kRememberedKillTrustRange;
     }
 
+    // The members a pack is locked to when it engages are creature objects. A group whose leader respawns
+    // its formation (a boss that resets, a call that brings a group back) comes back as new objects of the
+    // same spawns, and the lock then names creatures that are gone: the new ones are no members, the pack
+    // stays "engaged" with nothing to find at its spot, and the step waits for the stuck timeout. A lock none
+    // of whose creatures is still in the world, with no fight under way, is stale and is let go - but not at
+    // once: a respawn on the map's dynamic respawn is queued and runs on the map's next check (every 5 s), so for
+    // a few seconds after a respawn there is no creature at all, and a pack let go then could be settled as
+    // killed for good while it comes back. The lock has to be gone for kPackLockGoneMs in a row.
+    // A corpse still in the world is a creature, so a pack that was killed is never let go this way.
+    constexpr uint32_t kPackLockGoneMs = 10000;
+    inline bool PackLockStale(size_t lockedCount, size_t lockedInWorld, bool partyFighting, uint32_t goneMs)
+    {
+        return lockedCount > 0 && lockedInWorld == 0 && !partyFighting && goneMs >= kPackLockGoneMs;
+    }
+
     // ---------------------------------------------------------------------------------------
     // Boss state from the instance
     // ---------------------------------------------------------------------------------------
@@ -3126,6 +3163,59 @@ namespace DungeonLeadKernel
         out.kind = EncounterNoteKind::Entry;
         out.entry = uint32_t(value);
         return out;
+    }
+
+    // ---------------------------------------------------------------------------------------
+    // A row for one faction: `team=alliance` / `team=horde`
+    // ---------------------------------------------------------------------------------------
+    //
+    // Some instance scripts turn a spawn into another creature for one faction (The Nexus: the
+    // Commander of the first hall is Commander Stoutbeard for a Horde party and Commander Kolurg for
+    // an Alliance one), so the row of the other faction's unit has nothing to find, ever. A row whose
+    // note carries `team=alliance` or `team=horde` is for a party of that faction only; for the other
+    // it is passed at once, without a walk or a wait. The party's faction is the instance's
+    // (InstanceScript::GetTeamIdInInstance: the team of the player who created the instance, replaced by the team of the
+    // connected group leader when there is one, MapInstanced.cpp), the one the scripts decide by.
+    // Any other value, or a token that does not end the way tokens do, is no token: the row is walked
+    // as any row.
+    enum class TeamNoteKind : uint8_t
+    {
+        None,       // no team= token
+        Alliance,
+        Horde,
+        Malformed,  // a team= token with another value: ignored
+    };
+
+    inline TeamNoteKind ParseTeamNote(std::string_view note)
+    {
+        std::string_view const key = "team=";
+        auto const word = [](char c) { return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_'; };
+        for (size_t i = note.find(key); i != std::string_view::npos; i = note.find(key, i + 1))
+        {
+            if (i != 0 && word(note[i - 1]))
+                continue;
+            size_t j = i + key.size();
+            size_t const start = j;
+            while (j < note.size() && note[j] >= 'a' && note[j] <= 'z')
+                ++j;
+            std::string_view const value = note.substr(start, j - start);
+            // the value ends the token: the end of the note, a space or one of ";,)"
+            bool const ended = j >= note.size() || note[j] == ' ' || note[j] == ';' || note[j] == ',' || note[j] == ')';
+            if (!ended)
+                return TeamNoteKind::Malformed;
+            if (value == "alliance")
+                return TeamNoteKind::Alliance;
+            if (value == "horde")
+                return TeamNoteKind::Horde;
+            return TeamNoteKind::Malformed;
+        }
+        return TeamNoteKind::None;
+    }
+
+    // The row is for the other faction than the party's.
+    inline bool RowAbsentForTeam(TeamNoteKind row, bool partyIsAlliance)
+    {
+        return (row == TeamNoteKind::Alliance && !partyIsAlliance) || (row == TeamNoteKind::Horde && partyIsAlliance);
     }
 
     // The credit entry a boss row is looked up by: its own, the note's, or none.
@@ -3552,10 +3642,10 @@ namespace DungeonLeadKernel
         float x = 0.0f, y = 0.0f, z = 0.0f;
     };
 
-    inline StandNote ParseStandNote(std::string_view note)
+    // `<key><x>/<y>/<z>` in a note: the shared reader of the position tokens (`stand=`, `drop=`).
+    inline StandNote ParsePositionToken(std::string_view note, std::string_view key)
     {
         StandNote out;
-        std::string_view const key = "stand=";
         auto const word = [](char c) { return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_'; };
         size_t at = std::string_view::npos;
         for (size_t i = note.find(key); i != std::string_view::npos; i = note.find(key, i + 1))
@@ -3605,6 +3695,107 @@ namespace DungeonLeadKernel
         out.y = v[1];
         out.z = v[2];
         return out;
+    }
+
+    inline StandNote ParseStandNote(std::string_view note)
+    {
+        return ParsePositionToken(note, "stand=");
+    }
+
+    // ---------------------------------------------------------------------------------------
+    // Path anchor zone: `near=<x>/<y>/<z>/<r>`
+    // ---------------------------------------------------------------------------------------
+    //
+    // A path anchor carries the walk across a stretch that one path query cannot cover (a way of
+    // more than about 590 yards of path is no path at all to the walk). A chain of them is walked
+    // from the first on, after a wipe too: the party stands at the entrance and every anchor before
+    // the resume step is walked again. An anchor that exists for one place only (the way back from a
+    // platform that the entrance side never needs) names that place: `near=<x>/<y>/<z>/<r>` in the
+    // note of a path anchor row says the row is walked only while the leader stands within r yards of
+    // the point, 3D. A leader farther away passes the row without walking it, which is not a visit
+    // (nothing is remembered, a later wipe asks again). Once the walk to the row has begun it is
+    // walked on to the end wherever the leader is (`latched`, kept for the row's own step only).
+    // A token that is not four plain numbers, or a radius outside 5..300, is no zone: the row is
+    // walked as any anchor.
+    enum class NearNoteKind : uint8_t
+    {
+        None,       // no near= token
+        Zone,       // near=<x>/<y>/<z>/<r>
+        Malformed,  // a near= token that is not a zone: ignored
+    };
+
+    struct NearNote
+    {
+        NearNoteKind kind = NearNoteKind::None;
+        float x = 0.0f, y = 0.0f, z = 0.0f, r = 0.0f;
+    };
+
+    constexpr float kNearZoneMinYd = 5.0f;
+    constexpr float kNearZoneMaxYd = 300.0f;
+
+    inline NearNote ParseNearNote(std::string_view note)
+    {
+        NearNote out;
+        std::string_view const key = "near=";
+        auto const word = [](char c) { return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_'; };
+        size_t at = std::string_view::npos;
+        for (size_t i = note.find(key); i != std::string_view::npos; i = note.find(key, i + 1))
+            if (i == 0 || !word(note[i - 1]))
+            {
+                at = i;
+                break;
+            }
+        if (at == std::string_view::npos)
+            return out;
+        out.kind = NearNoteKind::Malformed;
+        size_t i = at + key.size();
+        float v[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+        for (int part = 0; part < 4; ++part)
+        {
+            bool const negative = i < note.size() && note[i] == '-';
+            if (negative)
+                ++i;
+            size_t whole = 0, fraction = 0;
+            double value = 0.0;
+            for (; i < note.size() && note[i] >= '0' && note[i] <= '9' && whole < 7; ++i, ++whole)
+                value = value * 10.0 + double(note[i] - '0');
+            if (i < note.size() && note[i] == '.')
+            {
+                ++i;
+                double scale = 0.1;
+                for (; i < note.size() && note[i] >= '0' && note[i] <= '9' && fraction < 6; ++i, ++fraction, scale *= 0.1)
+                    value += double(note[i] - '0') * scale;
+                if (!fraction)
+                    return out;  // "5." is no number
+            }
+            if (!whole)
+                return out;
+            v[part] = float(negative ? -value : value);
+            if (part < 3)
+            {
+                if (i >= note.size() || note[i] != '/')
+                    return out;
+                ++i;
+            }
+        }
+        // the fourth number ends the token: the end of the note, a space or one of ";,)"
+        if (i < note.size() && note[i] != ' ' && note[i] != ';' && note[i] != ',' && note[i] != ')')
+            return out;
+        if (v[3] < kNearZoneMinYd || v[3] > kNearZoneMaxYd)
+            return out;
+        out.kind = NearNoteKind::Zone;
+        out.x = v[0];
+        out.y = v[1];
+        out.z = v[2];
+        out.r = v[3];
+        return out;
+    }
+
+    // Whether the walk to a path anchor row is needed: a row without a zone always; a row with one
+    // while its walk has begun, or the leader is within the zone.
+    inline bool AnchorNeeded(bool hasZone, float leaderDistYd, float zoneRadiusYd, bool latched)
+    {
+        return !hasZone || latched || leaderDistYd <= zoneRadiusYd;
     }
 
     // Where a stand spot may be, offline: inside the world, on the row's own floor, and near enough
@@ -5502,6 +5693,68 @@ namespace DungeonLeadKernel
         return incomplete && (leaderToPathEnd2D <= kDropAtPathEnd || msWithoutProgress >= kDropNoProgressMs);
     }
 
+    // The mesh ends under the leader's feet. The core's path search, given a partial path of one
+    // polygon when the start is at the polygon's nearest point to the destination, "appends the end
+    // position": it returns two points, the start and the requested destination, and calls it a
+    // partial path. Followed as a spline it is a straight line to the destination. Over ground that
+    // is how a missing bridge or a gap in the mesh is crossed, and routes rely on it (a path
+    // anchor 60 yards away over a bridge). Over a shaft it is a line through the air: the party
+    // sinks, stops in the middle of it and never lands. The line is told apart by the floor under
+    // its first stretch: sampled every kAirProbeStepYd along its first kAirProbeLenYd, a sample is air when
+    // a floor exists below it and lies more than kAirDeepYd down (searched up to kAirSearchYd). No floor at all
+    // means the point is inside rock, and a line through rock is walked as before. A run of
+    // kAirUnsupportedSamples air points hangs. The rule is made only in a dungeon whose route has an authored
+    // jump (`drop=`): every other dungeon walks exactly as it did without it (AirRuleApplies).
+    // A hop of kAirPathMinYd or less (a ledge, a gap) is left to the staged drop and the stuck logic.
+    constexpr float kAirPathMinYd = 40.0f;      // start to destination: a shorter line is never judged
+    constexpr float kAirPathEndYd = 1.5f;       // the partial path's end is the destination within this
+    constexpr float kAirProbeStepYd = 4.0f;
+    constexpr float kAirProbeLenYd = 40.0f;
+    constexpr float kAirDeepYd = 150.0f;        // a floor this far down or deeper under a point: it is in the air
+    constexpr float kAirSearchYd = 700.0f;      // how far down the floor is looked for
+    constexpr int kAirUnsupportedSamples = 3;
+    constexpr uint32_t kMeshEndHoldMs = 10000;  // the party stands at the end of the mesh this long
+
+    // The shape of the case: a partial path of two points that ends at the destination.
+    inline bool PathIsStraightToDest(bool incomplete, size_t pointCount, float actualEndToDest, float startToDest)
+    {
+        return incomplete && pointCount == 2 && actualEndToDest <= kAirPathEndYd && startToDest > kAirPathMinYd;
+    }
+    // One sample of the line: air when a floor exists below it and is more than kAirDeepYd down. No floor
+    // below at all is rock (or a hole in the data), not air.
+    inline bool AirSample(bool floorFound, float yardsToFloor)
+    {
+        return floorFound && yardsToFloor > kAirDeepYd;
+    }
+    // Whether a line hangs in the air: the longest run of air samples.
+    inline bool LineHangsInAir(int longestAirRun)
+    {
+        return longestAirRun >= kAirUnsupportedSamples;
+    }
+    // The rule is made in a dungeon whose route has an authored jump only.
+    inline bool AirRuleApplies(bool routeHasJump)
+    {
+        return routeHasJump;
+    }
+
+    enum class MeshEndVerdict : uint8_t
+    {
+        Hold,    // keep standing: the staged drop gets its tries
+        GiveUp,  // end the objective
+    };
+
+    inline char const* ToString(MeshEndVerdict v)
+    {
+        return v == MeshEndVerdict::Hold ? "hold" : "give_up";
+    }
+
+    // At the end of the mesh with no way on, no path anywhere else: hold for a bounded time so a drop
+    // (which probes every few seconds) can start, then give the objective up.
+    inline MeshEndVerdict DecideMeshEnd(uint32_t msAtEnd)
+    {
+        return msAtEnd >= kMeshEndHoldMs ? MeshEndVerdict::GiveUp : MeshEndVerdict::Hold;
+    }
+
     inline DropVerdict DecideDrop(DropFacts const& f)
     {
         if (!f.pathEndsShort || f.endGap < kDropMinEndGap || f.edgeAboveObjective < kDropMinHeight)
@@ -5547,6 +5800,327 @@ namespace DungeonLeadKernel
                memberToEdge2D <= kDropMemberReach && std::fabs(memberLevelToEdge) <= kDropMemberLevel;
     }
 
+    // ---------------------------------------------------------------------------------------
+    // An authored jump: one route step whose way on is a jump
+    // ---------------------------------------------------------------------------------------
+    //
+    // Some dungeons have no walkable way on, and the game's own way is a jump (Azjol-Nerub: from the
+    // web layers into the lake under them, a fall of over 350 yards that ends in deep water). A path
+    // anchor row whose note carries `drop=<x>/<y>/<z>` names the landing; the row's own position is the
+    // take-off. The staged drop's limits (a fall of 12 or 40 yards, a landing 6 yards away) do not apply
+    // to such a step, and nothing of this applies to a row without the token.
+    //
+    // The party gathers at the take-off (alive, out of combat, healed, together), then its bots go
+    // down one after another, the tank first. The module never moves a real player: when one is in
+    // the party the leader says in chat where the way goes, the bots jump and wait below by the
+    // party's own waiting rules until the player has followed; a player who jumps first brings the
+    // bots after him.
+    enum class JumpPhase : uint8_t
+    {
+        None,
+        Gather,   // the leader stands at the take-off; the party comes together
+        Jumping,  // the bots go down one after another
+        Done,     // everyone who could go has gone
+    };
+
+    inline char const* ToString(JumpPhase p)
+    {
+        switch (p)
+        {
+            case JumpPhase::None:    return "none";
+            case JumpPhase::Gather:  return "gather";
+            case JumpPhase::Jumping: return "jumping";
+            case JumpPhase::Done:    return "done";
+        }
+        return "unknown";
+    }
+
+    constexpr float kJumpMinFallYd = 100.0f;      // a drop is a jump step from this height down (tools/validate_routes.py)
+    constexpr float kJumpMaxHorizontalYd = 30.0f;  // take-off to landing, sideways
+    constexpr float kJumpAtEdgeYd = 8.0f;          // a member is at the edge within this (flat) of the take-off
+    constexpr float kJumpEdgeLevelYd = 6.0f;       // ... and within this of its height
+    constexpr float kJumpPlayerNearYd = 30.0f;     // a real player this close to the edge is gathered
+    constexpr uint8_t kJumpMinHealthPct = 80;
+    constexpr uint32_t kJumpGatherMaxMs = 180000;  // the party goes without a member who has not come by then
+    constexpr uint32_t kJumpTurnMaxMs = 30000;     // a jumper whose turn it is and who is not at the edge is passed over
+    constexpr uint32_t kJumpSpacingMs = 2500;      // between the take-offs of two jumpers
+    constexpr uint32_t kJumpFlightMaxMs = 20000;   // a jumper not down by then is put on the landing (a bot only)
+    constexpr uint32_t kJumpMarkerMaxMs = 120000;  // the leader stays at the hole this long for a real player who has not jumped
+    constexpr float kJumpBelowYd = 40.0f;          // within this above the landing is below the drop
+    constexpr float kJumpLandedAboveYd = 6.0f;     // landed: not more than this above the landing ...
+    constexpr float kJumpLandedBelowYd = 16.0f;    // ... and not more than this below (it sinks in deep water)
+    constexpr float kJumpPlayerDropYd = 15.0f;     // a player this far under the take-off has jumped
+    constexpr float kJumpPlayerReachYd = 60.0f;    // ... within this (flat) of it
+    // The spline of a jump lasts for its length over this speed: the core caps a spline at 28 yards a second, so
+    // 357 yards take about 12.8 seconds.
+    constexpr float kJumpSpeedXY = 28.0f;
+    constexpr float kJumpSpeedZ = 5.0f;
+
+    // `drop=<x>/<y>/<z>` in a path anchor's note.
+    inline StandNote ParseDropNote(std::string_view note)
+    {
+        return ParsePositionToken(note, "drop=");
+    }
+
+    // Where a jump step may be, offline (tools/validate_routes.py holds the same limits).
+    enum class DropPlacement : uint8_t
+    {
+        Ok,
+        OutOfWorld,
+        TooShort,   // the fall is below kJumpMinFallYd
+        TooWide,    // the landing is more than kJumpMaxHorizontalYd from the take-off
+    };
+
+    inline char const* ToString(DropPlacement p)
+    {
+        switch (p)
+        {
+            case DropPlacement::Ok:         return "ok";
+            case DropPlacement::OutOfWorld: return "out_of_world";
+            case DropPlacement::TooShort:   return "too_short";
+            case DropPlacement::TooWide:    return "too_wide";
+        }
+        return "unknown";
+    }
+
+    inline DropPlacement CheckDropPlacement(float ox, float oy, float oz, float lx, float ly, float lz)
+    {
+        if (std::fabs(lx) > kWorldLimitYd || std::fabs(ly) > kWorldLimitYd || std::fabs(lz) > kWorldLimitYd)
+            return DropPlacement::OutOfWorld;
+        if (oz - lz < kJumpMinFallYd)
+            return DropPlacement::TooShort;
+        if (std::hypot(lx - ox, ly - oy) > kJumpMaxHorizontalYd)
+            return DropPlacement::TooWide;
+        return DropPlacement::Ok;
+    }
+
+    // Below the drop: no higher above the landing than kJumpBelowYd.
+    inline bool BelowDrop(float z, float landingZ)
+    {
+        return z <= landingZ + kJumpBelowYd;
+    }
+
+    inline bool JumpLanded(float z, float landingZ)
+    {
+        return z <= landingZ + kJumpLandedAboveYd && z >= landingZ - kJumpLandedBelowYd;
+    }
+
+    // In the air on the authored jump: sent down not longer ago than the flight's bound (and its margin) and not yet
+    // on the landing. The one condition every stop, clear and hold on a bot looks at before it touches a member of a
+    // jump (DungeonLead::JumpAirborne); a bot that has landed, or whose flight bound is over, is an ordinary bot.
+    constexpr uint32_t kJumpFlightMarginMs = 2000;
+    inline bool JumpAirborne(bool sent, uint32_t msSinceSent, float z, float landingZ)
+    {
+        return sent && msSinceSent < kJumpFlightMaxMs + kJumpFlightMarginMs && !JumpLanded(z, landingZ);
+    }
+
+    // A real player has jumped when it is well under the take-off and still near it (flat).
+    inline bool PlayerHasJumped(float playerZ, float playerFlatToTakeoff, float takeoffZ)
+    {
+        return playerZ <= takeoffZ - kJumpPlayerDropYd && playerFlatToTakeoff <= kJumpPlayerReachYd;
+    }
+
+    // At the edge: near the take-off, at its height.
+    inline bool AtJumpEdge(float flatToTakeoff, float zAboveTakeoff)
+    {
+        return flatToTakeoff <= kJumpAtEdgeYd && std::fabs(zAboveTakeoff) <= kJumpEdgeLevelYd;
+    }
+
+    // A member stays below when the leader is above (a bot revived or brought below while the leader
+    // walks the way in again): the party's waiting rules and the run back leave it where it is.
+    inline bool MemberStaysBelow(float memberZ, float leaderZ, float landingZ)
+    {
+        return BelowDrop(memberZ, landingZ) && !BelowDrop(leaderZ, landingZ);
+    }
+
+    // A member above the drop whose leader is below it takes the jump itself: it walks to the take-off.
+    inline bool RunBackNeedsJump(float memberZ, float leaderZ, float landingZ)
+    {
+        return !BelowDrop(memberZ, landingZ) && BelowDrop(leaderZ, landingZ);
+    }
+
+    struct JumpGatherFacts
+    {
+        bool playerJumped = false;     // a real player of the party has already gone down
+        bool anyInCombat = false;
+        uint8_t minHealthPct = 100;    // of the living members that are above the drop
+        uint8_t botsNotAtEdge = 0;     // living bots above the drop that are not at the edge yet
+        uint8_t deadAbove = 0;         // dead members of the party that are above the drop (they come back on foot)
+        uint8_t playersAway = 0;       // living real players above the drop, not near the edge
+        bool anyEating = false;        // a living member above the drop eats or drinks
+        bool leaderAtEdge = true;      // the leader stands at the take-off (the jumps are made from there)
+        uint32_t msGathering = 0;
+    };
+
+    enum class JumpGather : uint8_t
+    {
+        Wait,
+        Go,             // everyone is here
+        GoPlayerJumped, // a real player went first: the bots follow
+        GoTimeout,      // the wait is over: the party goes without who is missing
+    };
+
+    inline char const* ToString(JumpGather g)
+    {
+        switch (g)
+        {
+            case JumpGather::Wait:           return "wait";
+            case JumpGather::Go:             return "go";
+            case JumpGather::GoPlayerJumped: return "player_jumped";
+            case JumpGather::GoTimeout:      return "timeout";
+        }
+        return "unknown";
+    }
+
+    inline JumpGather DecideJumpGather(JumpGatherFacts const& f)
+    {
+        if (f.anyInCombat || !f.leaderAtEdge)
+            return JumpGather::Wait;  // a leader away from the edge goes back to it first: nothing starts without it
+        if (f.playerJumped)
+        {
+            // the party goes after him, hurt or not: it is the way on - once its bots are at the edge, or
+            // after a turn's wait
+            return !f.botsNotAtEdge || f.msGathering >= kJumpTurnMaxMs ? JumpGather::GoPlayerJumped : JumpGather::Wait;
+        }
+        // a member at his meal is waited for like one not at the edge (the 3 minutes bound it): the jump would cut it off
+        bool const together = !f.botsNotAtEdge && !f.deadAbove && !f.playersAway && !f.anyEating;
+        if (together && f.minHealthPct >= kJumpMinHealthPct)
+            return JumpGather::Go;
+        return f.msGathering >= kJumpGatherMaxMs ? JumpGather::GoTimeout : JumpGather::Wait;
+    }
+
+    // Nothing new starts on the authored jump while the session is paused, on the hold for its player, or while its
+    // player (the master that started it) is dead, offline or out of the party: the gather does not end and no bot
+    // is sent. A jump that is in the air goes on. The wait is the normal player rule's (15 minutes) to bound, and the
+    // gather's own clock does not run during it. Bot-only sessions have no master and no player hold: never held.
+    // Two things do not wait for the player, but a pause is always obeyed: a master who lies dead below the drop (the
+    // way to him is the jump), and the leader's turn while a bot that is down is fighting (it goes to help).
+    // Once the leader is down or in the air the rest of the bots follow it: the player is not waited for any more (a
+    // pause still holds) - a leader that went first (a master gone from the group is not seen, so the tank's turn
+    // came first) must not leave the bots above held for the whole wait.
+    inline bool JumpStartHeld(bool paused, bool playerHold, bool masterUnavailable, bool masterDeadBelow = false,
+                              bool leaderToFightBelow = false, bool leaderDown = false)
+    {
+        if (paused)
+            return true;
+        return (playerHold || masterUnavailable) && !masterDeadBelow && !leaderToFightBelow && !leaderDown;
+    }
+
+    // A member's own flight on the jump, as the gate of its actions keeps it (DungeonLead::PublishJumpFlight): alive,
+    // sent down, within the flight's bound and margin, not yet on the landing. It ends by itself at the landing, at the
+    // bound and at the member's death - a session that ends or a leader that dies in between cannot keep it.
+    inline bool JumpFlightLive(bool alive, uint32_t msSinceSent, float z, float landingZ)
+    {
+        return alive && JumpAirborne(true, msSinceSent, z, landingZ);
+    }
+
+    // The recovery stands by while the party goes down the jump, except for the player rule: with the start held for
+    // the master, a missing player (and only that) is observed, so that the 15-minute bound ends the run with his
+    // reason. Everything the recovery moves anybody for (stragglers, cut off members) stays unseen then.
+    inline RecoveryReason JumpRecoveryObserved(bool jumping, RecoveryReason observed)
+    {
+        if (!jumping || observed == RecoveryReason::MasterUnavailable || observed == RecoveryReason::MasterTooFar)
+            return observed;
+        return RecoveryReason::None;
+    }
+
+    // The gather's own wait (kJumpGatherMaxMs) counts only while the leader is at the edge and nothing holds it.
+    inline bool JumpGatherClockRuns(bool leaderAtEdge, bool startHeld)
+    {
+        return leaderAtEdge && !startHeld;
+    }
+
+    // One bot of the party, as the jump order sees it.
+    struct JumpMember
+    {
+        bool tank = false;
+        bool leader = false;
+        bool alive = false;
+        bool below = false;   // already down
+        bool atEdge = false;
+        bool sent = false;    // has jumped (or been passed over)
+    };
+
+    // Whose turn it is: the tank first, then the others in the party's order, the leader after them when it is not
+    // the tank - and always last with `leaderLast` (a real player is in the party: the leader stays at the hole
+    // that he is to jump through until the bots are down). -1: nobody can go yet - the one whose turn it is is
+    // not at the edge (`waitingFor` is its index), or every bot has gone.
+    inline int NextJumper(std::vector<JumpMember> const& m, int& waitingFor, bool leaderLast = false)
+    {
+        waitingFor = -1;
+        for (int pass = 0; pass < 3; ++pass)
+            for (size_t i = 0; i < m.size(); ++i)
+            {
+                bool const inPass = pass == 0   ? (m[i].tank && !(leaderLast && m[i].leader))
+                                    : pass == 1 ? (!m[i].tank && !m[i].leader)
+                                                : (m[i].leader && (leaderLast || !m[i].tank));
+                if (!inPass || m[i].sent || !m[i].alive || m[i].below)
+                    continue;
+                if (m[i].atEdge)
+                    return int(i);
+                waitingFor = int(i);
+                return -1;
+            }
+        return -1;
+    }
+
+    // The leader marks the hole for a real player who is still above: it leaves when he has gone down (or is dead or
+    // gone), or after kJumpMarkerMaxMs.
+    inline bool LeaderMayJump(bool realPlayerAbove, uint32_t msWaited)
+    {
+        return !realPlayerAbove || msWaited >= kJumpMarkerMaxMs;
+    }
+
+    // The next take-off may follow the last one: after the spacing, once the last jumper is down - or
+    // the flight's bound is over.
+    inline bool JumpTurnReady(uint32_t msSinceLastJump, bool lastLanded)
+    {
+        if (msSinceLastJump < kJumpSpacingMs)
+            return false;
+        return lastLanded || msSinceLastJump >= kJumpFlightMaxMs;
+    }
+
+    // A member of the party that is left out of the party's facts (readiness, cohesion, recovery): alive, on the
+    // map, below the drop while the leader is above it. A bot or a real player alike: a living member on the
+    // other side of 350 yd of air is no straggler to wait for or to bring.
+    inline bool MemberLeftOut(bool alive, bool sameMap, float memberZ, float leaderZ, float landingZ)
+    {
+        return alive && sameMap && MemberStaysBelow(memberZ, leaderZ, landingZ);
+    }
+
+    // Whether a party bot's own follow is held (RunBackGate::jumpHold): on the other side of the drop from the
+    // leader always (a follow walks a straight line to its target, and across the drop that is a line through the
+    // air); while the order runs, when the leader is below already or the bot is at the edge, waiting its turn. A
+    // bot that is still on its way to the edge while the leader is above follows the leader there.
+    // `leaderInFlight`: the leader is in the air on its jump (above the drop's cut-off for most of its 13 seconds): to a
+    // bot that follows it, it is as gone as one below.
+    inline bool MemberHeldByJump(bool orderRuns, bool atEdge, bool leaderBelow, bool memberBelow, bool leaderInFlight = false)
+    {
+        return memberBelow != leaderBelow || (orderRuns && (leaderBelow || leaderInFlight || atEdge));
+    }
+
+    // A held bot that is not in flight loses the follow movement the core runs on its own (the follow action
+    // is only one way it follows): it is cleared and the bot stops.
+    inline bool ClearsFollowGenerator(bool held, bool inFlight, bool followGeneratorActive)
+    {
+        return held && !inFlight && followGeneratorActive;
+    }
+
+    // The follow action of the leader: held by the jump (also in a fight - 350 yd of air), by the dead player's hold, or
+    // while it prepares a pull. The follow runs whenever nothing else does: it took a leader that stood at its spot back
+    // to its master behind it, out of reach of the pack, and the pull ran out of time.
+    inline bool LeaderFollowBlocked(bool jumpHold, bool deadPlayerHolding, bool inCombat, bool preparesPull)
+    {
+        return jumpHold || HoldBlocksFollow(deadPlayerHolding, inCombat) || (preparesPull && !inCombat);
+    }
+
+    // The leader's walk on after the jump: the step is done once the leader is below the drop and the
+    // order has run its course (not while a bot is still to go).
+    inline bool JumpStepFinished(JumpPhase phase, bool leaderBelow)
+    {
+        return leaderBelow && phase != JumpPhase::Jumping;
+    }
+
     inline EscalationGate DecideEscalationGate(bool leaderOffGround, uint32_t msDeferred, bool haveLastGood)
     {
         if (!leaderOffGround)
@@ -5555,6 +6129,116 @@ namespace DungeonLeadKernel
             return EscalationGate::Defer;
         return haveLastGood ? EscalationGate::LeaderToLastGood : EscalationGate::Escalate;
     }
+
+    // ---------------------------------------------------------------------------------------
+    // Bringing a member to the leader: not into enemies
+    // ---------------------------------------------------------------------------------------
+    //
+    // The escalation of a lost bot (or a straggler) puts it on the leader's spot. When an enemy that does not
+    // fight the party can get at the spot (a pack the leader is about to pull and whose aggro reaches the spot, a
+    // patrol, a group that fights something else), the member arrives alone at the far end of the party's fight,
+    // draws the group and dies within seconds - a revived healer over and over. The escalation holds while such an
+    // enemy is near the spot and brings the member once the spot is clear. It does not hold for a fight of the
+    // party (the member is wanted there), and it does not hold for long: after kBringSpotWaitMaxMs the member is
+    // brought as before. The hold never moves the recovery's own clocks and uses only the time left before the abort
+    // (kBringAbortMarginMs): when the abort is due, or about to be, the member is brought at once.
+    //
+    // What counts as a danger (BringSpotDanger), as the core sees it:
+    //  - in combat already (with something else than the party): it takes in whatever comes near, so within
+    //    kBringSpotCombatYd of the spot;
+    //  - not in combat and awake: the member is aggroed when it stands inside the creature's own aggro distance
+    //    for that member (Creature::GetAttackDistance) and the creature has a line of sight to the spot;
+    //  - asleep: only a few yards (kBringSpotSleepYd);
+    // so a group 25 yards off that cannot see the spot, or sleeps, or whose aggro does not reach it, never holds.
+    constexpr float kBringSpotScanYd = 50.0f;       // the widest aggro distance looked at
+    constexpr float kBringSpotCombatYd = 30.0f;
+    constexpr float kBringSpotSleepYd = 5.0f;
+    constexpr uint32_t kBringSpotWaitMaxMs = 30000;
+    // The hold only uses the time that is left before the recovery's abort: once less than this is left (the ticks
+    // come well inside it), or the abort is due already, the member is brought at once. The abort is then the
+    // fallback after the bring, not instead of it.
+    constexpr uint32_t kBringAbortMarginMs = 5000;
+
+    // One creature near the spot: whether it is a danger to a member that arrives there.
+    struct BringSpotUnit
+    {
+        bool alive = false;
+        bool hostile = false;       // hostile to the member and attackable by it, a real enemy (no pet, totem, critter, trigger)
+        bool fightsParty = false;   // it is attacking a member of the party, or a member is attacking it
+        bool inCombat = false;
+        bool asleep = false;        // asleep, stunned or otherwise not looking for anything to attack
+        bool lineOfSight = false;   // it has a line of sight to the spot
+        float heightDiff = 0.0f;    // its height above the spot (negative: below)
+        float dist = 0.0f;          // from the spot, 3D
+        float attackDist = 0.0f;    // its own aggro distance against the member
+    };
+
+    inline bool BringSpotDanger(BringSpotUnit const& u)
+    {
+        if (!u.alive || !u.hostile || u.fightsParty || !EnemyOnLeaderFloor(u.heightDiff))
+            return false;
+        if (u.inCombat)
+            return u.dist <= kBringSpotCombatYd;
+        if (u.asleep)
+            return u.dist <= kBringSpotSleepYd;
+        return u.lineOfSight && u.dist <= u.attackDist && u.dist <= kBringSpotScanYd;
+    }
+
+    enum class BringSpotVerdict : uint8_t
+    {
+        Bring,  // put the member there
+        Hold,   // the spot is not clear: look again next tick
+    };
+
+    // The ms the recovery has left before its abort (the reason window and the episode cap, the nearer one); 0 when
+    // the abort is due - also one that was turned into the escalation (AbortWaitsForEscalation).
+    inline uint32_t MsBeforeAbort(bool abortDue, uint32_t msInReason, uint32_t msInEpisode, RecoveryPolicy const& p)
+    {
+        if (abortDue)
+            return 0;
+        uint32_t const reasonEnd = p.actMs + p.escalateMs;
+        uint32_t const reasonLeft = msInReason >= reasonEnd ? 0 : reasonEnd - msInReason;
+        uint32_t const episodeLeft = msInEpisode >= p.EpisodeCapMs() ? 0 : p.EpisodeCapMs() - msInEpisode;
+        return reasonLeft < episodeLeft ? reasonLeft : episodeLeft;
+    }
+
+    inline BringSpotVerdict DecideBringSpot(bool partyFighting, uint32_t dangers, uint32_t msHeld, uint32_t msBeforeAbort)
+    {
+        if (partyFighting || dangers == 0 || msHeld >= kBringSpotWaitMaxMs || msBeforeAbort <= kBringAbortMarginMs)
+            return BringSpotVerdict::Bring;
+        return BringSpotVerdict::Hold;
+    }
+
+    // A clock that runs across the ticks of one stretch; a gap (it was not asked for during kGapClockMs) ends the
+    // stretch, so an earlier one does not shorten a new one. Returns the ms the stretch has run, 0 on its first tick.
+    constexpr uint32_t kGapClockMs = 5000;
+    struct GapClock
+    {
+        uint32_t since = 0;
+        uint32_t lastAsked = 0;
+    };
+    inline uint32_t ObserveGapClock(GapClock& c, uint32_t now)
+    {
+        uint32_t const at = now ? now : 1;  // 0 means "not running"
+        if (c.since == 0 || uint32_t(at - c.lastAsked) > kGapClockMs)
+            c.since = at;
+        c.lastAsked = at;
+        return uint32_t(at - c.since);
+    }
+    inline bool GapClockOpen(GapClock const& c, uint32_t now)
+    {
+        return c.since != 0 && uint32_t((now ? now : 1) - c.lastAsked) <= kGapClockMs;
+    }
+
+    // The escalation step runs on the tick the recovery entered it and on every tick of an open hold: a hold keeps
+    // the step (it does not step back to Act), so the abort the recovery's clocks decide is not turned into one more
+    // escalation, and the hold cannot run the recovery past its abort window (DecideBringSpot brings the member
+    // before the window ends).
+    inline bool EscalationTicks(bool newStep, bool holdOpen) { return newStep || holdOpen; }
+
+    // An abort the clocks decide while the escalation has not been tried (the clock ran on through a fight) is
+    // turned into the escalation, once. A step that is Escalate already - also one held by a hold - is not.
+    inline bool AbortWaitsForEscalation(bool abortDecided, bool alreadyEscalating) { return abortDecided && !alreadyEscalating; }
 
     // MasterUnavailable/MasterTooFar and the three persistent-wait statuses get a bounded bystander
     // recovery, so none of them can hold a manual session open forever (dead/departed real player,
@@ -6415,6 +7099,79 @@ namespace DungeonLeadKernel
         if (crossingT)
             *crossingT = t;
         return cx * cx + cy * cy <= halfWidth * halfWidth;
+    }
+
+    // Which lever opens a door. Neighbouring doors (cells in a row) each have a lever close by, and the
+    // database says which door a lever works: a lever script that activates a game object by its spawn
+    // names it. The lever nearest the door is not always the right one for the walk's side of it, and
+    // the path test below it (the leader can reach the lever without going through the door) can fail
+    // on the right lever for an approach from one side, which left the lever of the next cell as the
+    // only one standing, and that lever opens another door.
+    enum class LeverLink
+    {
+        Unknown,    // no script names a door: judged by distance and reach, as it always was
+        ThisDoor,   // a script of the lever activates this very door
+        OtherDoor,  // scripts of the lever activate doors, and not this one
+    };
+    // A lever script's target tells which door the lever opens only when the target is a door (game object
+    // type 0); a lever that activates a chest, another lever or a trap keeps its old judgement.
+    constexpr uint32_t kGameObjectTypeDoor = 0;
+    inline bool LinkTargetIsDoor(uint32_t gameObjectType) { return gameObjectType == kGameObjectTypeDoor; }
+    inline LeverLink LeverLinkOf(bool hasLinks, bool linksThisDoor)
+    {
+        return !hasLinks ? LeverLink::Unknown : linksThisDoor ? LeverLink::ThisDoor : LeverLink::OtherDoor;
+    }
+    // Signed distance of a point from the plane of a door, along the door's normal. A door object's
+    // orientation is its normal (the models of the doors of the five-man maps are thin along their own
+    // x axis, which the orientation turns: GameObjectDisplayInfo geometry boxes, and the cell doors of
+    // Shadowfang Keep, which stand in a row along their planes).
+    inline float DoorSide(float doorX, float doorY, float doorOrientation, float x, float y)
+    {
+        return (x - doorX) * std::cos(doorOrientation) + (y - doorY) * std::sin(doorOrientation);
+    }
+    // Whether the leader and a lever are on the same side of the door's plane. A lever (or leader) within
+    // `margin` of the plane is taken to be on both sides: levers are mounted in the wall the door is
+    // set in, the thickness of the doors is up to a yard, and the door's origin is not its middle.
+    constexpr float kDoorPlaneMargin = 0.3f;
+    inline bool SameSideOfDoor(float leaderSide, float leverSide, float margin = kDoorPlaneMargin)
+    {
+        if (std::fabs(leaderSide) <= margin || std::fabs(leverSide) <= margin)
+            return true;
+        return (leaderSide > 0.f) == (leverSide > 0.f);
+    }
+    struct LeverCandidate
+    {
+        float distToDoor = 0.f;
+        bool reachable = false;  // the leader can walk to it without going through the door
+        bool sameSide = false;   // the leader is on the lever's side of the door (SameSideOfDoor)
+        LeverLink link = LeverLink::Unknown;
+    };
+    // The nearest lever of the best kind, or -1: one that is linked to this door and reachable; else one
+    // of unknown link that is reachable (the way it was chosen before the database was asked); else a
+    // linked one the path test refused, when the leader is on its side of the door (a lever is used from
+    // where the leader stands, so a refused path is no proof it cannot be pulled, but one behind the
+    // closed door is not to be pulled from here). A lever of another door is never taken.
+    inline int ChooseLever(std::vector<LeverCandidate> const& levers)
+    {
+        auto const rank = [](LeverCandidate const& c) -> int
+        {
+            if (c.link == LeverLink::OtherDoor)
+                return -1;
+            if (c.link == LeverLink::ThisDoor)
+                return c.reachable ? 0 : c.sameSide ? 2 : -1;
+            return c.reachable ? 1 : -1;
+        };
+        int best = -1;
+        for (size_t i = 0; i < levers.size(); ++i)
+        {
+            int const r = rank(levers[i]);
+            if (r < 0)
+                continue;
+            if (best < 0 || r < rank(levers[best]) ||
+                (r == rank(levers[best]) && levers[i].distToDoor < levers[best].distToDoor))
+                best = int(i);
+        }
+        return best;
     }
 
     // ---- Run back on foot -------------------------------------------------------------------

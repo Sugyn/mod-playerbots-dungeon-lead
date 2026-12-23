@@ -28,12 +28,33 @@ namespace
     // Where the creature spawns - the static spawn data. Its home position is rewritten by waypoint
     // and formation movement and when it engages, so it follows a patrol; only a unit with no spawn
     // data (a summon) falls back to it.
-    float SpawnDistance(Creature const* c, DungeonPack const& pack)
+    float SpawnDistanceTo(Creature const* c, float x, float y, float z)
     {
         CreatureData const* spawn = c->GetSpawnId() ? sObjectMgr->GetCreatureData(c->GetSpawnId()) : nullptr;
         if (spawn)
-            return Position(spawn->posX, spawn->posY, spawn->posZ).GetExactDist(pack.x, pack.y, pack.z);
-        return c->GetHomePosition().GetExactDist(pack.x, pack.y, pack.z);
+            return Position(spawn->posX, spawn->posY, spawn->posZ).GetExactDist(x, y, z);
+        return c->GetHomePosition().GetExactDist(x, y, z);
+    }
+
+    float SpawnDistance(Creature const* c, DungeonPack const& pack)
+    {
+        return SpawnDistanceTo(c, pack.x, pack.y, pack.z);
+    }
+
+    bool SpawnOffLevel(Creature const* c, DungeonPack const& pack)
+    {
+        CreatureData const* spawn = c->GetSpawnId() ? sObjectMgr->GetCreatureData(c->GetSpawnId()) : nullptr;
+        Position const at = spawn ? Position(spawn->posX, spawn->posY, spawn->posZ) : Position(c->GetHomePosition());
+        return DungeonLeadKernel::SpawnOnOtherLevel(at.GetExactDist2d(pack.x, pack.y), at.GetPositionZ() - pack.z);
+    }
+
+    bool UnitFell(Creature const* c, DungeonPack const& pack)
+    {
+        Position const& home = c->GetHomePosition();
+        return DungeonLeadKernel::UnitFellFromRow(pack.optional, pack.bossPack, c->IsInCombat(),
+                                                  c->GetDefaultMovementType() == WAYPOINT_MOTION_TYPE, c->CanFly(),
+                                                  c->GetExactDist2d(home.GetPositionX(), home.GetPositionY()),
+                                                  c->GetPositionZ() - home.GetPositionZ());
     }
 }
 
@@ -63,12 +84,30 @@ DungeonPack DungeonPacks::ForStep(DungeonRoute const& route, uint32_t stepIndex,
     }
     pack.probeRadius = kPackProbeRange;
     pack.bossPack = type == DungeonRouteNodeType::Boss;
+    pack.entryKillMemory = EntryKillMemoryEligible(step.kind, step.entry);
     pack.hasStand = step.hasStand;
     pack.standX = step.standX;
     pack.standY = step.standY;
     pack.standZ = step.standZ;
     pack.optional = !step.IsMandatory();
     return pack;
+}
+
+bool DungeonPacks::IsRouteBossUnit(DungeonRoute const& route, Creature const* c)
+{
+    return RouteBossRow(route, c) != nullptr;
+}
+
+bool DungeonPacks::HeroicRowKilled(uint32_t instanceId, DungeonRouteStep const& step)
+{
+    if (!PositionKillMemory(step.kind, step.entry))
+        return false;
+    if (sDungeonRouteMgr.KilledNear(instanceId, step.entry, step.x, step.y, step.z, kMemberRadius))
+        return true;
+    for (DungeonRouteStep::SpawnSpot const& spot : step.spawnSpots)
+        if (sDungeonRouteMgr.KilledNear(instanceId, step.entry, spot.x, spot.y, spot.z, kMemberRadius))
+            return true;
+    return false;
 }
 
 DungeonBossStrategy DungeonPacks::BossStrategyFor(DungeonPack const& pack, Creature const* boss, float leashRadius)
@@ -107,7 +146,11 @@ DungeonPackSighting DungeonPacks::Observe(Player* bot, DungeonPack const& pack, 
     {
         // Trash entries repeat across spatially distinct packs (several stops of the same entry) -
         // only a boss step's own kill is remembered instance-wide.
-        if (EntryKillMemoryEligible(pack.type) && sDungeonRouteMgr.IsStepKilled(instanceId, entry))
+        if (pack.entryKillMemory && sDungeonRouteMgr.IsStepKilled(instanceId, entry))
+            sighting.observation.rememberedKilled = true;
+        // a heroic_only row: its own unit's death, by where it spawned (the same entry elsewhere does not count)
+        if (pack.bossPack && !pack.entryKillMemory &&
+            sDungeonRouteMgr.KilledNear(instanceId, entry, pack.x, pack.y, pack.z, kPackMemberRadius))
             sighting.observation.rememberedKilled = true;
         // AzerothCore's grid search is centred on a WorldObject only, so search around the bot and
         // then keep what stands in the pack's area.

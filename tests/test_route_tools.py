@@ -34,6 +34,13 @@ class TsvBlock(unittest.TestCase):
         self.assertEqual(tsv_block("6", route, old), ["6\t-\t1\tboss\tA", "6\t-\t2\toptional\tB\tfrom csv"])
 
 
+class CsvLine(unittest.TestCase):
+    def test_a_note_with_a_comma_stays_one_quoted_field(self):
+        line = route_insert.csv_line(["6", "optional", "goblin foundry: one by one, or they join him", ""])
+        self.assertEqual(line, '6,optional,"goblin foundry: one by one, or they join him",')
+        self.assertEqual(next(csv.reader([line]))[2], "goblin foundry: one by one, or they join him")
+
+
 class TsvOnlyRows(unittest.TestCase):
     def test_a_tsv_only_row_before_the_insert_keeps_its_step(self):
         old = ["9\t-\t1\theroic_only\tKolurg\tfor heroic", "9\t-\t2\tboss\tA", "9\t-\t3\tboss\tB"]
@@ -235,6 +242,86 @@ class HeroicParity(unittest.TestCase):
         self.assertEqual(self.problems(extra, {(59, "heroic", "optional", "Rare"): "only in heroic"}), [])
         self.assertEqual(len(self.problems(extra, {(59, "heroic", "optional", "Other"): "x"})), 1)
 
+    def test_a_stand_token_alone_is_no_difference_for_a_listed_row_and_for_no_other(self):
+        listed = {(59, "A")}
+        heroic = self.heroic()
+        heroic[1]["note"] = "stand=1/2/3"
+        self.assertEqual(route_parity.pair_problems(self.NORMAL, heroic, 59, stand_only=listed), [])
+        self.assertEqual(len(route_parity.pair_problems(self.NORMAL, heroic, 59, stand_only=set())), 1)
+        # the rest of the note and the position stay compared
+        heroic[1]["note"] = "other; stand=1/2/3"
+        self.assertEqual(len(route_parity.pair_problems(self.NORMAL, heroic, 59, stand_only=listed)), 1)
+        heroic[1]["note"] = "stand=1/2/3"
+        heroic[1]["x"] = "9"
+        self.assertEqual(len(route_parity.pair_problems(self.NORMAL, heroic, 59, stand_only=listed)), 1)
+        # a note with text before the token compares equal to the normal note without it
+        normal = [dict(r) for r in self.NORMAL]
+        normal[1]["note"] = "group of 3"
+        heroic = [dict(r, lfg_id="59", difficulty="1") for r in normal]
+        heroic[1]["note"] = "group of 3; stand=1/2/3"
+        self.assertEqual(route_parity.pair_problems(normal, heroic, 59, stand_only=listed), [])
+
+    def test_the_listed_stand_only_rows_of_the_repository_carry_a_stand(self):
+        rows = route_parity.load()
+        by_id = route_parity.routes(rows)
+        for lfg, boss in route_parity.STAND_ONLY_NOTES:
+            hits = [r for r in by_id[lfg] if r["boss"] == boss]
+            self.assertTrue(hits and all(route_parity.STAND_TOKEN.search(r["note"]) for r in hits), (lfg, boss))
+
+    def test_a_wildcard_covers_a_kind_the_normal_route_has_none_of_and_no_other(self):
+        normal = [r for r in self.NORMAL if r["kind"] != "optional"]
+        heroic = [dict(r, lfg_id="59", difficulty="1") for r in normal]
+        heroic.insert(1, crow(59, 9, "optional", "Pack", "40"))
+        heroic.insert(1, crow(59, 8, "optional", "Other pack", "41"))
+        wild = {(59, "heroic", "optional", "*"): "heroic pack rows"}
+        self.assertTrue(route_parity.parity_problems(normal + heroic))
+        self.assertEqual(route_parity.parity_problems(normal + heroic, wild), [])
+        # the normal route has an optional row: the wildcard does not hide the heroic one
+        self.assertEqual(len(self.problems(self.heroic(lambda rs: rs[:1] + [crow(59, 9, "optional", "Pack", "40")] + rs[1:]), wild)), 1)
+
+    def test_the_heroic_pack_rows_of_the_repository_are_listed_with_a_reason_and_are_all_optional(self):
+        rows = route_parity.load()
+        by_id = route_parity.routes(rows)
+        for normal, heroic in ((136, 188), (137, 187), (146, 186)):
+            allowed = route_parity.ALLOWED_DIFFERENCES
+            shared = {r["boss"] for r in by_id[normal] if r["kind"] == "optional"}
+            packs = [r for r in by_id[heroic] if r["kind"] == "optional" and r["boss"] not in shared]
+            self.assertGreaterEqual(len(packs), 5)
+            for r in packs:
+                self.assertTrue(route_parity.is_allowed(allowed, heroic, "heroic", r, by_id[normal]), r)
+                self.assertTrue(r["entry"] and r["x"] and r["y"] and r["z"], r)
+                self.assertNotRegex(r["note"], r"first=")  # an optional row may name a stand spot, not a kill order
+            # the rest of the heroic route is the normal one, the path bridges of the normal route included
+            self.assertEqual([r["boss"] for r in by_id[heroic] if r["kind"] != "optional" or r["boss"] in shared],
+                             [r["boss"] for r in by_id[normal]])
+            for boss in shared:
+                self.assertNotIn((heroic, "heroic", "optional", boss), allowed)
+
+    def test_a_heroic_pack_row_must_name_a_spawn_and_stand_at_it(self):
+        normal = [r for r in self.NORMAL if r["kind"] != "optional"]
+        spawns = {("5", "40"): [(10.0, 20.0, 30.0)], ("5", "41"): [(1.0, 2.0, 3.0), (11.0, 12.0, 13.0)]}
+        wild = {(59, "heroic", "optional", "*"): "heroic pack rows"}
+
+        def problems(*extra):
+            heroic = [dict(r, lfg_id="59", difficulty="1") for r in normal] + list(extra)
+            return route_parity.pack_row_problems(normal + heroic, spawns, wild)
+
+        self.assertEqual(problems(crow(59, 9, "optional", "Pack", "40", "10.0", "20.0", "30.0"),
+                                  crow(59, 10, "optional", "Pack", "41", "11.0", "12.0", "13.0")), [])
+        self.assertIn("not 1", problems(crow(59, 9, "optional", "Anchor", "1", "10.0", "20.0", "30.0"))[0])
+        self.assertIn("needs the entry", problems(crow(59, 9, "optional", "Pack", "", "10.0", "20.0", "30.0"))[0])
+        self.assertIn("no spawn of entry 40", problems(crow(59, 9, "optional", "Pack", "40", "10.0", "20.0", "31.0"))[0])
+        self.assertIn("no spawn of entry 42", problems(crow(59, 9, "optional", "Pack", "42", "10.0", "20.0", "30.0"))[0])
+        self.assertIn("no spawn of entry 41", problems(crow(59, 9, "optional", "Pack", "41", "1.0", "12.0", "3.0"))[0])
+        self.assertTrue(problems(crow(59, 9, "optional", "Pack", "40", "", "", "")))
+        # rows a rule does not cover are not looked at here (the parity check reports them)
+        self.assertEqual(route_parity.pack_row_problems(normal + [dict(r, lfg_id="59", difficulty="1") for r in normal] +
+                         [crow(59, 9, "optional", "Pack", "1")], spawns, {}), [])
+
+    def test_every_heroic_pack_row_of_the_repository_stands_at_a_spawn(self):
+        rows = route_parity.load()
+        self.assertEqual(route_parity.pack_row_problems(rows, route_parity.load_spawns()), [])
+
     def test_dungeons_without_a_pair_are_not_compared(self):
         self.assertEqual(route_parity.pairs(self.NORMAL), [])
         self.assertEqual(route_parity.parity_problems(self.NORMAL), [])
@@ -295,6 +382,27 @@ class HeroicSync(unittest.TestCase):
         old = self.heroic_old(("optional", "Pack", "20"), ("boss", "A", "10"), ("optional", "Pack", "20"),
                               ("heroic_only", "X", "30"))
         self.assertEqual([r["boss"] for r in heroic_sync.sync_route(normal, old, 59)], ["Pack", "A", "Pack", "X"])
+
+    def test_an_allowed_heroic_row_stays_where_it_is_and_the_other_rows_follow_the_normal_route(self):
+        normal = [crow(9, 1, "boss", "A", "10"), crow(9, 2, "boss", "B", "11")]
+        old = self.heroic_old(("optional", "Pack 1", "20"), ("optional", "Pack 2", "21"), ("boss", "A", "10"),
+                              ("optional", "Pack 3", "22"), ("boss", "B", "11"))
+        wild = {(59, "heroic", "optional", "*"): "heroic pack rows"}
+        new = heroic_sync.sync_route(normal, old, 59, wild)
+        self.assertEqual([r["boss"] for r in new], ["Pack 1", "Pack 2", "A", "Pack 3", "B"])
+        self.assertEqual([r["step"] for r in new], ["1", "2", "3", "4", "5"])
+        # without the permission the packs are not in the normal route and the tool stops
+        with self.assertRaises(SystemExit):
+            heroic_sync.sync_route(normal, old, 59, {})
+
+    def test_a_stand_token_of_a_listed_row_survives_the_sync(self):
+        normal = [crow(9, 1, "boss", "A", "10", note="group of 3"), crow(9, 2, "boss", "B", "11")]
+        old = self.heroic_old(("boss", "A", "10", "1", "1", "1", "group of 3; stand=4/5/6"), ("boss", "B", "11"))
+        new = heroic_sync.sync_route(normal, old, 59, stand_only={(59, "A")})
+        self.assertEqual([r["note"] for r in new], ["group of 3; stand=4/5/6", ""])
+        # a row that is not listed takes the normal note
+        new = heroic_sync.sync_route(normal, old, 59, stand_only=set())
+        self.assertEqual([r["note"] for r in new], ["group of 3", ""])
 
     def test_a_row_after_a_heroic_only_row_that_the_normal_route_lacks_stops_the_tool(self):
         old = self.heroic_old(("boss", "Gone", "99"), ("heroic_only", "Yor", ""))

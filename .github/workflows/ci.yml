@@ -21,6 +21,7 @@ jobs:
         run: |
           python3 tools/validate_routes.py
           python3 tools/check_route_sql.py
+          python3 tools/check_route_doors.py
       - name: Kernel and replay tests
         run: bash tools/run_tests.sh
 

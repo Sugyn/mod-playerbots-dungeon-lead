@@ -26,6 +26,7 @@
 class Creature;
 class Player;
 struct DungeonRoute;
+struct DungeonRouteStep;
 
 struct DungeonPack
 {
@@ -36,6 +37,9 @@ struct DungeonPack
     float x = 0.f, y = 0.f, z = 0.f;  // pull position: where the pack is expected
     float probeRadius = 0.f;          // how far from that position a creature still belongs to it
     bool bossPack = false;
+    // A kill of the row's unit is remembered for the whole instance by creature entry
+    // (EntryKillMemoryEligible): boss rows, not heroic_only ones, whose entry may spawn elsewhere too.
+    bool entryKillMemory = false;
     bool optional = false;
     // The row names a spot where the party holds the fight (DungeonRouteStep::hasStand)
     bool hasStand = false;
@@ -90,6 +94,18 @@ namespace DungeonPacks
     // the party; and the instance kill memory for `instanceId`.
     DungeonPackSighting Observe(Player* bot, DungeonPack const& pack, uint32_t instanceId,
                                 std::vector<ObjectGuid> const& locked = {});
+
+    // Whether `c` is the boss of a row of `route`: any unit of the entry of a boss row, and of a heroic_only
+    // row only the unit that spawned at the row's position (IsRouteBossUnit) - the same entry spawned
+    // elsewhere is trash.
+    bool IsRouteBossUnit(DungeonRoute const& route, Creature const* c);
+
+    // The row `c` is the boss of (IsRouteBossUnit), or null.
+    DungeonRouteStep const* RouteBossRow(DungeonRoute const& route, Creature const* c);
+
+    // Whether the unit of a heroic_only row died: one of the row's entry spawned at the row's position
+    // (or at one of its spawn spots) and was seen to die in this instance (PositionKillMemory).
+    bool HeroicRowKilled(uint32_t instanceId, DungeonRouteStep const& step);
 
     // Generic boss strategy for a live boss of `pack` (route data has no per-boss positions yet).
     DungeonBossStrategy BossStrategyFor(DungeonPack const& pack, Creature const* boss, float leashRadius);

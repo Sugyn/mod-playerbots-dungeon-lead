@@ -6,7 +6,8 @@
                                                  (base, updates, rollbacks) is in the staged
                                                  transaction form of tools/route_sql.py, and every heroic
                                                  route equals its normal route apart from the heroic_only
-                                                 rows and the allow-list of tools/route_parity.py (offline)
+                                                 rows and the allow-list of tools/route_parity.py, and every allowed
+                                                 heroic pack row stands at a spawn of data/pack_spawns.tsv (offline)
   tools/check_route_sql.py --upgrade-from REV --mysql "CMD"
                                                  also: fresh install == the base SQL of git REV
                                                  plus every sql/updates/NNNN_*.sql in name order,
@@ -158,6 +159,11 @@ def main():
         print(f"  heroic route differs from its normal route: {problem}")
     print(f"{len(route_parity.pairs(route_parity.load(CSV)))} normal/heroic pairs, {len(parity)} difference(s)")
     ok = ok and not parity
+    packs = route_parity.pack_row_problems(route_parity.load(CSV), route_parity.load_spawns())
+    for problem in packs[:20]:
+        print(f"  heroic pack row: {problem}")
+    print(f"{len(packs)} heroic pack row problem(s)")
+    ok = ok and not packs
     if "--upgrade-from" in sys.argv:
         rev = sys.argv[sys.argv.index("--upgrade-from") + 1]
         cmd = sys.argv[sys.argv.index("--mysql") + 1]

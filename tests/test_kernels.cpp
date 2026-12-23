@@ -906,25 +906,60 @@ namespace
     // ObserveCombatEvidence's off-step boss-death handling both write it).
     void TestRepeatedEntryObjectives()
     {
-        Check(EntryKillMemoryEligible(DungeonRouteNodeType::Boss), "boss steps use instance-wide kill memory");
-        Check(!EntryKillMemoryEligible(DungeonRouteNodeType::Pull),
+        Check(EntryKillMemoryEligible(DungeonRouteKind::Boss, 3653), "boss steps use instance-wide kill memory");
+        Check(!EntryKillMemoryEligible(DungeonRouteKind::Optional, 1731),
               "trash/pull steps (repeated entries like Deadmines' Craftsman 1731) must not");
-        Check(!EntryKillMemoryEligible(DungeonRouteNodeType::Travel), "path anchors (entry=1) never enter kill memory");
-        Check(!EntryKillMemoryEligible(DungeonRouteNodeType::Door), "doors are not creature kills");
-        Check(!EntryKillMemoryEligible(DungeonRouteNodeType::Interaction), "use/talk objectives are not creature kills");
-
-        // Off-step boss kill memory (a boss killed in a neighbouring fight) still works: a boss
-        // row, wherever killed, is eligible; trash rows sharing its creature entry never are.
-        Check(EntryKillMemoryEligible(ClassifyRouteStep(DungeonRouteKind::Boss, 3653)),
-              "a boss row classifies as kill-memory eligible");
-        Check(EntryKillMemoryEligible(ClassifyRouteStep(DungeonRouteKind::HeroicOnly, 500)),
-              "heroic-only boss rows classify the same as Boss");
-        Check(!EntryKillMemoryEligible(ClassifyRouteStep(DungeonRouteKind::Required, 1731)),
+        Check(!EntryKillMemoryEligible(DungeonRouteKind::Boss, kPathAnchorEntry),
+              "path anchors (entry=1) never enter kill memory, whatever kind they declare");
+        Check(!EntryKillMemoryEligible(DungeonRouteKind::Door, 500), "doors are not creature kills");
+        Check(!EntryKillMemoryEligible(DungeonRouteKind::Use, 500), "use/talk objectives are not creature kills");
+        Check(!EntryKillMemoryEligible(DungeonRouteKind::Talk, 500), "talk objectives are not creature kills");
+        Check(!EntryKillMemoryEligible(DungeonRouteKind::Required, 1731),
               "required trash (route-gating, still not a boss) stays out of entry-wide memory");
-        Check(!EntryKillMemoryEligible(ClassifyRouteStep(DungeonRouteKind::Optional, 1731)),
-              "Deadmines Craftsman 1731: six stops, same entry, none of them a boss");
-        Check(!EntryKillMemoryEligible(ClassifyRouteStep(DungeonRouteKind::Boss, kPathAnchorEntry)),
-              "a path anchor (entry=1) is Travel regardless of declared kind, so it never enters kill memory");
+
+        // A heroic_only row is a boss node, but its entry can spawn elsewhere in the instance (Utgarde Keep's
+        // Dragonflayer Strategist 23956 has seven spawns): it is not remembered by entry, only by position.
+        Check(ClassifyRouteStep(DungeonRouteKind::HeroicOnly, 23956) == DungeonRouteNodeType::Boss,
+              "a heroic_only row is still a boss node (leash, boss pull)");
+        Check(!EntryKillMemoryEligible(DungeonRouteKind::HeroicOnly, 23956),
+              "a same-entry unit dying far from a heroic_only row must not pass the row by entry");
+        Check(PositionKillMemory(DungeonRouteKind::HeroicOnly, 23956),
+              "a heroic_only row is remembered by the spawn position of the unit that died");
+        Check(!PositionKillMemory(DungeonRouteKind::Boss, 3653), "a boss row is remembered by entry, not by position");
+        Check(!PositionKillMemory(DungeonRouteKind::Optional, 1731), "trash rows are not position-remembered here");
+        Check(!PositionKillMemory(DungeonRouteKind::HeroicOnly, kPathAnchorEntry), "an anchor is no kill");
+
+        // The kill by position: the row's own unit dying passes it, the same entry dying elsewhere does not.
+        {
+            std::vector<RememberedKillPoint> kills;
+            Check(!KilledNearPoint(kills, 23956, 221.2f, 200.6f, 40.9f, 12.f), "nothing died yet: the row is not passed");
+            kills.push_back({23956, 323.3f, 253.6f, 30.8f});  // a Strategist of another group, far from the row
+            kills.push_back({23956, 331.7f, 250.9f, 30.8f});
+            Check(!KilledNearPoint(kills, 23956, 221.2f, 200.6f, 40.9f, 12.f),
+                  "same-entry units dying far from the row do not pass it");
+            kills.push_back({23960, 221.2f, 200.6f, 40.9f});  // another entry at the row's spot
+            Check(!KilledNearPoint(kills, 23956, 221.2f, 200.6f, 40.9f, 12.f), "another entry does not pass the row");
+            kills.push_back({23956, 221.2f, 200.6f, 40.9f});
+            Check(KilledNearPoint(kills, 23956, 221.2f, 200.6f, 40.9f, 12.f), "the row's own unit dying passes it");
+        }
+        {
+            // a heroic_only row whose entry is unique (the Nexus commander): its death still passes it
+            std::vector<RememberedKillPoint> kills{{26796, 424.5f, 186.0f, -34.9f}};
+            Check(KilledNearPoint(kills, 26796, 424.5f, 186.0f, -34.9f, 12.f),
+                  "a unique-entry heroic_only unit dying at its row passes the row");
+        }
+
+        // Route boss treatment: every unit of a boss row's entry, but of a heroic_only row's only the one that
+        // spawned at the row.
+        Check(IsRouteBossUnit(DungeonRouteKind::Boss, 3653, 3653, 400.f, 12.f), "a boss row names every unit of its entry");
+        Check(!IsRouteBossUnit(DungeonRouteKind::Boss, 3653, 3654, 0.f, 12.f), "another entry is not the boss");
+        Check(IsRouteBossUnit(DungeonRouteKind::HeroicOnly, 23956, 23956, 0.f, 12.f),
+              "the heroic_only row's own unit is its boss");
+        Check(!IsRouteBossUnit(DungeonRouteKind::HeroicOnly, 23956, 23956, 104.f, 12.f),
+              "a same-entry unit spawned far from a heroic_only row is not a route boss");
+        Check(!IsRouteBossUnit(DungeonRouteKind::Optional, 1731, 1731, 0.f, 12.f), "trash is never a route boss");
+        Check(!IsRouteBossUnit(DungeonRouteKind::Boss, kPathAnchorEntry, kPathAnchorEntry, 0.f, 12.f),
+              "an anchor is never a route boss");
     }
 }
 
@@ -4026,6 +4061,90 @@ namespace
         Check(!ValidationRefills(3, 3), "repeat 3: not after the third");
         Check(ValidationRefills(1, 0), "repeat 0: refill until stopped");
         Check(ValidationRefills(500, 0), "repeat 0: also after many passes");
+    }
+
+    void TestLeverChoice()
+    {
+        auto const L = [](float d, bool reach, LeverLink link, bool side = true)
+        {
+            LeverCandidate c;
+            c.distToDoor = d;
+            c.reachable = reach;
+            c.link = link;
+            c.sameSide = side;
+            return c;
+        };
+        Check(ChooseLever({}) == -1, "no lever: none");
+        // levers without a script link are judged as ever: the nearest reachable one
+        Check(ChooseLever({L(5, true, LeverLink::Unknown), L(3, true, LeverLink::Unknown)}) == 1, "unknown links: the nearest");
+        Check(ChooseLever({L(3, false, LeverLink::Unknown), L(5, true, LeverLink::Unknown)}) == 1, "unknown links: unreachable is left out");
+        Check(ChooseLever({L(3, false, LeverLink::Unknown)}) == -1, "an unknown lever that cannot be reached is no lever");
+        Check(ChooseLever({L(3, false, LeverLink::Unknown, true)}) == -1, "and its side changes nothing");
+        // a lever of the next cell's door is never taken, however it stands
+        Check(ChooseLever({L(7.4f, true, LeverLink::OtherDoor)}) == -1, "the lever of another door is not taken");
+        // the lever of this door wins although the path test refused it and the other door's lever is in reach
+        Check(ChooseLever({L(2.6f, false, LeverLink::ThisDoor), L(7.4f, true, LeverLink::OtherDoor)}) == 0,
+              "the cell door's own lever is taken though its path test failed");
+        // ... but not from the other side of the closed door
+        Check(ChooseLever({L(2.6f, false, LeverLink::ThisDoor, false), L(7.4f, true, LeverLink::OtherDoor)}) == -1,
+              "a refused linked lever behind the door is not taken from this side");
+        Check(ChooseLever({L(2.6f, false, LeverLink::ThisDoor, false)}) == -1, "nor when it is the only one");
+        Check(ChooseLever({L(2.6f, true, LeverLink::ThisDoor, false)}) == 0, "a reachable linked lever needs no side test");
+        // linked and reachable beats an unlinked one nearer to the door
+        Check(ChooseLever({L(2.0f, true, LeverLink::Unknown), L(4.0f, true, LeverLink::ThisDoor)}) == 1, "a linked lever beats a nearer unlinked one");
+        // an unlinked reachable lever is kept over a linked one the path refused: the old choice stays
+        Check(ChooseLever({L(2.0f, false, LeverLink::ThisDoor), L(4.0f, true, LeverLink::Unknown)}) == 1,
+              "the old choice stays where there is one");
+        Check(ChooseLever({L(4.0f, true, LeverLink::ThisDoor), L(2.0f, true, LeverLink::ThisDoor)}) == 1, "two linked: the nearest");
+        Check(ChooseLever({L(4.0f, false, LeverLink::ThisDoor), L(2.0f, false, LeverLink::ThisDoor)}) == 1, "two refused linked: the nearest");
+        Check(LeverLinkOf(false, false) == LeverLink::Unknown && LeverLinkOf(false, true) == LeverLink::Unknown,
+              "no links named: unknown");
+        Check(LeverLinkOf(true, true) == LeverLink::ThisDoor && LeverLinkOf(true, false) == LeverLink::OtherDoor,
+              "links named: this door or another");
+        // only a door says which door a lever opens
+        Check(LinkTargetIsDoor(0), "a door (type 0) is a link");
+        Check(!LinkTargetIsDoor(1) && !LinkTargetIsDoor(3) && !LinkTargetIsDoor(5), "a button, a chest, a decoration is not");
+
+        // the side of the door, from the data of the levers of the five-man maps (door spawn, orientation, lever)
+        struct Pair { char const* name; float dx, dy, o, lx, ly; };
+        Pair const pairs[] = {
+            {"sfk 18900", -251.24f, 2116.38f, -0.3752f, -252.70f, 2114.22f},
+            {"sfk 18901", -247.76f, 2125.23f, -0.3752f, -249.22f, 2123.10f},
+            {"sfk 101811", -244.14f, 2134.41f, -0.3752f, -245.60f, 2132.32f},
+            {"sfk 18899", -118.11f, 2161.86f, 2.7664f, -113.46f, 2165.08f},
+            {"dm 101831", -191.41f, -457.45f, 1.693f, -188.14f, -460.31f},
+            {"dm 101832", -290.29f, -536.96f, 1.5533f, -287.28f, -539.88f},
+            {"dm 101833", -100.50f, -668.77f, 1.8151f, -96.93f, -670.60f},
+            {"dm 101834", -168.51f, -579.86f, 3.1241f, -165.40f, -576.92f},
+            {"sm 104589", 1069.95f, 1399.14f, 3.1416f, 1073.91f, 1405.92f},
+            {"sm 97701", 1167.79f, 1347.26f, -1.5708f, 1169.03f, 1345.63f},
+            {"sm 101855", 1933.69f, -431.65f, 3.1416f, 1939.48f, -428.00f},
+        };
+        // the lever of every door lies clearly on one side of the door's plane (more than the margin)
+        for (Pair const& p : pairs)
+            Check(std::fabs(DoorSide(p.dx, p.dy, p.o, p.lx, p.ly)) > kDoorPlaneMargin, p.name);
+        // the levers of the three cells are on the same, negative side; a leader of the wrong-lever runs
+        // (x -259..-256, y 2121..2124) stands on it, a leader inside the cell does not
+        float const sfkLever = DoorSide(-247.757f, 2125.23f, -0.375245f, -249.22f, 2123.1f);
+        Check(sfkLever < 0.f && sfkLever > -1.f, "cell door lever: just on the corridor side");
+        float const a = DoorSide(-247.757f, 2125.23f, -0.375245f, -259.3f, 2121.4f);
+        float const b = DoorSide(-247.757f, 2125.23f, -0.375245f, -255.9f, 2124.4f);
+        float const c = DoorSide(-247.757f, 2125.23f, -0.375245f, -258.7f, 2121.1f);
+        Check(SameSideOfDoor(a, sfkLever) && SameSideOfDoor(b, sfkLever) && SameSideOfDoor(c, sfkLever),
+              "the wrong-lever runs: the leader is on the lever's side of door 33219");
+        float const inside = DoorSide(-247.757f, 2125.23f, -0.375245f, -243.7f, 2125.3f);
+        Check(inside > 0.f && !SameSideOfDoor(inside, sfkLever), "a leader inside the cell is not on the lever's side");
+        // a lever in the plane of the door counts for both sides, and so does a leader standing in it
+        Check(SameSideOfDoor(5.f, 0.2f) && SameSideOfDoor(-5.f, -0.2f) && SameSideOfDoor(0.1f, -4.f),
+              "in the plane: either side");
+        Check(!SameSideOfDoor(5.f, -0.4f) && !SameSideOfDoor(-5.f, 0.4f), "just outside the margin: its own side");
+        // the same sign test on the other doors, with the leader on the lever's side
+        for (Pair const& p : pairs)
+        {
+            float const lever = DoorSide(p.dx, p.dy, p.o, p.lx, p.ly);
+            float const mirror = lever > 0.f ? -6.f : 6.f;
+            Check(SameSideOfDoor(lever * 3.f, lever) && !SameSideOfDoor(mirror, lever), p.name);
+        }
     }
 
     void TestPartyTeam()
@@ -7478,6 +7597,36 @@ void TestSkipAfterWipe()
           "a path anchor is no fight");
 }
 
+    void TestNearZone()
+    {
+        NearNote n = ParseNearNote("path bridge; near=233/-464/81/70");
+        Check(n.kind == NearNoteKind::Zone && n.x == 233.0f && n.y == -464.0f && n.z == 81.0f && n.r == 70.0f,
+              "near=233/-464/81/70 -> the zone");
+        n = ParseNearNote("near=-213.25/-375.5/50.5/60.5 more");
+        Check(n.kind == NearNoteKind::Zone && n.x == -213.25f && n.y == -375.5f && n.r == 60.5f, "decimals and signs");
+        n = ParseNearNote("(near=1/2/3/5), x");
+        Check(n.kind == NearNoteKind::Zone && n.r == 5.0f, "the token ends at ')' and 5 is the smallest radius");
+        n = ParseNearNote("near=1/2/3/300;");
+        Check(n.kind == NearNoteKind::Zone && n.r == 300.0f, "the token ends at ';' and 300 is the largest radius");
+        Check(ParseNearNote("").kind == NearNoteKind::None, "empty note -> none");
+        Check(ParseNearNote("nearby=1/2/3/4").kind == NearNoteKind::None, "a word ending in near= is no token");
+        Check(ParseNearNote("linear=1/2/3/40").kind == NearNoteKind::None, "a longer word is no token");
+        Check(ParseNearNote("near=1/2/3").kind == NearNoteKind::Malformed, "three numbers -> malformed");
+        Check(ParseNearNote("near=1/2/3/").kind == NearNoteKind::Malformed, "an empty radius -> malformed");
+        Check(ParseNearNote("near=1/2/3/4/5").kind == NearNoteKind::Malformed, "five numbers -> malformed");
+        Check(ParseNearNote("near=1,2,3,4").kind == NearNoteKind::Malformed, "commas -> malformed");
+        Check(ParseNearNote("near=1/2/3/4.9").kind == NearNoteKind::Malformed, "a radius below 5 -> malformed");
+        Check(ParseNearNote("near=1/2/3/301").kind == NearNoteKind::Malformed, "a radius above 300 -> malformed");
+        Check(ParseNearNote("near=1/2/3/40x").kind == NearNoteKind::Malformed, "a trailing letter -> malformed");
+
+        // a row without a zone is always walked; one with a zone from inside it or once begun
+        Check(AnchorNeeded(false, 9999.0f, 0.0f, false), "no zone: needed");
+        Check(AnchorNeeded(true, 69.9f, 70.0f, false), "inside the zone: needed");
+        Check(AnchorNeeded(true, 70.0f, 70.0f, false), "on the zone's edge: needed");
+        Check(!AnchorNeeded(true, 70.1f, 70.0f, false), "outside the zone: passed");
+        Check(AnchorNeeded(true, 400.0f, 70.0f, true), "the walk has begun: needed wherever the leader is");
+    }
+
     void TestStandSpot()
     {
         // the token: three numbers with slashes, anywhere in the note
@@ -7769,6 +7918,150 @@ void TestSkipAfterWipe()
 
 namespace
 {
+    void TestTeamRows()
+    {
+        // The Nexus, heroic: the Commander is Stoutbeard for a Horde party and Kolurg for an Alliance one
+        TeamNoteKind const stoutbeard = ParseTeamNote("heroic only; stand=404/173.8/-34.9; team=horde");
+        TeamNoteKind const kolurg = ParseTeamNote("team=alliance; stand=404/173.8/-34.9");
+        Check(stoutbeard == TeamNoteKind::Horde && kolurg == TeamNoteKind::Alliance, "team= names the faction, anywhere in the note");
+        Check(!RowAbsentForTeam(stoutbeard, false) && RowAbsentForTeam(stoutbeard, true),
+              "the Horde row is passed by an Alliance party only");
+        Check(RowAbsentForTeam(kolurg, false) && !RowAbsentForTeam(kolurg, true), "the Alliance row is passed by a Horde party only");
+        Check(!RowAbsentForTeam(TeamNoteKind::None, true) && !RowAbsentForTeam(TeamNoteKind::None, false),
+              "a row without the token is passed by no party");
+        Check(!RowAbsentForTeam(TeamNoteKind::Malformed, true) && !RowAbsentForTeam(TeamNoteKind::Malformed, false),
+              "a malformed token passes nothing");
+        Check(ParseTeamNote("(team=horde), x") == TeamNoteKind::Horde, "the token ends at ')'");
+        Check(ParseTeamNote("team=alliance, x") == TeamNoteKind::Alliance, "the token ends at a comma");
+        Check(ParseTeamNote("") == TeamNoteKind::None && ParseTeamNote("an Alliance party") == TeamNoteKind::None, "no token -> none");
+        Check(ParseTeamNote("steam=horde") == TeamNoteKind::None, "a word ending in team= is no token");
+        for (char const* bad : {"team=", "team=Horde", "team=hordes", "team=horde1", "team=both", "team=alliance_"})
+            Check(ParseTeamNote(bad) == TeamNoteKind::Malformed, "another value -> malformed");
+        Check(ParseTeamNote("steam=x; team=horde") == TeamNoteKind::Horde, "a later real token is found past a lookalike");
+
+        // a pack's lock to creatures that are gone (their group was respawned as new objects)
+        Check(PackLockStale(3, 0, false, kPackLockGoneMs), "locked to three creatures, none in the world for the wait, no fight: stale");
+        Check(!PackLockStale(3, 0, false, kPackLockGoneMs - 1), "gone for less than the wait (the respawn gap): not stale yet");
+        Check(!PackLockStale(3, 0, false, 0), "the first tick of the gap: not stale");
+        Check(!PackLockStale(3, 1, false, kPackLockGoneMs), "one of them is still in the world (a corpse counts): not stale");
+        Check(!PackLockStale(3, 0, true, kPackLockGoneMs), "a fight is under way: the lock stays");
+        Check(!PackLockStale(0, 0, false, kPackLockGoneMs), "no lock, nothing to let go");
+        {
+            // the gap clock: a respawn that comes back inside the wait never releases the lock
+            GapClock c;
+            Check(ObserveGapClock(c, 1000) == 0 && ObserveGapClock(c, 4000) == 3000, "the gone clock runs across ticks");
+            Check(!PackLockStale(3, 0, false, ObserveGapClock(c, 4000 + 4000)), "7 s of gap: the lock stays");
+            c = GapClock();  // a locked creature (or a fight) came back: the clock starts over
+            Check(ObserveGapClock(c, 20000) == 0, "after a reset the wait starts over");
+        }
+    }
+
+    void TestBringSpot()
+    {
+        // a pack that stands awake with its aggro reaching the spot and a line of sight to it
+        BringSpotUnit awake;
+        awake.alive = true;
+        awake.hostile = true;
+        awake.lineOfSight = true;
+        awake.dist = 18.0f;
+        awake.attackDist = 20.0f;
+        Check(BringSpotDanger(awake), "awake, aggro reaches the spot, line of sight: a danger");
+        BringSpotUnit u = awake;
+        u.attackDist = 17.0f;
+        Check(!BringSpotDanger(u), "its aggro distance does not reach the spot: no danger, however near");
+        u = awake;
+        u.dist = 25.0f;
+        u.attackDist = 20.0f;
+        Check(!BringSpotDanger(u), "a pack 25 yd off whose aggro stops at 20: no danger");
+        u = awake;
+        u.lineOfSight = false;
+        Check(!BringSpotDanger(u), "no line of sight to the spot: no danger");
+        u = awake;
+        u.asleep = true;
+        u.lineOfSight = false;
+        Check(!BringSpotDanger(u), "asleep at 18 yd: no danger");
+        u.dist = kBringSpotSleepYd;
+        Check(BringSpotDanger(u), "asleep right next to the spot: a danger");
+        u = awake;
+        u.fightsParty = true;
+        Check(!BringSpotDanger(u), "an enemy that fights the party is the normal case: the member is wanted there");
+        u = awake;
+        u.alive = false;
+        Check(!BringSpotDanger(u), "a corpse is no danger");
+        u = awake;
+        u.hostile = false;
+        Check(!BringSpotDanger(u), "a pet, a critter or a unit the member cannot attack is no danger");
+        u = awake;
+        u.heightDiff = kEnemyFloorYd + 1.0f;
+        Check(!BringSpotDanger(u), "on another floor: it does not aggro");
+        u = awake;
+        u.attackDist = 60.0f;
+        u.dist = kBringSpotScanYd + 1.0f;
+        Check(!BringSpotDanger(u), "beyond the widest distance looked at");
+
+        BringSpotUnit fight;
+        fight.alive = true;
+        fight.hostile = true;
+        fight.inCombat = true;
+        fight.dist = 28.0f;
+        Check(BringSpotDanger(fight), "in a fight (with something else) within 30 yd of the spot: a danger, aggro or not");
+        fight.dist = kBringSpotCombatYd + 1.0f;
+        Check(!BringSpotDanger(fight), "in a fight farther than that: no danger");
+        fight.dist = 10.0f;
+        fight.fightsParty = true;
+        Check(!BringSpotDanger(fight), "in a fight with the party: the normal case");
+
+        Check(DecideBringSpot(false, 0, 0, 60000) == BringSpotVerdict::Bring, "no enemy near: bring at once");
+        Check(DecideBringSpot(false, 2, 0, 60000) == BringSpotVerdict::Hold, "an awake group by the spot: hold");
+        Check(DecideBringSpot(false, 2, kBringSpotWaitMaxMs - 1, 60000) == BringSpotVerdict::Hold, "held almost the limit: still hold");
+        Check(DecideBringSpot(false, 2, kBringSpotWaitMaxMs, 60000) == BringSpotVerdict::Bring, "held the limit: bring as before");
+        Check(DecideBringSpot(true, 2, 0, 60000) == BringSpotVerdict::Bring, "the party fights: bring, the member is wanted");
+
+        GapClock h;
+        Check(ObserveGapClock(h, 1000) == 0, "the first tick of a wait: 0 ms");
+        Check(ObserveGapClock(h, 3000) == 2000 && ObserveGapClock(h, 7000) == 6000, "the clock runs across ticks");
+        Check(ObserveGapClock(h, 7000 + kGapClockMs + 1) == 0, "a gap ends the wait: a new one starts at 0");
+        GapClock fresh;
+        Check(ObserveGapClock(fresh, 0) == 0 && ObserveGapClock(fresh, 4000) > 0, "a clock reading of 0 is no wait mark");
+
+        Check(AbortWaitsForEscalation(true, false), "an abort before any escalation: the escalation is tried once first");
+        Check(!AbortWaitsForEscalation(true, true), "an abort while the step is Escalate (a hold keeps it): the abort stands");
+        Check(!AbortWaitsForEscalation(false, false), "no abort decided: nothing to turn");
+
+        // the abort and the hold: the hold uses only the time before the abort
+        RecoveryPolicy pol;  // 60 s act, 60 s escalate, episode cap 240 s
+        Check(MsBeforeAbort(false, 0, 0, pol) == 120000, "a fresh recovery: the whole reason window is left");
+        Check(MsBeforeAbort(false, 100000, 100000, pol) == 20000, "100 s into the reason: 20 s left");
+        Check(MsBeforeAbort(false, 10000, 235000, pol) == 5000, "the episode cap is nearer than the reason window");
+        Check(MsBeforeAbort(false, 130000, 130000, pol) == 0, "past the window: nothing left");
+        Check(MsBeforeAbort(true, 0, 0, pol) == 0, "an abort that is due: nothing left, whatever the clocks say");
+        Check(DecideBringSpot(false, 2, 0, 20000) == BringSpotVerdict::Hold, "20 s before the abort: the hold may run");
+        Check(DecideBringSpot(false, 2, 0, kBringAbortMarginMs + 1) == BringSpotVerdict::Hold, "just outside the margin: hold");
+        Check(DecideBringSpot(false, 2, 0, kBringAbortMarginMs) == BringSpotVerdict::Bring, "at the margin: bring before the abort");
+        {
+            // the clock ran on through a fight: the abort is decided with the escalation never tried (step Act)
+            bool const turned = AbortWaitsForEscalation(true, false);
+            Check(turned, "the abort is turned into the escalation");
+            Check(DecideBringSpot(false, 3, 0, MsBeforeAbort(turned, 130000, 130000, pol)) == BringSpotVerdict::Bring,
+                  "an abort turned into the escalation with an enemy at the spot: bring at once, the hold does not stand in the way");
+            // the hold ran to the end of the window with the step kept at Escalate: the abort stands, and the bring
+            // came before it (the margin before the end)
+            bool const kept = AbortWaitsForEscalation(true, true);
+            Check(!kept, "the step is Escalate already: the abort stands");
+            Check(DecideBringSpot(false, 3, 20000, MsBeforeAbort(kept, 115000, 115000, pol)) == BringSpotVerdict::Bring,
+                  "5 s before the end of the window a hold has brought the member already");
+        }
+
+        // the hold keeps the escalation step: it asks again on every tick of an open hold, and not otherwise
+        GapClock hold;
+        Check(!GapClockOpen(hold, 5000), "no hold: not open");
+        Check(!EscalationTicks(false, GapClockOpen(hold, 5000)), "a step already escalated, no hold: nothing to do");
+        Check(EscalationTicks(true, false), "the tick the recovery enters the step: runs");
+        ObserveGapClock(hold, 5000);
+        Check(EscalationTicks(false, GapClockOpen(hold, 7000)), "an open hold asks again without a new step");
+        Check(!EscalationTicks(false, GapClockOpen(hold, 5000 + kGapClockMs + 1)), "a hold that was not asked for a while is closed");
+    }
+
     void TestKillFirst()
     {
         // the token: entries separated by slashes, anywhere in the note
@@ -8157,6 +8450,7 @@ int main()
     TestPickupEvidence();
     TestTalkTargetGone();
     TestValidationRefill();
+    TestLeverChoice();
     TestSpawnSpots();
     TestRouteWaypointFallback();
     TestSessionHygiene();
@@ -8176,8 +8470,11 @@ int main()
     TestSkipAfterWipe();
     TestExtraPack();
     TestBossState();
+    TestNearZone();
     TestStandSpot();
     TestKillFirst();
+    TestTeamRows();
+    TestBringSpot();
     TestWalkStuckWatch();
     TestAvoidAoeStrategy();
     std::printf("%d checks, %d failures\n", g_checks, g_failures);

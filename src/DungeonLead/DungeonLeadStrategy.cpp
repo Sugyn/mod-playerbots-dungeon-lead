@@ -150,6 +150,9 @@ float DungeonLeadMultiplier::GetValue(Action* action)
 {
     if (!action)
         return 1.0f;
+    // in the air on the authored jump: no action at all (eating or using an item would stop the flight)
+    if (DungeonLead::InJumpFlight(botAI->GetBot()))
+        return 0.0f;
 
     std::string const name = action->getName();
 
@@ -211,6 +214,9 @@ float DungeonLeadMultiplier::GetValue(Action* action)
             return 1.0f;
         DungeonLeadState const& st = sDungeonRouteMgr.State(bot->GetGUID());
         Player* master = botAI->GetMaster();
+        // the party goes down the authored jump, or the leader and its master are on different sides of the drop:
+        // the leader's follow would be a straight line through the air (DungeonLead::UpdateJumpHolds)
+        bool const jumpHold = DungeonLead::RunBackGateFor(bot).jumpHold;
         bool const holding =
             master && master != bot && !master->IsAlive() && DungeonLead::PlayerHoldNow(st, DungeonPartyState::Evaluate(botAI));
         return DungeonLeadKernel::HoldBlocksFollow(holding, bot->IsInCombat()) ? 0.0f : 1.0f;
@@ -240,6 +246,8 @@ float DungeonLeadRunBackMultiplier::GetValue(Action* action)
 {
     if (!action)
         return 1.0f;
+    if (DungeonLead::InJumpFlight(botAI->GetBot()))  // as the leader's multiplier: nothing is done in the air
+        return 0.0f;
     std::string const name = action->getName();
     // The tank opens a boss fight: a damage dealer or healer does not attack the boss row's unit before
     // the leader has engaged it (DungeonPullController::BossOpenHolds)
@@ -259,6 +267,8 @@ float DungeonLeadRunBackMultiplier::GetValue(Action* action)
     DungeonLead::RunBackGate const gate = DungeonLead::RunBackGateFor(botAI->GetBot());
     if (!gate.inSession)
         return 1.0f;
+    if (follow && gate.jumpHold)  // the party goes down a jump one after another: nobody walks after anybody
+        return 0.0f;
     if (follow)  // the walk order moves it now - unless it found no navmesh path (follow may still)
         return DungeonLeadKernel::FollowWaits(gate.phase, gate.onInstanceMap, gate.walkHasPath) ? 0.0f : 1.0f;
     // The session releases the bot itself, once nobody can resurrect it in place.
