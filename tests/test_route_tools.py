@@ -290,7 +290,6 @@ class HeroicParity(unittest.TestCase):
             for r in packs:
                 self.assertTrue(route_parity.is_allowed(allowed, heroic, "heroic", r, by_id[normal]), r)
                 self.assertTrue(r["entry"] and r["x"] and r["y"] and r["z"], r)
-                self.assertNotRegex(r["note"], r"first=")  # an optional row may name a stand spot, not a kill order
             # the rest of the heroic route is the normal one, the path bridges of the normal route included
             self.assertEqual([r["boss"] for r in by_id[heroic] if r["kind"] != "optional" or r["boss"] in shared],
                              [r["boss"] for r in by_id[normal]])

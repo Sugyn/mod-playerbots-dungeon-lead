@@ -23,8 +23,8 @@ Checks:
     anchor row (entry 1) only, is three numbers, in the world, at least 100 yd below the row and within 30 yd of it
     sideways, and appears once
   - a `first=<entry>[/<entry>...]` note token (creatures the party kills before the row's own unit,
-    DungeonLeadKernel::ParseFirstNote) is on a boss, required or event row only, is one to eight creature
-    entries separated by slashes, and appears once
+    DungeonLeadKernel::ParseFirstNote) is on a boss, required, optional (not a path anchor) or event row
+    only, is one to eight creature entries separated by slashes, and appears once
   - a `team=alliance` / `team=horde` note token (a row for one faction's party only, DungeonLeadKernel::ParseTeamNote)
     is on a row with a creature or object entry (not a path anchor), has one of those two values and appears once
   - flags rows whose source is "script" (creature template exists but isn't spawned on that map -
@@ -393,14 +393,14 @@ def check_drop_landings(rows):
 
 # A row's `first=<entry>[/<entry>...]` note token names creatures the party kills before the row's own unit
 # (DungeonLeadKernel::ParseFirstNote).
-FIRST_KINDS = {"boss", "required", "event"}
+FIRST_KINDS = {"boss", "required", "optional", "event"}
 FIRST_TOKEN = re.compile(r"(?<![A-Za-z0-9_])first=([^\s;,)]*)")
 FIRST_FULL = re.compile(r"[0-9]{1,10}(?:/[0-9]{1,10})*")
 FIRST_MAX_ENTRIES = 8  # kFirstMaxEntries
 
 
 def check_first_entries(rows):
-    """`first=` is for boss, required and event rows; it is one to eight creature entries (positive numbers
+    """`first=` is for boss, required, optional (not path anchors) and event rows; it is one to eight creature entries (positive numbers
     below 2^32), separated by slashes, listed once, and appears once in the note. Returns (errors,
     warnings); there are no warnings."""
     errors = []
@@ -409,8 +409,8 @@ def check_first_entries(rows):
         if not tokens:
             continue
         loc = f"line {i} (lfg_id={r['lfg_id']} step={r['step']} '{r['boss']}')"
-        if r["kind"] not in FIRST_KINDS:
-            errors.append(f"{loc}: first= is for boss, required and event rows, this row is '{r['kind']}'")
+        if r["kind"] not in FIRST_KINDS or (r["kind"] == "optional" and r["entry"].strip() in ("", "0", PATH_ANCHOR_ENTRY)):
+            errors.append(f"{loc}: first= is for boss, required, optional and event rows with a creature, this row is '{r['kind']}'")
             continue
         if len(tokens) > 1:
             errors.append(f"{loc}: first= appears {len(tokens)} times, a row has one list")

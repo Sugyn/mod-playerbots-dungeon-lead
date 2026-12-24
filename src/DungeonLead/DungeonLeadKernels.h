@@ -9375,8 +9375,8 @@ namespace DungeonLeadKernel
     // names to kill first, boss, elite caster, caster, elite, normal; ties by distance to the
     // anchor, then id. A mob running for help and an enemy totem go before all of them.
 
-    // A boss, required or event row whose note carries `first=<entry>[/<entry>...]` (slashes, since
-    // notes live in CSV) names creatures the party kills before the row's own unit, because they
+    // A boss, required, optional (not a path anchor) or event row whose note carries `first=<entry>[/<entry>...]`
+    // (slashes, since notes live in CSV) names creatures the party kills before the row's own unit, because they
     // keep adding to the fight for as long as they live (a rift that spawns a creature every ten
     // seconds while the boss is held in his place). While one of them is alive and in the fight it
     // ranks above the boss in the target plan and a kept primary does not hold its slot against it.

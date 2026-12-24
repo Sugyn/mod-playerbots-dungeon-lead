@@ -973,7 +973,7 @@ back; the tick the lock is let go never settles the pack by the kill memory.
 
 ### Kill-first units
 
-A boss, required or event row can name creatures the party kills before the row's own unit with
+A boss, required, optional (not a path anchor) or event row can name creatures the party kills before the row's own unit with
 `first=<entry>[/<entry>...]` in its note (slashes, since notes live in CSV; up to eight entries;
 `tools/validate_routes.py` accepts the token on those kinds only, once per row, with entries that are
 numbers). For a creature that keeps adding to the fight for as long as it lives - The Nexus's Chaotic

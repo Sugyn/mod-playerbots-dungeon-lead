@@ -427,8 +427,8 @@ class DropLandingTest(unittest.TestCase):
 
 
 class KillFirstTest(unittest.TestCase):
-    """`first=<entry>[/<entry>...]` names creatures the party kills before a boss, required or event
-    row's own unit (DungeonLeadKernel::ParseFirstNote)."""
+    """`first=<entry>[/<entry>...]` names creatures the party kills before a boss, required, optional
+    or event row's own unit (DungeonLeadKernel::ParseFirstNote)."""
 
     @staticmethod
     def with_note(kind, note):
@@ -438,16 +438,27 @@ class KillFirstTest(unittest.TestCase):
         _, errors, _, _, _ = run_validate([self.with_note(kind, note)])
         return [e for e in errors if "first" in e]
 
-    def test_boss_required_and_event_rows_take_the_token(self):
-        for kind in ("boss", "required", "event"):
+    def test_rows_with_a_fight_take_the_token(self):
+        for kind in ("boss", "required", "optional", "event"):
             self.assertEqual(self.check(kind, "rifts; first=26918"), [], kind)
             self.assertEqual(self.check(kind, "first=26918/5/4294967295; encounter=-"), [], kind)
 
     def test_other_kinds_error(self):
-        for kind in ("optional", "door", "use", "talk", "skip", "heroic_only"):
+        for kind in ("door", "use", "talk", "skip", "heroic_only"):
             errors = self.check(kind, "first=26918")
             self.assertEqual(len(errors), 1, (kind, errors))
-            self.assertIn("first= is for boss, required and event rows", errors[0])
+            self.assertIn("first= is for boss, required, optional and event rows", errors[0])
+
+    def test_optional_row_without_a_creature_error(self):
+        for entry in ("", "0"):
+            row = f"1,Test Dungeon,1,0,0,-,1,optional,Somebody,{entry},652.6,-273.5,-9.0,spawn,first=26918\n"
+            errors = [e for e in run_validate([row])[1] if "first=" in e]
+            self.assertEqual(len(errors), 1, (entry, errors))
+
+    def test_path_anchor_error(self):
+        row = "1,Test Dungeon,1,0,0,-,1,optional,Test path 1,1,652.6,-273.5,-9.0,spawn,path anchor; first=26918\n"
+        errors = [e for e in run_validate([row])[1] if "first=" in e]
+        self.assertEqual(len(errors), 1, errors)
 
     def test_malformed_token_errors(self):
         for token in ("first=", "first=/5", "first=5/", "first=5//6", "first=a", "first=-5", "first=5x", "first=1.5",

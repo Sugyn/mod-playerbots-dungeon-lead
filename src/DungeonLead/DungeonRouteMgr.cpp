@@ -62,13 +62,12 @@ void DungeonRouteMgr::Load()
             step.z = f[10].Get<float>();
             step.note = f[11].Get<std::string>();
 
-            // `stand=` is for boss, required, optional (not path anchors), event and heroic_only rows, `first=` for boss,
-            // required and event rows (tools/validate_routes.py
-            // rejects them elsewhere); a malformed token is no spot (DungeonLeadKernel::ParseStandNote)
+            // `stand=` is for boss, required, optional (not path anchors), event and heroic_only rows, `first=` for the same
+            // without heroic_only (tools/validate_routes.py rejects them elsewhere); a malformed token is no spot (DungeonLeadKernel::ParseStandNote)
             bool const fightRow = step.kind == DungeonRouteKind::Boss || step.kind == DungeonRouteKind::Required ||
-                                  step.kind == DungeonRouteKind::Event;
-            if (fightRow || step.kind == DungeonRouteKind::HeroicOnly ||
-                (step.kind == DungeonRouteKind::Optional && step.entry > kPathAnchorEntry))
+                                  step.kind == DungeonRouteKind::Event ||
+                                  (step.kind == DungeonRouteKind::Optional && step.entry > kPathAnchorEntry);
+            if (fightRow || step.kind == DungeonRouteKind::HeroicOnly)
             {
                 DungeonLeadKernel::StandNote const stand = DungeonLeadKernel::ParseStandNote(step.note);
                 if (stand.kind == DungeonLeadKernel::StandNoteKind::Spot)
