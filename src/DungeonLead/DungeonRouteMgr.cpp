@@ -82,6 +82,13 @@ void DungeonRouteMgr::Load()
                     LOG_ERROR("playerbots", "DungeonRouteMgr: malformed stand= in the note of lfg_id={} step={} '{}' - "
                               "ignored", lfgId, step.step, step.boss);
             }
+            // `fight=spot` goes with a stand spot; anything else is no token
+            DungeonLeadKernel::FightNoteKind const fight = DungeonLeadKernel::ParseFightNote(step.note);
+            step.fightAtSpot = step.hasStand && fight == DungeonLeadKernel::FightNoteKind::Spot;
+            anyFightAtSpot = anyFightAtSpot || step.fightAtSpot;
+            if (fight != DungeonLeadKernel::FightNoteKind::None && !step.fightAtSpot)
+                LOG_ERROR("playerbots", "DungeonRouteMgr: unusable fight= in the note of lfg_id={} step={} '{}' - "
+                          "ignored", lfgId, step.step, step.boss);
             // `team=` is for rows with a creature or an object of one faction only; any other value is no token
             step.team = DungeonLeadKernel::ParseTeamNote(step.note);
             if (step.team == DungeonLeadKernel::TeamNoteKind::Malformed)
@@ -313,6 +320,12 @@ uint32 DungeonRouteMgr::RouteRows()
     EnsureLoaded();
     std::lock_guard<std::mutex> lock(mtx);
     return routeRows;
+}
+
+bool DungeonRouteMgr::AnyFightAtSpot()
+{
+    EnsureLoaded();
+    return anyFightAtSpot;
 }
 
 DungeonRoute const* DungeonRouteMgr::GetByLfgId(uint32 lfgId)

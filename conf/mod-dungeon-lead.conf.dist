@@ -504,7 +504,8 @@ AiPlayerbot.DungeonLead.PullStand = 2
 #                      this it stays with the party while its target is more than 12 yards from the leading
 #                      tank and an idle enemy would notice a member at the target's place; at most 15 seconds
 #                      in a fight. The kill order then also puts an enemy that stands still at such a place
-#                      after those that have come to the tank.
+#                      after those that have come to the tank. A route row with `fight=spot` turns this on for
+#                      its own fight whatever the setting, for up to 60 seconds.
 #                      0 = never, 1 = heroic dungeons, 2 = every dungeon. Read at server start.
 #        Range:       0-2
 #        Default:     0
@@ -516,7 +517,9 @@ AiPlayerbot.DungeonLead.MeleeStand = 0
 #                      archer beside the next group, and brings that group into the fight. With this it does
 #                      not walk to an enemy that stands still where an idle enemy would notice the tank, as
 #                      long as a ranged damage dealer can hit that enemy; at most 20 seconds for one enemy.
-#                      It still goes to one that attacks another member, and to a boss.
+#                      It still goes to one that attacks another member, and to a boss. A route row with
+#                      `fight=spot` turns this on for its own fight whatever the setting, for up to 60 seconds,
+#                      and there an archer or caster that shoots at another member is left alone too.
 #                      0 = never, 1 = heroic dungeons, 2 = every dungeon. Read at server start.
 #        Range:       0-2
 #        Default:     0

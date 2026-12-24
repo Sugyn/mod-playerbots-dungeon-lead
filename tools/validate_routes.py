@@ -27,6 +27,8 @@ Checks:
     entries separated by slashes, and appears once
   - a `team=alliance` / `team=horde` note token (a row for one faction's party only, DungeonLeadKernel::ParseTeamNote)
     is on a row with a creature or object entry (not a path anchor), has one of those two values and appears once
+  - a `fight=spot` note token (the tank and the melee stay at the stand spot, DungeonLeadKernel::ParseFightNote) is on a
+    row with a `stand=` token, has that value and appears once
   - flags rows whose source is "script" (creature template exists but isn't spawned on that map -
     resolve_routes.py's own ambiguity marker) as a warning, not an error
 
@@ -238,6 +240,7 @@ def validate(data_dir=DATA):
     errors.extend(first_errors)
     warnings.extend(first_warnings)
     errors.extend(check_team_rows(rows))
+    errors.extend(check_fight_rows(rows))
 
     for lfg_id, steps in steps_by_lfg.items():
         expected = set(range(1, len(steps) + 1))
@@ -450,6 +453,29 @@ def check_team_rows(rows):
             errors.append(f"{loc}: team= appears {len(tokens)} times, a row is for one faction")
         elif tokens[0] not in TEAM_VALUES:
             errors.append(f"{loc}: team={tokens[0]!r} is not 'alliance' or 'horde'")
+    return errors
+
+
+# A row's `fight=spot` note token keeps the tank and the melee damage dealers at the row's stand spot
+# (DungeonLeadKernel::ParseFightNote).
+FIGHT_TOKEN = re.compile(r"(?<![A-Za-z0-9_])fight=([^\s;,)]*)")
+
+
+def check_fight_rows(rows):
+    """`fight=` goes with a `stand=` token, takes the value `spot` and appears once in the note. Returns the errors."""
+    errors = []
+    for i, r in enumerate(rows, start=2):
+        note = r.get("note") or ""
+        tokens = FIGHT_TOKEN.findall(note)
+        if not tokens:
+            continue
+        loc = f"line {i} (lfg_id={r['lfg_id']} step={r['step']} '{r['boss']}')"
+        if len(tokens) > 1:
+            errors.append(f"{loc}: fight= appears {len(tokens)} times")
+        elif tokens[0] != "spot":
+            errors.append(f"{loc}: fight={tokens[0]!r} is not 'spot'")
+        elif not STAND_TOKEN.search(note):
+            errors.append(f"{loc}: fight=spot needs a stand= spot on the same row")
     return errors
 
 

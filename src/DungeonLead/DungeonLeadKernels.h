@@ -4352,6 +4352,40 @@ namespace DungeonLeadKernel
     }
 
     // ---------------------------------------------------------------------------------------
+    // The whole fight at the stand spot: `fight=spot`
+    // ---------------------------------------------------------------------------------------
+    //
+    // A stand spot decides where a pull is made. Archers and casters stay where they stand, though, and the tank and the
+    // melee damage dealers run to them: into the camp the spot keeps the party out of. A row with `stand=` whose note
+    // also carries `fight=spot` keeps them back for that row, whatever the settings TankStand and MeleeStand say: neither
+    // goes to a unit that stands where an idle enemy would notice them, within the limits of those two rules.
+    // Any other value, or a token that does not end the way tokens do, is no token.
+    enum class FightNoteKind : uint8_t
+    {
+        None,       // no fight= token
+        Spot,
+        Malformed,  // a fight= token with another value: ignored
+    };
+
+    inline FightNoteKind ParseFightNote(std::string_view note)
+    {
+        std::string_view const key = "fight=";
+        auto const word = [](char c) { return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_'; };
+        for (size_t i = note.find(key); i != std::string_view::npos; i = note.find(key, i + 1))
+        {
+            if (i != 0 && word(note[i - 1]))
+                continue;
+            size_t j = i + key.size();
+            size_t const start = j;
+            while (j < note.size() && note[j] >= 'a' && note[j] <= 'z')
+                ++j;
+            bool const ended = j >= note.size() || note[j] == ' ' || note[j] == ';' || note[j] == ',' || note[j] == ')';
+            return ended && note.substr(start, j - start) == "spot" ? FightNoteKind::Spot : FightNoteKind::Malformed;
+        }
+        return FightNoteKind::None;
+    }
+
+    // ---------------------------------------------------------------------------------------
     // A row for one faction: `team=alliance` / `team=horde`
     // ---------------------------------------------------------------------------------------
     //
@@ -4978,7 +5012,11 @@ namespace DungeonLeadKernel
     // there opens the next pack in the middle of this fight. The tank stays where it is while a ranged damage dealer is up to
     // kill the unit, kTankStandMaxMs for one unit at most. It goes to one that beats another member, and to a boss.
     constexpr float kTankStandReachYd = 8.0f;
+    constexpr float kPullStandAwayYd = 15.0f;       // a unit this far from the tank that hits a member shoots or casts (PullStand)
     constexpr uint32_t kTankStandMaxMs = 20000;
+    // On a row that keeps its fight at the spot (`fight=spot`) the tank and the melee wait this long for one unit instead: a
+    // healer or a caster that stays with its camp outlives the shorter limits, and the camp joined right after them.
+    constexpr uint32_t kRowSpotMaxMs = 60000;
     constexpr uint32_t kTankStandQuietMs = 10000;   // not asked for this long: the next wait for the unit is a new one
 
     struct TankStandFacts
@@ -4988,6 +5026,8 @@ namespace DungeonLeadKernel
         bool targetFights = false;
         bool targetMoves = false;
         bool targetOnMember = false;   // its victim is a member other than the tank
+        bool targetBeatsMember = false;  // ... and it stands in melee range of that member
+        bool rowKeepsSpot = false;     // the row says `fight=spot`
         bool rangedUp = false;         // a living ranged damage dealer of the party is near enough to hit it
         bool idleNearTarget = false;
         float targetYd = 0.0f;
@@ -5013,17 +5053,27 @@ namespace DungeonLeadKernel
 
     inline TankStand DecideTankStand(TankStandFacts const& f)
     {
-        if (!f.inCombat || f.boss || !f.targetFights || f.targetMoves)
+        if (!f.inCombat || f.boss || !f.targetFights)
             return TankStand::NoCase;
+        // the two exceptions of such a row below are for a unit that shoots or walks off, not for one at a member's side
+        if (f.rowKeepsSpot && f.targetBeatsMember)
+            return TankStand::OnMember;
+        // a unit that walks about far off (a patrol, one that runs for help) comes to the tank or leads it into the next group:
+        // on a row that keeps the spot it is not followed there, whoever it is after
+        if (f.targetMoves && !(f.rowKeepsSpot && f.targetYd > kPullStandAwayYd))
+            return TankStand::NoCase;
+        if (f.targetMoves)
+            return !f.idleNearTarget ? TankStand::Clear : f.msHeld >= kRowSpotMaxMs ? TankStand::TimeLimit : TankStand::Stay;
         if (f.targetYd <= kTankStandReachYd)
             return TankStand::Close;
-        if (f.targetOnMember)
+        // on a row that keeps the spot, a unit that stands far off and casts at a member is no reason to go
+        if (f.targetOnMember && !(f.rowKeepsSpot && f.targetYd > kPullStandAwayYd))
             return TankStand::OnMember;
         if (!f.rangedUp)
             return TankStand::NoRanged;
         if (!f.idleNearTarget)
             return TankStand::Clear;
-        return f.msHeld >= kTankStandMaxMs ? TankStand::TimeLimit : TankStand::Stay;
+        return f.msHeld >= (f.rowKeepsSpot ? kRowSpotMaxMs : kTankStandMaxMs) ? TankStand::TimeLimit : TankStand::Stay;
     }
 
     // ---------------------------------------------------------------------------------------
@@ -6353,11 +6403,16 @@ namespace DungeonLeadKernel
     constexpr uint32_t kPullStandOffMs = 3000;
     constexpr uint32_t kPullStandMaxMs = 8000;
     constexpr uint32_t kPullStandIdleMaxMs = 20000;
-    constexpr float kPullStandAwayYd = 15.0f;
 
     inline bool PullStandCovers(uint32_t mode, bool heroicMap)
     {
         return mode >= kPullStandAll || (mode == kPullStandHeroic && heroicMap);
+    }
+
+    // The rules TankStand and MeleeStand: by their setting, or for a row that keeps its fight at the spot (`fight=spot`)
+    inline bool StandRuleCovers(uint32_t mode, bool heroicMap, bool rowKeepsSpot)
+    {
+        return rowKeepsSpot || PullStandCovers(mode, heroicMap);
     }
 
     struct PullStandFacts
@@ -6458,7 +6513,15 @@ namespace DungeonLeadKernel
         float targetTankYd = 0.0f;    // from the tank to that target
         bool idleNearTarget = false;  // an idle enemy would notice the member where the target is
         uint32_t msHeld = 0;          // since the member was first kept back in this fight
+        bool rowKeepsSpot = false;    // the row says `fight=spot`
+        bool rangedUp = false;        // a living ranged damage dealer of the party is near enough to hit the target
     };
+
+    // How long the member waits: longer on a row that keeps the spot, but only while somebody can kill the unit from there
+    inline uint32_t MeleeStandMaxMs(bool rowKeepsSpot, bool rangedUp)
+    {
+        return rowKeepsSpot && rangedUp ? kRowSpotMaxMs : kMeleeStandMaxMs;
+    }
 
     enum class MeleeStand : uint8_t
     {
@@ -6488,7 +6551,7 @@ namespace DungeonLeadKernel
             return MeleeStand::NoTank;
         if (f.targetYd <= kMeleeStandReachYd || f.targetTankYd <= kMeleeStandTankYd)
             return MeleeStand::Close;
-        if (f.msHeld >= kMeleeStandMaxMs)
+        if (f.msHeld >= MeleeStandMaxMs(f.rowKeepsSpot, f.rangedUp))
             return MeleeStand::TimeLimit;
         return f.idleNearTarget ? MeleeStand::Stay : MeleeStand::Clear;
     }
@@ -12485,7 +12548,7 @@ namespace DungeonLeadKernel
     }
 
     // The combat strategy that asks the holds of the damage dealers (ThreatHold, MeleeStand) before each attack and approach:
-    // on every follower when one of them is not 0, never otherwise.
+    // on every follower when one of them is not 0 or a route has a row that keeps its fight at the spot, never otherwise.
     inline std::vector<OwnedStrategy> WithFightHolds(std::vector<OwnedStrategy> owned, uint32_t threatHold, uint32_t meleeStand)
     {
         if (threatHold || meleeStand)

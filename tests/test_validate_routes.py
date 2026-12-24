@@ -566,3 +566,23 @@ class TeamRowTest(unittest.TestCase):
 
     def test_a_word_that_only_ends_in_it_is_no_token(self):
         self.assertEqual(self.check("steam=horde"), [])
+
+
+class FightRowTest(unittest.TestCase):
+    """`fight=spot` keeps the fight at the row's stand spot (DungeonLeadKernel::ParseFightNote)."""
+
+    def check(self, note):
+        row = f"1,Test Dungeon,1,0,0,-,1,required,Archer,26796,424.5,186.0,-34.9,spawn,{note}\n"
+        _, errors, _, _, _ = run_validate([row])
+        return [e for e in errors if "fight" in e]
+
+    def test_with_a_stand_spot(self):
+        self.assertEqual(self.check("stand=404/173.8/-34.9; fight=spot"), [])
+        self.assertEqual(self.check("prefight=here"), [])
+
+    def test_errors(self):
+        for note, text in (("fight=spot", "needs a stand="), ("stand=404/173.8/-34.9; fight=here", "is not 'spot'"),
+                           ("stand=404/173.8/-34.9; fight=spot; fight=spot", "appears 2 times")):
+            errors = self.check(note)
+            self.assertEqual(len(errors), 1, (note, errors))
+            self.assertIn(text, errors[0])

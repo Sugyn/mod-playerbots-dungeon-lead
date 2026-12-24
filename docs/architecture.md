@@ -948,6 +948,17 @@ distance to the spot at that moment.
 The `stand_spot` event reports the spot once per step, `stand_hold_start` the start of the hold at it
 (once per step and round) and `stand_hold_timeout` its end by the bound.
 
+With `fight=spot` in the note as well (only together with `stand=`) the whole fight is kept at the spot. Archers and casters
+do not come to the tank, and the tank and the melee damage dealers used to run to them, into the camp the spot keeps the party
+out of. On such a row neither goes to a unit that stands where an idle enemy would notice them - the rules of
+`AiPlayerbot.DungeonLead.TankStand` and `AiPlayerbot.DungeonLead.MeleeStand`, whatever the two settings
+are. The wait is longer here, 60 seconds instead of 20 (the tank, for one unit) and 15 (the melee, in one fight), because a healer or a caster that
+stays with its camp outlives the shorter limits; the melee waits that long only while a living ranged damage dealer can hit the
+unit. The tank also leaves a unit more than 15 yards away that shoots at another member to the ranged damage dealers; one that stands at a member and beats it is
+taken as ever. It does
+not follow a unit more than 15 yards away that walks (a patrol, one that runs for help) past idle enemies either; this wait
+is bounded by the same 60 seconds.
+
 ### Rows for one faction
 
 Some instance scripts turn a spawn into another creature for one faction. The Nexus does it to the Commander of

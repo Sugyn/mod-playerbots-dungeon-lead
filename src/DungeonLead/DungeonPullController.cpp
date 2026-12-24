@@ -378,6 +378,19 @@ namespace
         e.ts = getMSTime();
     }
 
+    // The leaders whose row keeps its fight at the stand spot, with the time of the pass that said so
+    std::mutex g_rowSpotMtx;
+    std::unordered_map<uint64, uint32> g_rowSpot;
+
+    void PublishRowSpot(Player* leader, bool keeps)
+    {
+        std::lock_guard<std::mutex> lock(g_rowSpotMtx);
+        if (keeps)
+            g_rowSpot[leader->GetGUID().GetRawValue()] = getMSTime();
+        else
+            g_rowSpot.erase(leader->GetGUID().GetRawValue());
+    }
+
     // Takes the hold away; returns how many attacks of the leader's own it set aside.
     uint32 ReleaseLeaderHold(Player* leader)
     {
@@ -1175,6 +1188,7 @@ void DungeonPullController::Update(PlayerbotAI* botAI, DungeonPartySnapshot cons
                          DungeonLead::InFiveMan(bot);
     DungeonRoute const* route = working && st.lfgId ? sDungeonRouteMgr.GetByLfgId(st.lfgId) : nullptr;
     DungeonPack const pack = route ? DungeonPacks::ForStep(*route, st.stepIndex, st.spotIndex) : DungeonPack();
+    PublishRowSpot(bot, route && st.stepIndex < route->steps.size() && route->steps[st.stepIndex].fightAtSpot);
     bool const pullType = pack.Pulled();
     if (!pullType)
     {
@@ -2090,17 +2104,44 @@ bool DungeonPullController::PullEndHolds(PlayerbotAI* botAI)
     return true;
 }
 
+bool DungeonPullController::RowKeepsSpot(Player* leader)
+{
+    if (!leader)
+        return false;
+    std::lock_guard<std::mutex> lock(g_rowSpotMtx);
+    auto const it = g_rowSpot.find(leader->GetGUID().GetRawValue());
+    return it != g_rowSpot.end() && DungeonLeadKernel::HoldIsLive(getMSTimeDiff(it->second, getMSTime()));
+}
+
+bool DungeonPullController::RangedCanHit(Player* leader, Unit* target)
+{
+    Group* group = leader ? leader->GetGroup() : nullptr;
+    if (!group || !target)
+        return false;
+    for (GroupReference* ref = group->GetFirstMember(); ref; ref = ref->next())
+    {
+        Player* m = ref->GetSource();
+        if (m && m != leader && m->IsInWorld() && m->IsAlive() && m->GetMap() == leader->GetMap() && PlayerbotAI::IsRanged(m) &&
+            !PlayerbotAI::IsHeal(m, /*bySpec*/ true) && m->GetDistance(target) <= DungeonLeadKernel::kFarFightHealNearYd &&
+            m->IsWithinLOSInMap(target))
+            return true;
+    }
+    return false;
+}
+
 bool DungeonPullController::MeleeStandHolds(PlayerbotAI* botAI, Unit* target)
 {
     using namespace DungeonLeadKernel;
     Player* bot = botAI->GetBot();
     Map* map = bot->GetMap();
     Group* group = bot->GetGroup();
-    if (!target || !map || !group || !PullStandCovers(sDungeonLeadConfig.dungeonLeadMeleeStand, map->IsHeroic()) ||
-        !PlayerbotAI::IsMelee(bot) || PlayerbotAI::IsTank(bot) || PlayerbotAI::IsHeal(bot) ||
+    if (!target || !map || !group || !PlayerbotAI::IsMelee(bot) || PlayerbotAI::IsTank(bot) || PlayerbotAI::IsHeal(bot) ||
         !DungeonLead::RunBackGateFor(bot).inSession)
         return false;
     Player* leader = ObjectAccessor::GetPlayer(*bot, group->GetLeaderGUID());
+    bool const rowKeepsSpot = RowKeepsSpot(leader);
+    if (!StandRuleCovers(sDungeonLeadConfig.dungeonLeadMeleeStand, map->IsHeroic(), rowKeepsSpot))
+        return false;
     if (leader == bot)
         return false;
     uint32 const now = std::max<uint32>(getMSTime(), 1);
@@ -2123,7 +2164,10 @@ bool DungeonPullController::MeleeStandHolds(PlayerbotAI* botAI, Unit* target)
     f.targetTankYd = f.tankUp ? leader->GetDistance(target) : 0.0f;
     f.msHeld = h.since ? getMSTimeDiff(h.since, now) : 0;
     // (the search is made only where it decides something, and not at every question)
-    if (f.tankUp && f.targetYd > kMeleeStandReachYd && f.targetTankYd > kMeleeStandTankYd && f.msHeld < kMeleeStandMaxMs)
+    f.rowKeepsSpot = rowKeepsSpot;
+    f.rangedUp = rowKeepsSpot && RangedCanHit(leader, target);
+    if (f.tankUp && f.targetYd > kMeleeStandReachYd && f.targetTankYd > kMeleeStandTankYd &&
+        f.msHeld < MeleeStandMaxMs(f.rowKeepsSpot, f.rangedUp))
     {
         if (!h.lookTs || h.lookAt != targetKey || getMSTimeDiff(h.lookTs, now) >= kMeleeStandLookMs)
         {

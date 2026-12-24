@@ -62,7 +62,7 @@ public:
     void InitMultipliers(std::vector<Multiplier*>& multipliers) override;
 };
 
-// BOT_STATE_COMBAT of the followers, while ThreatHold or MeleeStand is on: the holds of the damage dealers are asked for
+// BOT_STATE_COMBAT of the followers, while ThreatHold or MeleeStand is on or a route row says `fight=spot`: the holds of the damage dealers are asked for
 // every attack and every approach of a running fight.
 class DungeonLeadFightStrategy : public Strategy
 {
