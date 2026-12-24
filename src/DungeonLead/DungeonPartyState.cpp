@@ -93,8 +93,12 @@ namespace
         }
         if (it == st.staleCombatSince.end())
         {
-            st.staleCombatSince.emplace_back(member->GetGUID(), getMSTime());
-            return true;
+            auto const ended = std::find_if(st.staleCombatEnded.begin(), st.staleCombatEnded.end(),
+                                            [&](auto const& p) { return p.first == member->GetGUID(); });
+            bool const before = ended != st.staleCombatEnded.end();
+            uint32 const used = DungeonLeadKernel::StaleCombatGraceUsedMs(before, before ? GetMSTimeDiffToNow(ended->second) : 0);
+            st.staleCombatSince.emplace_back(member->GetGUID(), getMSTime() - used);
+            return DungeonLeadKernel::CombatCounts(inCombat, hasEnemy, used);
         }
         return DungeonLeadKernel::CombatCounts(inCombat, hasEnemy, GetMSTimeDiffToNow(it->second));
     }

@@ -523,6 +523,27 @@ namespace
         Check(EnemyCounts(true, kStaleCombatFarYd), "attacker at the far bound: still an enemy");
         Check(!EnemyCounts(true, 285.0f), "boss holding a revived member from across the instance: no enemy");
         Check(!EnemyCounts(false, 0.0f), "unit on another map: no enemy");
+        auto const ends = [](auto change)
+        {
+            StaleCombatFacts f;
+            f.isBot = f.alive = f.inCombat = f.holdersFar = true;
+            change(f);
+            return EndsStaleCombat(f);
+        };
+        Check(ends([](StaleCombatFacts&) {}), "a bot held in combat from out of reach: its combat ends");
+        Check(!ends([](StaleCombatFacts& f) { f.isBot = false; f.escalated = true; }), "a real player's combat is never ended");
+        Check(!ends([](StaleCombatFacts& f) { f.alive = false; f.escalated = true; }), "a dead bot is left alone");
+        Check(!ends([](StaleCombatFacts& f) { f.inCombat = false; f.escalated = true; }), "no combat flag: nothing to end");
+        Check(!ends([](StaleCombatFacts& f) { f.fightsEnemy = f.escalated = true; }), "an enemy is still there: the combat stays");
+        Check(!ends([](StaleCombatFacts& f) { f.holdersFar = false; }), "a holder near by, no wait to end: the combat stays");
+        Check(ends([](StaleCombatFacts& f) { f.holdersFar = false; f.escalated = true; }), "the wait escalated: it ends all the same");
+        Check(!ends([](StaleCombatFacts& f) { f.holdersFar = false; f.escalated = f.bossNear = true; }),
+              "a boss that attacks nobody for a while keeps its fight");
+        Check(StaleCombatGraceUsedMs(false, 0) == 0 && StaleCombatGraceUsedMs(true, kStaleCombatNoGraceMs) == 0,
+              "a first stale combat, or one long after the last: the usual grace");
+        Check(StaleCombatGraceUsedMs(true, 5000) == kStaleCombatMs && !CombatCounts(true, false, StaleCombatGraceUsedMs(true, 5000)),
+              "pulled back in just after the module ended it: the party does not stop for it again");
+        Check(CombatCounts(true, true, StaleCombatGraceUsedMs(true, 5000)), "an enemy near by counts at once all the same");
         Check(!CombatCounts(true, EnemyCounts(true, 285.0f), kStaleCombatMs), "held from 285 yd for 20 s: stale, the party walks on");
         Check(CombatCounts(true, EnemyCounts(true, 285.0f), 5000), "held from 285 yd for a moment: still counts");
         Check(CombatCounts(true, EnemyCounts(true, 40.0f), kStaleCombatMs), "attacker back within 40 yd: a fight again");
@@ -3777,7 +3798,8 @@ namespace
                                    "mark_moon", "combat_unit_joined", "mob_fleeing", "cc_outcome", "cc_landed",
                                    "cc_released", "dead_member_state", "strategy_restored", "pull_gate",
                                    "boss_state", "boss_state_conflict", "pickup_hold", "pickup_hold_end",
-                                   "unit_evaded", "fall_rescue", "rest_hold", "heal_probe", "pre_pull", "mesh_end"})
+                                   "unit_evaded", "fall_rescue", "rest_hold", "heal_probe", "pre_pull", "mesh_end",
+                                   "stale_combat_ended"})
             Check(LivenessRepeatEvent(repeat) && !LivenessCountsEvent(repeat),
                   (std::string("a repeating wait or flap report is not progress: ") + repeat).c_str());
         for (char const* progress : {"state_transition", "mob_died", "boss_killed", "pull_start", "pull_established",
