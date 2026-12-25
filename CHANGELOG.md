@@ -6,6 +6,10 @@ while the module is in alpha.
 
 ## [Unreleased]
 
+### Fixed
+
+- Routes with a `use` row at a ritual object: the leader now stands still at an altar that needs a few seconds of channeling and uses it again if the channel is broken off or the party wipes on what the altar woke. Before, it walked on at once, which breaks the channel. No shipped route has such a row yet.
+
 ## [0.21.0-alpha] - 2026-12-23
 
 Before you upgrade: this version needs a newer AzerothCore (Playerbot branch) and a newer mod-playerbots, because the module now reads spell cooldowns through the core's spell history. The minimum is AzerothCore `03fe795879c9` and mod-playerbots `b239315262c4`; older revisions do not build (see "Requirements" in the README). Load `sql/playerbots_dungeon_route.sql` again, and load `sql/playerbots_dungeon_threat.sql` too (its columns changed; with the old table the module logs an error and runs without it). Then build again and restart the worldserver.

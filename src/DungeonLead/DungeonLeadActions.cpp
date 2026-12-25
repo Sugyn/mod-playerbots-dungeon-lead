@@ -1181,7 +1181,9 @@ bool DungeonLead::WatchSessionLiveness(PlayerbotAI* botAI, DungeonLeadState& st,
     // its own clocks, below.
     // A party bot on its way back is bounded too: its walk has a limit and a fallback.
     bool const boundedWait = DungeonLeadKernel::LivenessBoundedWait(
-        DungeonLeadKernel::InteractionActive(st.interactionState), st.interactionIssued, st.eventWaitLastTs != 0,
+        DungeonLeadKernel::InteractionActive(st.interactionState),
+        st.interactionIssued && (!st.ritualSeenTs || getMSTimeDiff(st.useAttemptTs, now) < DungeonLeadKernel::kRitualWaitMaxMs),
+        st.eventWaitLastTs != 0,
         st.eventWaitLastTs ? getMSTimeDiff(st.eventWaitLastTs, now) : 0) || DungeonLead::RunBackAny(st);
     // A session waiting for its real player is not ended here while that wait is bounded: for 15
     // minutes of one absence, or of the mark "away" (AutoBot Canary sessions have no player).
@@ -5274,6 +5276,7 @@ void DungeonLead::AdvanceStep(DungeonLeadState& st, bool confirmed)
     st.talkSeen = false;
     st.useAttempts = 0;
     st.useAttemptTs = 0;
+    st.ritualSeenTs = st.ritualGoneTs = 0;
     st.interactionIssued = false;
     st.interactionAskedPlayer = false;
     // the next step's pack and pull (if any) start from scratch
@@ -5362,6 +5365,7 @@ void DungeonLead::ResetStepState(DungeonLeadState& st)
     st.talkSeen = false;
     st.useAttempts = 0;
     st.useAttemptTs = 0;
+    st.ritualSeenTs = st.ritualGoneTs = 0;
     st.interactionIssued = false;
     st.interactionAskedPlayer = false;
     st.ccFailed.clear();
@@ -6397,6 +6401,14 @@ namespace
         return entry == 16398 || entry == 141070;
     }
 
+    // Whether the player holds the channel that a ritual object asks of its users.
+    bool ChannelsRitual(Player* user, GameObject* go)
+    {
+        Spell* const spell = user->GetCurrentSpell(CURRENT_CHANNELED_SPELL);
+        uint32 const anim = go->GetGOInfo()->summoningRitual.animSpell;
+        return spell && spell->GetSpellInfo()->Id == (anim ? anim : go->GetSpellId());
+    }
+
     // Whether a use step's effect has happened. A row whose note says `confirm=state` (the
     // Nexus containment spheres) is confirmed only by the object it used having left its spawn
     // state; any other row by the entry's own check above.
@@ -6502,6 +6514,54 @@ bool DungeonLeadNextAction::WalkUseStep(DungeonLeadState& st, WorldPosition cons
     // re-cast/re-Use every tick (that would be spam, not a retry); just ask the world whether the
     // real effect has happened yet, re-resolving targets fresh since a despawned object is part of
     // what some of these confirmations actually watch for.
+    // An altar out of sight (a fight led the leader away) is judged by its channel as well: broken off, the leader walks back.
+    GameObjectTemplate const* const used = st.interactionIssued ? sObjectMgr->GetGameObjectTemplate(step.entry) : nullptr;
+    if (used && used->type == GAMEOBJECT_TYPE_SUMMONING_RITUAL)
+    {
+        uint32 const now = getMSTime();
+        bool const channeling = go && ChannelsRitual(bot, go);
+        if (channeling)
+        {
+            st.ritualSeenTs = now;
+            st.ritualGoneTs = 0;
+        }
+        else if (!st.ritualGoneTs)
+            st.ritualGoneTs = std::max<uint32>(now, 1);
+        uint32 const held = st.ritualSeenTs ? getMSTimeDiff(st.useAttemptTs, st.ritualSeenTs) : 0;
+        DungeonLeadKernel::RitualUseFacts f;
+        f.channeling = channeling;
+        f.started = st.ritualSeenTs != 0;
+        f.fightSince = bot->IsInCombat() || (st.fightStartTs && int32(st.fightStartTs - st.useAttemptTs) >= 0);
+        f.sinceUseMs = getMSTimeDiff(st.useAttemptTs, now);
+        f.heldMs = held;
+        f.goneMs = st.ritualGoneTs ? getMSTimeDiff(st.useAttemptTs, st.ritualGoneTs) : 0;
+        f.attempts = st.useAttempts;
+        switch (DungeonLeadKernel::DecideRitualUse(f))
+        {
+            case DungeonLeadKernel::RitualUse::Hold:
+                break;
+            case DungeonLeadKernel::RitualUse::Done:
+                // No checkpoint: what the altar woke sleeps again after a wipe, so the party comes back
+                // to the altar. The next step that is really done sets the checkpoint.
+                DungeonLead::AdvanceStep(st, /*confirmed*/ false);
+                break;
+            case DungeonLeadKernel::RitualUse::Retry:
+                DungeonLead::RecordEvent(botAI, "use_broken_off", step.boss + " held_ms=" + std::to_string(held) +
+                                                                      " attempt=" + std::to_string(st.useAttempts));
+                st.interactionIssued = false;
+                // a walk back to the altar is judged on its own
+                st.bestDist = 0.f;
+                st.stuckTs = 0;
+                st.stuckAttempts = 0;
+                break;
+            case DungeonLeadKernel::RitualUse::Fail:
+                st.interactionIssued = false;
+                DungeonLead::FailObjective(botAI, st, step, DungeonFailureDomain::Encounter,
+                                           DungeonFailureReason::ObjectiveTimeout, "use_ritual_broken_off");
+                break;
+        }
+        return true;
+    }
     if (st.interactionIssued)
     {
         if (UseStepConfirmed(bot, step, go))
@@ -6644,6 +6704,7 @@ bool DungeonLeadNextAction::WalkUseStep(DungeonLeadState& st, WorldPosition cons
     // A chest is opened from where the world lets a player loot it - the object's own interaction
     // distance (a box around its model), which the distance above can miss by a yard or two.
     bool const chest = go->GetGoType() == GAMEOBJECT_TYPE_CHEST;
+    bool const ritual = go->GetGoType() == GAMEOBJECT_TYPE_SUMMONING_RITUAL;
     // A retry is made from right at the chest.
     if (bot->GetDistance(go) > INTERACTION_DISTANCE - 1.0f ||
         (chest && user == bot &&
@@ -6677,7 +6738,7 @@ bool DungeonLeadNextAction::WalkUseStep(DungeonLeadState& st, WorldPosition cons
             break;
     }
     // A second attempt comes after a real pause, not in the same breath as the first.
-    if (chest && st.useAttempts && GetMSTimeDiffToNow(st.useAttemptTs) < DungeonLeadKernel::kChestRetryDelayMs)
+    if ((chest || ritual) && st.useAttempts && GetMSTimeDiffToNow(st.useAttemptTs) < DungeonLeadKernel::kChestRetryDelayMs)
         return true;
 
     SpellInfo const* keySpell = nullptr;
@@ -6778,6 +6839,15 @@ bool DungeonLeadNextAction::WalkUseStep(DungeonLeadState& st, WorldPosition cons
                                            DungeonFailureReason::ObjectiveTimeout, "use_not_looted");
                 break;
         }
+        return true;
+    }
+
+    // The channel is judged from the next look on (above).
+    if (ritual)
+    {
+        st.ritualSeenTs = ChannelsRitual(user, go) ? st.useAttemptTs : 0;
+        st.ritualGoneTs = 0;
+        st.interactionIssued = true;
         return true;
     }
 

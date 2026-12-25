@@ -4181,6 +4181,31 @@ namespace
         Check(UseStateConfirmed(true, false), "an object that left its spawn state: confirmed");
         Check(!UseStateConfirmed(true, true), "still in its spawn state (a use the world ignored): not confirmed");
         Check(!UseStateConfirmed(false, false) && !UseStateConfirmed(false, true), "an object that is not found: not confirmed");
+        auto const ritual = [](bool channeling, uint32_t since, uint32_t held, uint32_t gone, auto... change)
+        {
+            RitualUseFacts f;
+            f.channeling = channeling;
+            f.started = true;
+            f.sinceUseMs = since;
+            f.heldMs = held;
+            f.goneMs = gone;
+            f.attempts = 1;
+            (change(f), ...);
+            return DecideRitualUse(f);
+        };
+        auto const fight = [](RitualUseFacts& f) { f.fightSince = true; };
+        Check(ritual(true, 0, 0, 0) == RitualUse::Hold && ritual(true, 5400, 5400, 0) == RitualUse::Hold,
+              "a ritual object: the user stands while it channels");
+        Check(ritual(false, 5100, 2500, 5100) == RitualUse::Hold && ritual(false, 8000, 2500, 5100) == RitualUse::Done,
+              "gone after its time, no fight: it ran its time although the last look was early");
+        Check(ritual(true, 6000, 6000, 0) == RitualUse::Done, "a channel that goes on does not hold the run");
+        Check(ritual(false, 4600, 4300, 4600) == RitualUse::Retry, "gone before the altar acts: used again");
+        Check(ritual(false, 40000, 2500, 40000) == RitualUse::Retry, "not looked at for long: it proves nothing, used again");
+        Check(ritual(false, 40000, 2500, 5100, fight) == RitualUse::Retry, "a fight in between: used again");
+        Check(ritual(false, 40000, 4300, 40000, fight) == RitualUse::Done, "a fight that began once the channel had run");
+        Check(ritual(false, 6000, 0, 2500, [](RitualUseFacts& f) { f.started = false; }) == RitualUse::Retry,
+              "the channel never began: used again");
+        Check(ritual(false, 300, 0, 300, [](RitualUseFacts& f) { f.attempts = kRitualAttemptsMax; }) == RitualUse::Fail, "not without end");
     }
 
     void TestChestUse()
