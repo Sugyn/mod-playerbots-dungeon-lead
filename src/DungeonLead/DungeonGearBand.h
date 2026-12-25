@@ -33,7 +33,7 @@ namespace DungeonLeadKernel
 {
     // ---- level tiers --------------------------------------------------------------------------------------------
     // ValidationLevelTiers: "15,20,25", or "min,mid,max" for the lowest, the middle and the highest level the dungeon
-    // finder admits (the dungeon's own range), or a mix. A level outside the dungeon's range is not a tier of it (the
+    // finder admits (the dungeon's own range), or a mix; "min+2" is two levels above the lowest. A level outside the dungeon's range is not a tier of it (the
     // finder would refuse the party) and counts in `bad`; so does an entry that is none of these. Order is kept, a
     // level named twice counts once.
     inline std::vector<uint32_t> ParseLevelTiers(std::string_view text, uint32_t minLevel, uint32_t maxLevel,
@@ -59,6 +59,9 @@ namespace DungeonLeadKernel
                 level = (minLevel + maxLevel) / 2;
             else if (tok == "max")
                 level = maxLevel;
+            else if (tok.size() >= 5 && tok.size() <= 6 && tok.substr(0, 4) == "min+" &&
+                     std::all_of(tok.begin() + 4, tok.end(), [](char c) { return c >= '0' && c <= '9'; }))
+                level = minLevel + uint32_t(std::atoi(std::string(tok.substr(4)).c_str()));
             else if (tok.size() <= 3 && std::all_of(tok.begin(), tok.end(), [](char c) { return c >= '0' && c <= '9'; }))
                 level = uint32_t(std::atoi(std::string(tok).c_str()));
             if (level < minLevel || level > maxLevel || level == 0)

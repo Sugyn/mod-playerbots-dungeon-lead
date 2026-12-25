@@ -13748,6 +13748,10 @@ void TestGearBand()
     Check(tiers == std::vector<uint32_t>({20}) && bad == 4, "a level outside the finder range is no tier; none twice");
     Check(ParseLevelTiers("", 15, 25, &bad).empty() && bad == 0, "no tiers: the dungeon's target level as before");
     Check(ParseLevelTiers("max,min", 16, 26).front() == 26, "the order of the list is kept");
+    tiers = ParseLevelTiers("min+2,mid", 19, 29, &bad);
+    Check(tiers.size() == 2 && tiers[0] == 21 && tiers[1] == 24 && bad == 0, "min+N counts from the lowest level");
+    Check(ParseLevelTiers("min+,min+x,min+11,min+100,mid+2", 19, 29, &bad).empty() && bad == 5,
+          "an offset without a number, above the range or on another word is no tier");
     tiers = ParseLevelTiers("17,20,25", 15, 25, &bad);
     Check(tiers == std::vector<uint32_t>({17, 20, 25}) && bad == 0, "a lowest tier above the finder's lowest level is a tier");
 
