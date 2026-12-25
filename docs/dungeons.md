@@ -69,7 +69,7 @@ table above, so a level can lag behind the latest campaign.
 
 | Expansion | Dungeon | Live result | Notes |
 |---|---|---|---|
-| Classic | Blackfathom Deeps | Route data only |  |
+| Classic | Blackfathom Deeps | Verified (modeled route) | 31 of 32 runs at levels 21 and 24 reached the route end; the route ends at Aku'mai; Lady Sarevess and Old Serra'kis are only reached by swimming and are not walked to |
 | Classic | Blackrock Depths - Prison | Route data only |  |
 | Classic | Blackrock Depths - Upper City | Route data only |  |
 | Classic | Coren Direbrew | Route data only |  |

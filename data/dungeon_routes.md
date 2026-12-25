@@ -387,32 +387,89 @@ Legend: `spawn` = static spawn in `creature` table (entry + x/y/z resolved), `sc
 124. **Archmage Arugal** — entry 4275 @ (-76.8, 2152.4, 155.8)
 ### Blackfathom Deeps (LFD 10, map 48)
 
-1. **Ghamoo-ra** — entry 4887 @ (-442.4, 211.8, -52.6)
-2. **Blackfathom Sea Witch** *(optional)* — entry 4805 @ (-353.7, 338.6, -53.8) — the way to Gelihast: lone Blackfathom Sea Witch
-3. **Blackfathom Sea Witch** *(optional)* — entry 4805 @ (-342.6, 354, -53.9) — the way to Gelihast: lone Blackfathom Sea Witch
-4. **Blackfathom Deeps path Ghamoo-ra to Gelihast 1** *(optional)* — entry 1 @ (-334.7, 378.4, -52.7) — path anchor: the way from Ghamoo-ra to Gelihast (a leg of 76 yd of path and the straight line leaves the mesh)
-5. **Lady Sarevess** *(optional)* — entry 4831 @ (-299.9, 413.8, -57.1) — side cavern
-6. **Gelihast** — entry 6243 @ (-412.7, 40.9, -48.1)
-7. **Blindlight Oracle** *(optional)* — entry 4820 @ (-435.8, 38.4, -48.3) — the way to Lorgus Jett: lone Blindlight Oracle
-8. **Blindlight Oracle** *(optional)* — entry 4820 @ (-436.2, 20.9, -48) — the way to Lorgus Jett: lone Blindlight Oracle
-9. **Blindlight Muckdweller** *(optional)* — entry 4819 @ (-461, 9, -48) — the way to Lorgus Jett: two Blindlight Muckdwellers
-10. **Blackfathom Deeps path Gelihast to Lorgus Jett 1** *(optional)* — entry 1 @ (-489.2, -0.3, -46.1) — path anchor: the way from Gelihast to Lorgus Jett (a leg of 61 yd of path)
-11. **Blackfathom Sea Witch** *(optional)* — entry 4805 @ (-518.2, -9.5, -43.2) — the way to Lorgus Jett: lone Blackfathom Sea Witch
-12. **Lorgus Jett** — entry 12902 @ (-622.4, -86.9, -39.9) — 3 possible spawns
-13. **Baron Aquanis** *(optional)* `script` — entry 12876 (no static spawn) — quest summon
-14. **Old Serra'kis** *(optional)* — entry 4830 @ (-746.7, -169.4, -50.6) — underwater
-15. **Twilight Lord Kelris** — entry 4832 @ (-818.8, -155.6, -25.8)
-16. **Altar candles** **[event]** `unknown` — light 4 braziers -> waves -> spawns Aku'mai
-17. **Blackfathom Deeps path Twilight Lord Kelris to Aku'mai 1** *(optional)* — entry 1 @ (-822.6, -167.4, -23.3) — path anchor: the way from Twilight Lord Kelris to Aku'mai (a leg of 69 yd of path and the straight line leaves the mesh)
-18. **Blackfathom Deeps path Twilight Lord Kelris to Aku'mai 2** *(optional)* — entry 1 @ (-818.7, -201.8, -25.6) — path anchor: the way from Twilight Lord Kelris to Aku'mai (a leg of 69 yd of path and the straight line leaves the mesh)
-19. **Aku'mai Snapjaw** *(optional)* — entry 4825 @ (-829.4, -220, -25.8) — the way to Aku'mai: lone Aku'mai Snapjaw
-20. **Aku'mai Snapjaw** *(optional)* — entry 4825 @ (-828.8, -253, -26.2) — the way to Aku'mai: lone Aku'mai Snapjaw
-21. **Blackfathom Deeps path Altar candles to Aku'mai 1** *(optional)* — entry 1 @ (-835.4, -269.8, -26.1) — path anchor: the way from Altar candles to Aku'mai (a leg of 106 yd of path and the straight line leaves the mesh)
-22. **Blackfathom Deeps path Altar candles to Aku'mai 2** *(optional)* — entry 1 @ (-838, -313, -32.6) — path anchor: the way from Altar candles to Aku'mai (a leg of 106 yd of path and the straight line leaves the mesh)
-23. **Aku'mai Snapjaw** *(optional)* — entry 4825 @ (-840.9, -356.6, -33.8) — the way to Aku'mai: lone Aku'mai Snapjaw
-24. **Aku'mai Snapjaw** *(optional)* — entry 4825 @ (-852.5, -407.6, -34) — the way to Aku'mai: lone Aku'mai Snapjaw
-25. **Blackfathom Deeps path Altar candles to Aku'mai 3** *(optional)* — entry 1 @ (-857.7, -419.7, -33.3) — path anchor: the way from Altar candles to Aku'mai (the straight line leaves the mesh)
-26. **Aku'mai** **[event]** — entry 4829 @ (-848.4, -453.9, -33.9) — script-spawned
+1. **Blackfathom Deeps path entrance to Ghamoo-ra 1** *(optional)* — entry 1 @ (-268.0, 74.0, -57.3) — path anchor: before the pool on the way to Ghamoo-ra
+2. **Blackfathom Deeps path entrance to Ghamoo-ra 2** *(optional)* — entry 1 @ (-300.0, 104.0, -52.4) — path anchor: the shore on the far side of the pool; without it a path from the bottom of the pool ends in a blind corner
+3. **Blackfathom Deeps path entrance to Ghamoo-ra 3** *(optional)* — entry 1 @ (-336.0, 131.0, -49.5) — path anchor: the way to Ghamoo-ra along the shore
+4. **Blackfathom Deeps path entrance to Ghamoo-ra 4** *(optional)* — entry 1 @ (-377.0, 159.0, -55.9) — path anchor: the way to Ghamoo-ra along the shore
+5. **Ghamoo-ra** — entry 4887 @ (-442.4, 211.8, -52.6)
+6. **Blackfathom Myrmidon** *(optional)* — entry 4807 @ (-495.4, 213.3, -59.6) — the way to Gelihast: lone Blackfathom Myrmidon
+7. **Blackfathom Deeps path Ghamoo-ra to Gelihast dry 1** *(optional)* — entry 1 @ (-497.8, 212.5, -56.0) — path anchor: the dry way round; the straight way crosses water to the Sarevess ledge
+8. **Blackfathom Deeps path Ghamoo-ra to Gelihast dry 2** *(optional)* — entry 1 @ (-553.3, 216.0, -56.0) — path anchor: the dry way round; the straight way crosses water to the Sarevess ledge
+9. **Blackfathom Myrmidon** *(optional)* — entry 4807 @ (-608.1, 229.2, -51.2) — the way to Gelihast: lone Blackfathom Myrmidon
+10. **Blackfathom Deeps path Ghamoo-ra to Gelihast dry 3** *(optional)* — entry 1 @ (-608.2, 219.0, -50.3) — path anchor: the dry way round; the straight way crosses water to the Sarevess ledge
+11. **Blackfathom Deeps path Ghamoo-ra to Gelihast 1** *(optional)* — entry 1 @ (-617.8, 216.6, -51.1) — path anchor: the way from Ghamoo-ra to Gelihast (the straight line leaves the mesh)
+12. **Fallenroot Shadowstalker** *(optional)* — entry 4798 @ (-618.4, 187.8, -53.3) — the way to Gelihast: lone Fallenroot Shadowstalker
+13. **Blackfathom Deeps path Ghamoo-ra to Gelihast dry 4** *(optional)* — entry 1 @ (-627.4, 170.6, -54.4) — path anchor: the dry way round; the straight way crosses water to the Sarevess ledge
+14. **Blackfathom Sea Witch** *(optional)* — entry 4805 @ (-630.7, 144.2, -58.1) — the way to Gelihast: two Blackfathom Sea Witches and a Fallenroot Shadowstalker
+15. **Blackfathom Sea Witch** *(optional)* — entry 4805 @ (-635.4, 121.6, -58) — the way to Gelihast: two Blackfathom Sea Witches
+16. **Blackfathom Deeps path Ghamoo-ra to Gelihast dry 5** *(optional)* — entry 1 @ (-628.6, 116.7, -56.6) — path anchor: the dry way round; the straight way crosses water to the Sarevess ledge
+17. **Fallenroot Shadowstalker** *(optional)* — entry 4798 @ (-607.3, 47.8, -55) — the way to Gelihast: the Shadowstalker at the north edge of the Fallenroot camp; pulled back up the tunnel; stand=-621/71/-55.4; fight=spot
+18. **Blackfathom Myrmidon** *(optional)* — entry 4807 @ (-590.1, 49.9, -52) — the way to Gelihast: two Blackfathom Myrmidons; pulled from the north of the Fallenroot camp; stand=-615/64/-55.2; fight=spot
+19. **Fallenroot Hellcaller** *(optional)* — entry 4799 @ (-612.9, 33.4, -52.7) — the way to Gelihast: a Fallenroot Hellcaller and a Shadowstalker; pulled from the north; stand=-614/59/-55.4; fight=spot
+20. **Fallenroot Shadowstalker** *(optional)* — entry 4798 @ (-602.9, 22.9, -50.4) — the way to Gelihast: the last Shadowstalker of the Fallenroot camp; stand=-603/31/-51.5; fight=spot
+21. **Blackfathom Deeps path Ghamoo-ra to Gelihast 3** *(optional)* — entry 1 @ (-585.8, 34.1, -51) — path anchor: the way from Ghamoo-ra to Gelihast (the straight line leaves the mesh)
+22. **Blackfathom Deeps path Ghamoo-ra to Gelihast dry 7** *(optional)* — entry 1 @ (-576.6, 23.1, -47.4) — path anchor: the dry way round; the straight way crosses water to the Sarevess ledge
+23. **Blackfathom Sea Witch** *(optional)* — entry 4805 @ (-544.4, -3, -42) — the way to Gelihast: lone Blackfathom Sea Witch
+24. **Blackfathom Deeps path Ghamoo-ra to Gelihast dry 8** *(optional)* — entry 1 @ (-527.0, 0.5, -40.4) — path anchor: the dry way round; the straight way crosses water to the Sarevess ledge
+25. **Blackfathom Deeps path Ghamoo-ra to Gelihast 4** *(optional)* — entry 1 @ (-494.2, -0.7, -45.2) — path anchor: the way from Ghamoo-ra to Gelihast (the straight line leaves the mesh)
+26. **Blindlight Muckdweller** *(optional)* — entry 4819 @ (-461, 9, -48) — the way to Gelihast: two Muckdwellers at the west edge of the murloc camp; the camp is cleared from the west one group at a time; stand=-477/6/-46.6; fight=spot
+27. **Blindlight Oracle** *(optional)* — entry 4820 @ (-436.2, 20.9, -48) — the way to Gelihast: lone Blindlight Oracle in the murloc camp; stand=-462/15/-46.9; fight=spot
+28. **Blindlight Oracle** *(optional)* — entry 4820 @ (-429, 4.9, -48) — the way to Gelihast: two Blindlight Oracles in the south of the murloc camp; stand=-455/8/-47.3; fight=spot
+29. **Blindlight Muckdweller** *(optional)* — entry 4819 @ (-423, 25, -48.1) — the way to Gelihast: lone Muckdweller in the middle of the murloc camp; stand=-443/7/-47.4; fight=spot
+30. **Blindlight Oracle** *(optional)* — entry 4820 @ (-406.9, 26.5, -48.4) — the way to Gelihast: the group beside Gelihast; stand=-429/9/-47.4; fight=spot
+31. **Blindlight Oracle** *(optional)* — entry 4820 @ (-435.8, 38.4, -48.3) — the way to Gelihast: lone Blindlight Oracle in the north of the murloc camp; stand=-448/26/-46.2; fight=spot
+32. **Lady Sarevess** **[UNSUPPORTED]** — entry 4831 (no static spawn) — not walked: her ledge is across a water pool
+33. **Gelihast** — entry 6243 @ (-412.7, 40.9, -48.1) — pulled out after the murloc camp is cleared; stand=-438/38/-47.2
+34. **Blackfathom Deeps path Gelihast to Lorgus Jett 1** *(optional)* — entry 1 @ (-489.2, -0.3, -46.1) — path anchor: the way from Gelihast to Lorgus Jett (a leg of 61 yd of path)
+35. **Blackfathom Sea Witch** *(optional)* — entry 4805 @ (-518.2, -9.5, -43.2) — the way to Lorgus Jett: lone Blackfathom Sea Witch
+36. **Blackfathom Myrmidon** *(optional)* — entry 4807 @ (-511.1, -33.2, -43) — the way to Lorgus Jett: a Blackfathom Myrmidon and a Blackfathom Sea Witch
+37. **Blackfathom Myrmidon** *(optional)* — entry 4807 @ (-505.3, -53.1, -42.1) — the way to Lorgus Jett: two Blackfathom Myrmidons and a Fallenroot Hellcaller
+38. **Blackfathom Deeps path Gelihast to Lorgus Jett 1** *(optional)* — entry 1 @ (-503.4, -74.4, -43.4) — path anchor: the way from Gelihast to Lorgus Jett (the straight line leaves the mesh)
+39. **Fallenroot Shadowstalker** *(optional)* — entry 4798 @ (-487.4, -86, -42.7) — the way to Lorgus Jett: Fallenroot Shadowstalker with others close by
+40. **Lorgus Jett** — entry 12902 @ (-474.2, -86.9, -39.9) — 3 possible spawns
+41. **Baron Aquanis** *(optional)* `script` — entry 12876 (no static spawn) — quest summon
+42. **Old Serra'kis** **[UNSUPPORTED]** — entry 4830 (no static spawn) — not walked: 19 yd under water
+43. **Blackfathom Deeps path Lorgus Jett to Twilight Lord Kelris 1** *(optional)* — entry 1 @ (-498.7, -81.4, -43.4) — path anchor: the way from Lorgus Jett to Twilight Lord Kelris (a leg of 89 yd of path and the straight line leaves the mesh)
+44. **Blackfathom Deeps path Lorgus Jett to Twilight Lord Kelris 2** *(optional)* — entry 1 @ (-518.9, -51.5, -39.6) — path anchor: the way from Lorgus Jett to Twilight Lord Kelris (a leg of 89 yd of path and the straight line leaves the mesh)
+45. **Fallenroot Shadowstalker** *(optional)* — entry 4798 @ (-546.5, -49.8, -38.5) — the way to Twilight Lord Kelris: a Fallenroot Hellcaller and a Fallenroot Shadowstalker
+46. **Blackfathom Sea Witch** *(optional)* — entry 4805 @ (-580.1, -37, -33.1) — the way to Twilight Lord Kelris: two Blackfathom Sea Witches
+47. **Blackfathom Deeps path Lorgus Jett to Kelris 1** *(optional)* — entry 1 @ (-615.2, -25.5, -23.3) — path anchor: Lorgus Jett to Twilight Lord Kelris
+48. **Blackfathom Myrmidon** *(optional)* — entry 4807 @ (-657.6, -14, -18.2) — the way to Twilight Lord Kelris: lone Blackfathom Myrmidon
+49. **Blackfathom Sea Witch** *(optional)* — entry 4805 @ (-666.4, 6, -22.9) — the way to Twilight Lord Kelris: a Blackfathom Sea Witch and a Fallenroot Hellcaller
+50. **Blackfathom Deeps path Lorgus Jett to Kelris 2** *(optional)* — entry 1 @ (-665.0, 3.0, -21.0) — path anchor: Lorgus Jett to Twilight Lord Kelris
+51. **Blackfathom Deeps path Lorgus Jett to Twilight Lord Kelris 3** *(optional)* — entry 1 @ (-676.5, 19.3, -27.8) — path anchor: the way from Lorgus Jett to Twilight Lord Kelris (the straight line leaves the mesh)
+52. **Fallenroot Hellcaller** *(optional)* — entry 4799 @ (-689, 24.1, -30.6) — the way to Twilight Lord Kelris: two Fallenroot Hellcallers
+53. **Blackfathom Deeps path Lorgus Jett to Kelris 3** *(optional)* — entry 1 @ (-712.9, 30.3, -30.0) — path anchor: Lorgus Jett to Twilight Lord Kelris
+54. **Blackfathom Deeps path Lorgus Jett to Twilight Lord Kelris 4** *(optional)* — entry 1 @ (-725, 24.2, -29.8) — path anchor: the way from Lorgus Jett to Twilight Lord Kelris (the straight line leaves the mesh)
+55. **Twilight Reaver** *(optional)* — entry 4810 @ (-725.6, 5.9, -29.9) — the way to Twilight Lord Kelris: Twilight Reaver with others close by
+56. **Twilight Reaver** *(optional)* — entry 4810 @ (-744.6, 7.9, -29.9) — the way to Twilight Lord Kelris: a Twilight Aquamancer and a Twilight Reaver
+57. **Twilight Loreseeker** *(optional)* — entry 4812 @ (-764.6, -54.1, -29.8) — the way to Twilight Lord Kelris: a Twilight Loreseeker and an Aquamancer at the first turn of the gallery; pulled back round the corner, away from the pool below the gallery; stand=-748/-58/-30; fight=spot
+58. **Twilight Loreseeker** *(optional)* — entry 4812 @ (-801.9, -59.9, -29.6) — the way to Twilight Lord Kelris: the group of Loreseekers with an Aquamancer and a Reaver; pulled back along the gallery; stand=-778/-63/-29.8; fight=spot
+59. **Twilight Aquamancer** *(optional)* — entry 4811 @ (-816.2, -55.4, -29.6) — the way to Twilight Lord Kelris: two Twilight Aquamancers at the gallery corner; stand=-804/-48/-29.7; fight=spot
+60. **Twilight Loreseeker** *(optional)* — entry 4812 @ (-818, -75.3, -29.6) — the way to Twilight Lord Kelris: two Twilight Loreseekers; pulled back to the gallery corner; stand=-819/-60/-29.3; fight=spot
+61. **Twilight Shadowmage** *(optional)* — entry 4813 @ (-813.1, -99.3, -25.7) — the way to Twilight Lord Kelris: a Twilight Shadowmage and an Elementalist; pulled up out of the temple; stand=-817/-72/-29.3; fight=spot
+62. **Twilight Shadowmage** *(optional)* — entry 4813 @ (-799.3, -108.7, -25.8) — the way to Twilight Lord Kelris: the Twilight Shadowmage on the east side of the hall; pulled to the end of the causeway; stand=-819/-104/-25.8; fight=spot
+63. **Twilight Elementalist** *(optional)* — entry 4814 @ (-838, -108.3, -25.8) — the way to Twilight Lord Kelris: the Elementalist on the west side; pulled to the end of the causeway; stand=-820/-105/-25.8; fight=spot
+64. **Twilight Elementalist** *(optional)* — entry 4814 @ (-789.7, -124.7, -25.8) — the way to Twilight Lord Kelris: the Elementalist on the east side; pulled from the causeway; stand=-809/-105/-25.6; fight=spot
+65. **Twilight Elementalist** *(optional)* — entry 4814 @ (-805.6, -127.7, -25.8) — the way to Twilight Lord Kelris: lone Twilight Elementalist; pulled to the causeway; stand=-803/-106/-25.8; fight=spot
+66. **Twilight Shadowmage** *(optional)* — entry 4813 @ (-819.5, -132.7, -25.8) — the way to Twilight Lord Kelris: lone Twilight Shadowmage before the altar; stand=-818/-117/-25.3; fight=spot
+67. **Twilight Elementalist** *(optional)* — entry 4814 @ (-833, -131.7, -25.8) — the way to Twilight Lord Kelris: a Twilight Elementalist west of the altar; stand=-818/-117/-25.3; fight=spot
+68. **Twilight Lord Kelris** — entry 4832 @ (-818.8, -155.6, -25.8) — pulled after the room around the altar is cleared; stand=-818/-132/-25.6
+69. **Fire of Aku'mai 1** `gameobject` — entry 21118 @ (-813.5, -158.5, -24.5) — brazier; summons its wave
+70. **Fire of Aku'mai 2** `gameobject` — entry 21119 @ (-813.6, -170.5, -24.5) — brazier; summons its wave
+71. **Fire of Aku'mai 3** `gameobject` — entry 21120 @ (-824.0, -170.4, -24.5) — brazier; summons its wave
+72. **Fire of Aku'mai 4** `gameobject` — entry 21121 @ (-823.9, -158.5, -24.5) — brazier; summons its wave
+73. **Blackfathom Deeps path Twilight Lord Kelris to Aku'mai 1** *(optional)* — entry 1 @ (-822.6, -167.4, -23.3) — path anchor: the way from Twilight Lord Kelris to Aku'mai (a leg of 69 yd of path and the straight line leaves the mesh)
+74. **Portal of Aku'mai** **[door]** `gameobject` — entry 21117 @ (-818.4, -200.6, -25.8) — opens when all four waves are dead
+75. **Blackfathom Deeps path Twilight Lord Kelris to Aku'mai 2** *(optional)* — entry 1 @ (-818.7, -201.8, -25.6) — path anchor: the way from Twilight Lord Kelris to Aku'mai (a leg of 69 yd of path and the straight line leaves the mesh)
+76. **Aku'mai Snapjaw** *(optional)* — entry 4825 @ (-829.4, -220, -25.8) — the way to Aku'mai: lone Aku'mai Snapjaw
+77. **Aku'mai Snapjaw** *(optional)* — entry 4825 @ (-828.8, -253, -26.2) — the way to Aku'mai: lone Aku'mai Snapjaw
+78. **Blackfathom Deeps path Altar candles to Aku'mai 1** *(optional)* — entry 1 @ (-835.4, -269.8, -26.1) — path anchor: the way from Altar candles to Aku'mai (a leg of 106 yd of path and the straight line leaves the mesh)
+79. **Blackfathom Deeps path Altar candles to Aku'mai 2** *(optional)* — entry 1 @ (-838, -313, -32.6) — path anchor: the way from Altar candles to Aku'mai (a leg of 106 yd of path and the straight line leaves the mesh)
+80. **Aku'mai Snapjaw** *(optional)* — entry 4825 @ (-840.9, -356.6, -33.8) — the way to Aku'mai: lone Aku'mai Snapjaw
+81. **Aku'mai Snapjaw** *(optional)* — entry 4825 @ (-852.5, -407.6, -34) — the way to Aku'mai: lone Aku'mai Snapjaw
+82. **Blackfathom Deeps path Altar candles to Aku'mai 3** *(optional)* — entry 1 @ (-857.7, -419.7, -33.3) — path anchor: the way from Altar candles to Aku'mai (the straight line leaves the mesh)
+83. **Aku'mai** — entry 4829 @ (-848.4, -453.9, -33.9) — last boss
 ### Stormwind Stockade (LFD 12, map 34)
 
 1. **Targorr the Dread** — entry 1696 @ (159.6, 1.3, -25.6) — variable cell

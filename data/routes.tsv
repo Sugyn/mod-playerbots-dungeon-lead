@@ -385,32 +385,89 @@
 8	-	123	optional	Shadowfang Keep path Wolf Master Nandos to Archmage Arugal 3	path anchor: the way from Wolf Master Nandos to Archmage Arugal (the straight line leaves the mesh)
 8	-	124	boss	Archmage Arugal
 # Blackfathom Deeps (src: warcraft.wiki.gg/Blackfathom_Deeps_(Classic))
-10	-	1	boss	Ghamoo-ra
-10	-	2	optional	Blackfathom Sea Witch	the way to Gelihast: lone Blackfathom Sea Witch
-10	-	3	optional	Blackfathom Sea Witch	the way to Gelihast: lone Blackfathom Sea Witch
-10	-	4	optional	Blackfathom Deeps path Ghamoo-ra to Gelihast 1	path anchor: the way from Ghamoo-ra to Gelihast (a leg of 76 yd of path and the straight line leaves the mesh)
-10	-	5	optional	Lady Sarevess	side cavern
-10	-	6	boss	Gelihast
-10	-	7	optional	Blindlight Oracle	the way to Lorgus Jett: lone Blindlight Oracle
-10	-	8	optional	Blindlight Oracle	the way to Lorgus Jett: lone Blindlight Oracle
-10	-	9	optional	Blindlight Muckdweller	the way to Lorgus Jett: two Blindlight Muckdwellers
-10	-	10	optional	Blackfathom Deeps path Gelihast to Lorgus Jett 1	path anchor: the way from Gelihast to Lorgus Jett (a leg of 61 yd of path)
-10	-	11	optional	Blackfathom Sea Witch	the way to Lorgus Jett: lone Blackfathom Sea Witch
-10	-	12	boss	Lorgus Jett	3 possible spawns
-10	-	13	optional	Baron Aquanis	quest summon
-10	-	14	optional	Old Serra'kis	underwater
-10	-	15	boss	Twilight Lord Kelris
-10	-	16	event	Altar candles	light 4 braziers -> waves -> spawns Aku'mai
-10	-	17	optional	Blackfathom Deeps path Twilight Lord Kelris to Aku'mai 1	path anchor: the way from Twilight Lord Kelris to Aku'mai (a leg of 69 yd of path and the straight line leaves the mesh)
-10	-	18	optional	Blackfathom Deeps path Twilight Lord Kelris to Aku'mai 2	path anchor: the way from Twilight Lord Kelris to Aku'mai (a leg of 69 yd of path and the straight line leaves the mesh)
-10	-	19	optional	Aku'mai Snapjaw	the way to Aku'mai: lone Aku'mai Snapjaw
-10	-	20	optional	Aku'mai Snapjaw	the way to Aku'mai: lone Aku'mai Snapjaw
-10	-	21	optional	Blackfathom Deeps path Altar candles to Aku'mai 1	path anchor: the way from Altar candles to Aku'mai (a leg of 106 yd of path and the straight line leaves the mesh)
-10	-	22	optional	Blackfathom Deeps path Altar candles to Aku'mai 2	path anchor: the way from Altar candles to Aku'mai (a leg of 106 yd of path and the straight line leaves the mesh)
-10	-	23	optional	Aku'mai Snapjaw	the way to Aku'mai: lone Aku'mai Snapjaw
-10	-	24	optional	Aku'mai Snapjaw	the way to Aku'mai: lone Aku'mai Snapjaw
-10	-	25	optional	Blackfathom Deeps path Altar candles to Aku'mai 3	path anchor: the way from Altar candles to Aku'mai (the straight line leaves the mesh)
-10	-	26	event	Aku'mai	script-spawned
+10	-	1	optional	Blackfathom Deeps path entrance to Ghamoo-ra 1	path anchor: before the pool on the way to Ghamoo-ra
+10	-	2	optional	Blackfathom Deeps path entrance to Ghamoo-ra 2	path anchor: the shore on the far side of the pool; without it a path from the bottom of the pool ends in a blind corner
+10	-	3	optional	Blackfathom Deeps path entrance to Ghamoo-ra 3	path anchor: the way to Ghamoo-ra along the shore
+10	-	4	optional	Blackfathom Deeps path entrance to Ghamoo-ra 4	path anchor: the way to Ghamoo-ra along the shore
+10	-	5	boss	Ghamoo-ra
+10	-	6	optional	Blackfathom Myrmidon	the way to Gelihast: lone Blackfathom Myrmidon
+10	-	7	optional	Blackfathom Deeps path Ghamoo-ra to Gelihast dry 1	path anchor: the dry way round; the straight way crosses water to the Sarevess ledge
+10	-	8	optional	Blackfathom Deeps path Ghamoo-ra to Gelihast dry 2	path anchor: the dry way round; the straight way crosses water to the Sarevess ledge
+10	-	9	optional	Blackfathom Myrmidon	the way to Gelihast: lone Blackfathom Myrmidon
+10	-	10	optional	Blackfathom Deeps path Ghamoo-ra to Gelihast dry 3	path anchor: the dry way round; the straight way crosses water to the Sarevess ledge
+10	-	11	optional	Blackfathom Deeps path Ghamoo-ra to Gelihast 1	path anchor: the way from Ghamoo-ra to Gelihast (the straight line leaves the mesh)
+10	-	12	optional	Fallenroot Shadowstalker	the way to Gelihast: lone Fallenroot Shadowstalker
+10	-	13	optional	Blackfathom Deeps path Ghamoo-ra to Gelihast dry 4	path anchor: the dry way round; the straight way crosses water to the Sarevess ledge
+10	-	14	optional	Blackfathom Sea Witch	the way to Gelihast: two Blackfathom Sea Witches and a Fallenroot Shadowstalker
+10	-	15	optional	Blackfathom Sea Witch	the way to Gelihast: two Blackfathom Sea Witches
+10	-	16	optional	Blackfathom Deeps path Ghamoo-ra to Gelihast dry 5	path anchor: the dry way round; the straight way crosses water to the Sarevess ledge
+10	-	17	optional	Fallenroot Shadowstalker	the way to Gelihast: the Shadowstalker at the north edge of the Fallenroot camp; pulled back up the tunnel; stand=-621/71/-55.4; fight=spot
+10	-	18	optional	Blackfathom Myrmidon	the way to Gelihast: two Blackfathom Myrmidons; pulled from the north of the Fallenroot camp; stand=-615/64/-55.2; fight=spot
+10	-	19	optional	Fallenroot Hellcaller	the way to Gelihast: a Fallenroot Hellcaller and a Shadowstalker; pulled from the north; stand=-614/59/-55.4; fight=spot
+10	-	20	optional	Fallenroot Shadowstalker	the way to Gelihast: the last Shadowstalker of the Fallenroot camp; stand=-603/31/-51.5; fight=spot
+10	-	21	optional	Blackfathom Deeps path Ghamoo-ra to Gelihast 3	path anchor: the way from Ghamoo-ra to Gelihast (the straight line leaves the mesh)
+10	-	22	optional	Blackfathom Deeps path Ghamoo-ra to Gelihast dry 7	path anchor: the dry way round; the straight way crosses water to the Sarevess ledge
+10	-	23	optional	Blackfathom Sea Witch	the way to Gelihast: lone Blackfathom Sea Witch
+10	-	24	optional	Blackfathom Deeps path Ghamoo-ra to Gelihast dry 8	path anchor: the dry way round; the straight way crosses water to the Sarevess ledge
+10	-	25	optional	Blackfathom Deeps path Ghamoo-ra to Gelihast 4	path anchor: the way from Ghamoo-ra to Gelihast (the straight line leaves the mesh)
+10	-	26	optional	Blindlight Muckdweller	the way to Gelihast: two Muckdwellers at the west edge of the murloc camp; the camp is cleared from the west one group at a time; stand=-477/6/-46.6; fight=spot
+10	-	27	optional	Blindlight Oracle	the way to Gelihast: lone Blindlight Oracle in the murloc camp; stand=-462/15/-46.9; fight=spot
+10	-	28	optional	Blindlight Oracle	the way to Gelihast: two Blindlight Oracles in the south of the murloc camp; stand=-455/8/-47.3; fight=spot
+10	-	29	optional	Blindlight Muckdweller	the way to Gelihast: lone Muckdweller in the middle of the murloc camp; stand=-443/7/-47.4; fight=spot
+10	-	30	optional	Blindlight Oracle	the way to Gelihast: the group beside Gelihast; stand=-429/9/-47.4; fight=spot
+10	-	31	optional	Blindlight Oracle	the way to Gelihast: lone Blindlight Oracle in the north of the murloc camp; stand=-448/26/-46.2; fight=spot
+10	-	32	skip	Lady Sarevess	not walked: her ledge is across a water pool
+10	-	33	boss	Gelihast	pulled out after the murloc camp is cleared; stand=-438/38/-47.2
+10	-	34	optional	Blackfathom Deeps path Gelihast to Lorgus Jett 1	path anchor: the way from Gelihast to Lorgus Jett (a leg of 61 yd of path)
+10	-	35	optional	Blackfathom Sea Witch	the way to Lorgus Jett: lone Blackfathom Sea Witch
+10	-	36	optional	Blackfathom Myrmidon	the way to Lorgus Jett: a Blackfathom Myrmidon and a Blackfathom Sea Witch
+10	-	37	optional	Blackfathom Myrmidon	the way to Lorgus Jett: two Blackfathom Myrmidons and a Fallenroot Hellcaller
+10	-	38	optional	Blackfathom Deeps path Gelihast to Lorgus Jett 1	path anchor: the way from Gelihast to Lorgus Jett (the straight line leaves the mesh)
+10	-	39	optional	Fallenroot Shadowstalker	the way to Lorgus Jett: Fallenroot Shadowstalker with others close by
+10	-	40	boss	Lorgus Jett	3 possible spawns
+10	-	41	optional	Baron Aquanis	quest summon
+10	-	42	skip	Old Serra'kis	not walked: 19 yd under water
+10	-	43	optional	Blackfathom Deeps path Lorgus Jett to Twilight Lord Kelris 1	path anchor: the way from Lorgus Jett to Twilight Lord Kelris (a leg of 89 yd of path and the straight line leaves the mesh)
+10	-	44	optional	Blackfathom Deeps path Lorgus Jett to Twilight Lord Kelris 2	path anchor: the way from Lorgus Jett to Twilight Lord Kelris (a leg of 89 yd of path and the straight line leaves the mesh)
+10	-	45	optional	Fallenroot Shadowstalker	the way to Twilight Lord Kelris: a Fallenroot Hellcaller and a Fallenroot Shadowstalker
+10	-	46	optional	Blackfathom Sea Witch	the way to Twilight Lord Kelris: two Blackfathom Sea Witches
+10	-	47	optional	Blackfathom Deeps path Lorgus Jett to Kelris 1	path anchor: Lorgus Jett to Twilight Lord Kelris
+10	-	48	optional	Blackfathom Myrmidon	the way to Twilight Lord Kelris: lone Blackfathom Myrmidon
+10	-	49	optional	Blackfathom Sea Witch	the way to Twilight Lord Kelris: a Blackfathom Sea Witch and a Fallenroot Hellcaller
+10	-	50	optional	Blackfathom Deeps path Lorgus Jett to Kelris 2	path anchor: Lorgus Jett to Twilight Lord Kelris
+10	-	51	optional	Blackfathom Deeps path Lorgus Jett to Twilight Lord Kelris 3	path anchor: the way from Lorgus Jett to Twilight Lord Kelris (the straight line leaves the mesh)
+10	-	52	optional	Fallenroot Hellcaller	the way to Twilight Lord Kelris: two Fallenroot Hellcallers
+10	-	53	optional	Blackfathom Deeps path Lorgus Jett to Kelris 3	path anchor: Lorgus Jett to Twilight Lord Kelris
+10	-	54	optional	Blackfathom Deeps path Lorgus Jett to Twilight Lord Kelris 4	path anchor: the way from Lorgus Jett to Twilight Lord Kelris (the straight line leaves the mesh)
+10	-	55	optional	Twilight Reaver	the way to Twilight Lord Kelris: Twilight Reaver with others close by
+10	-	56	optional	Twilight Reaver	the way to Twilight Lord Kelris: a Twilight Aquamancer and a Twilight Reaver
+10	-	57	optional	Twilight Loreseeker	the way to Twilight Lord Kelris: a Twilight Loreseeker and an Aquamancer at the first turn of the gallery; pulled back round the corner, away from the pool below the gallery; stand=-748/-58/-30; fight=spot
+10	-	58	optional	Twilight Loreseeker	the way to Twilight Lord Kelris: the group of Loreseekers with an Aquamancer and a Reaver; pulled back along the gallery; stand=-778/-63/-29.8; fight=spot
+10	-	59	optional	Twilight Aquamancer	the way to Twilight Lord Kelris: two Twilight Aquamancers at the gallery corner; stand=-804/-48/-29.7; fight=spot
+10	-	60	optional	Twilight Loreseeker	the way to Twilight Lord Kelris: two Twilight Loreseekers; pulled back to the gallery corner; stand=-819/-60/-29.3; fight=spot
+10	-	61	optional	Twilight Shadowmage	the way to Twilight Lord Kelris: a Twilight Shadowmage and an Elementalist; pulled up out of the temple; stand=-817/-72/-29.3; fight=spot
+10	-	62	optional	Twilight Shadowmage	the way to Twilight Lord Kelris: the Twilight Shadowmage on the east side of the hall; pulled to the end of the causeway; stand=-819/-104/-25.8; fight=spot
+10	-	63	optional	Twilight Elementalist	the way to Twilight Lord Kelris: the Elementalist on the west side; pulled to the end of the causeway; stand=-820/-105/-25.8; fight=spot
+10	-	64	optional	Twilight Elementalist	the way to Twilight Lord Kelris: the Elementalist on the east side; pulled from the causeway; stand=-809/-105/-25.6; fight=spot
+10	-	65	optional	Twilight Elementalist	the way to Twilight Lord Kelris: lone Twilight Elementalist; pulled to the causeway; stand=-803/-106/-25.8; fight=spot
+10	-	66	optional	Twilight Shadowmage	the way to Twilight Lord Kelris: lone Twilight Shadowmage before the altar; stand=-818/-117/-25.3; fight=spot
+10	-	67	optional	Twilight Elementalist	the way to Twilight Lord Kelris: a Twilight Elementalist west of the altar; stand=-818/-117/-25.3; fight=spot
+10	-	68	boss	Twilight Lord Kelris	pulled after the room around the altar is cleared; stand=-818/-132/-25.6
+10	-	69	use	Fire of Aku'mai 1	brazier; summons its wave
+10	-	70	use	Fire of Aku'mai 2	brazier; summons its wave
+10	-	71	use	Fire of Aku'mai 3	brazier; summons its wave
+10	-	72	use	Fire of Aku'mai 4	brazier; summons its wave
+10	-	73	optional	Blackfathom Deeps path Twilight Lord Kelris to Aku'mai 1	path anchor: the way from Twilight Lord Kelris to Aku'mai (a leg of 69 yd of path and the straight line leaves the mesh)
+10	-	74	door	Portal of Aku'mai	opens when all four waves are dead
+10	-	75	optional	Blackfathom Deeps path Twilight Lord Kelris to Aku'mai 2	path anchor: the way from Twilight Lord Kelris to Aku'mai (a leg of 69 yd of path and the straight line leaves the mesh)
+10	-	76	optional	Aku'mai Snapjaw	the way to Aku'mai: lone Aku'mai Snapjaw
+10	-	77	optional	Aku'mai Snapjaw	the way to Aku'mai: lone Aku'mai Snapjaw
+10	-	78	optional	Blackfathom Deeps path Altar candles to Aku'mai 1	path anchor: the way from Altar candles to Aku'mai (a leg of 106 yd of path and the straight line leaves the mesh)
+10	-	79	optional	Blackfathom Deeps path Altar candles to Aku'mai 2	path anchor: the way from Altar candles to Aku'mai (a leg of 106 yd of path and the straight line leaves the mesh)
+10	-	80	optional	Aku'mai Snapjaw	the way to Aku'mai: lone Aku'mai Snapjaw
+10	-	81	optional	Aku'mai Snapjaw	the way to Aku'mai: lone Aku'mai Snapjaw
+10	-	82	optional	Blackfathom Deeps path Altar candles to Aku'mai 3	path anchor: the way from Altar candles to Aku'mai (the straight line leaves the mesh)
+10	-	83	boss	Aku'mai	last boss
 # Stormwind Stockade (src: warcraft.wiki.gg/Stormwind_Stockade_(Classic); Targorr and Kam have variable spawn locations (several cells) and the dungeon branches into east/west wings, so encounter order may vary. Listed: east wing (Hamhock, Bazil Thredd) first, then west wing (Dextren Ward).)
 12	-	1	boss	Targorr the Dread	variable cell
 12	-	2	optional	Defias Captive	the way to Kam Deepfury: lone Defias Captive
