@@ -1313,6 +1313,41 @@ namespace DungeonLeadKernel
         return sameMap && distance <= kStaleCombatFarYd;
     }
 
+    // A bot whose combat flag has no enemy behind it cannot sit down to drink, and the leader fights only near the fight's
+    // anchor instead of walking on. A fish that cannot leave its pool holds a whole party that way for as long as it lives.
+    // Looked at every kStaleCombatAgainMs. The bot's combat ends when every unit that holds it is no boss and out of reach
+    // (`holdersFar`: dead, or farther than kStaleCombatFarYd). When the recovery has escalated on a wait for mana or health,
+    // that is no longer asked: only a living boss near by still keeps the combat (`bossNear`: one between two waves).
+    // Never for a real player, and not while a holder attacks one (it would turn on that player alone).
+    constexpr uint32_t kStaleCombatAgainMs = 10000;
+
+    struct StaleCombatFacts
+    {
+        bool isBot = false;
+        bool alive = false;
+        bool inCombat = false;
+        bool fightsEnemy = false;  // CombatCounts (an enemy near it, or none for less than kStaleCombatMs), or a holder that
+                                   // attacks a member near by or a real player
+        bool holdersFar = false;
+        bool bossNear = false;
+        bool escalated = false;
+    };
+
+    inline bool EndsStaleCombat(StaleCombatFacts const& f)
+    {
+        if (!f.isBot || !f.alive || !f.inCombat || f.fightsEnemy)
+            return false;
+        return f.holdersFar || (f.escalated && !f.bossNear);
+    }
+
+    // A bot pulled back in by the same far unit (a heal on a member it still holds, the bot's pet) gets no new
+    // kStaleCombatMs of grace: the party would stop for it each time.
+    constexpr uint32_t kStaleCombatNoGraceMs = 60000;
+    inline uint32_t StaleCombatGraceUsedMs(bool endedBefore, uint32_t msSinceEnded)
+    {
+        return endedBefore && msSinceEnded < kStaleCombatNoGraceMs ? kStaleCombatMs : 0;
+    }
+
     // Diagnostics: the brain says Travelling, the leader stands outside any bounded wait, and its
     // combat flag has no enemy behind it. Reported once it lasts kWalkBlockedReportMs, then again
     // every kWalkBlockedRepeatMs while it lasts.
@@ -1840,7 +1875,8 @@ namespace DungeonLeadKernel
                event == "encounter_nudge" || event == "encounter_nudge_result" || event == "enemy_casts" ||
                event == "fall_rescue" || event == "rest_hold" || event == "heal_probe" || event == "cone_dodge" || event == "ground_hazard" || event == "arrival_hold" ||
                event == "cc_open_plan" || event == "cc_open" || event == "sap_open" || event == "trap_open" || event == "interrupt" ||
-               event == "pre_pull" || event == "mesh_end" || event == "water_hold" || event == "drown_guard" || event == "event_hold";
+               event == "pre_pull" || event == "mesh_end" || event == "water_hold" || event == "drown_guard" || event == "event_hold" ||
+               event == "stale_combat_ended";
     }
     // Events that say nothing has moved on do not count as progress: diagnostics, position samples
     // and path decisions of a leader that stands (or re-paths) in place, the player's comings and
@@ -9976,9 +10012,9 @@ namespace DungeonLeadKernel
     // MasterUnavailable/MasterTooFar and the three persistent-wait statuses are recoveries too: a
     // dead real player who never releases, one stuck past the leash, or someone stuck
     // eating/drinking/low on mana forever must not hold a MANUAL (human-led) session open without
-    // bound. For them escalation is deliberately a no-op (see the `movable` whitelist in
-    // DungeonRecoveryController::Update()'s Escalate case) - waiting itself is the only "action",
-    // Abort is the actual bound.
+    // bound. For them escalation moves nobody (see the `movable` whitelist in
+    // DungeonRecoveryController::Update()'s Escalate case); on a persistent wait it ends the combat of bots
+    // that have no enemy left (EndsStaleCombat). Waiting is the "action", Abort is the actual bound.
     enum class RecoveryReason : uint8_t
     {
         None,
@@ -11540,7 +11576,7 @@ namespace DungeonLeadKernel
     // one stuck past the leash, someone stuck eating/drinking/low on mana/health indefinitely).
     // Safe: `movable` in DungeonRecoveryController::Update()'s Escalate case only ever acts on
     // PartyFragmented/MemberLost, so none of these human-only reasons can trigger a teleport, only
-    // the act/escalate(no-op)/abort clock. Drinking/LowHealth/LowHealerMana share one reason
+    // the act/escalate (moves nobody)/abort clock. Drinking/LowHealth/LowHealerMana share one reason
     // (PersistentWait); ordinary short drinking/healing resolves long before the act+escalate
     // windows (60s+60s default) and DungeonRecoveryController's "observed == None" branch clears
     // the reason - no separate grace period is needed.

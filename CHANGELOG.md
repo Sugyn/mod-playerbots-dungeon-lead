@@ -6,6 +6,10 @@ while the module is in alpha.
 
 ## [Unreleased]
 
+### Fixed
+
+- Bots no longer stay in combat with an enemy that is out of reach, for example a fish that cannot leave its pool. They could not drink, or the tank stood still before the next group until the run was stopped. The module now ends such a combat for bots after about half a minute (not with a boss). When bots have waited for mana or health for `RecoveryTimeoutSeconds` (a minute by default), it also ends a combat with an enemy near by that attacks nobody, and one with a boss that is far away. The combat of real players is never ended, and an enemy that attacks a real player keeps its fight.
+
 ## [0.21.0-alpha] - 2026-12-23
 
 Before you upgrade: this version needs a newer AzerothCore (Playerbot branch) and a newer mod-playerbots, because the module now reads spell cooldowns through the core's spell history. The minimum is AzerothCore `03fe795879c9` and mod-playerbots `b239315262c4`; older revisions do not build (see "Requirements" in the README). Load `sql/playerbots_dungeon_route.sql` again, and load `sql/playerbots_dungeon_threat.sql` too (its columns changed; with the old table the module logs an error and runs without it). Then build again and restart the worldserver.

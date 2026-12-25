@@ -153,7 +153,7 @@ Crowd control means putting an enemy out of the fight for a while, for example b
 | `AiPlayerbot.DungeonLead.WipeRecoverySeconds` | 300 | 30-3600 | The longest the recovery from a wipe may take before the run is given up. |
 | `AiPlayerbot.DungeonLead.MaxWipesPerRun` | 3 | 0-20 | The run is given up when its wipes (the leading tank dying) exceed this number, so at the fourth wipe with 3. 0 = no limit. |
 | `AiPlayerbot.DungeonLead.RecoveryTimeoutSeconds` | 60 | 10-600 | How long the leader tries to fix a party problem itself before it escalates. |
-| `AiPlayerbot.DungeonLead.RecoveryEscalationSeconds` | 60 | 10-600 | How long the escalation (a bot member brought to the leader, never a real player) gets before the run is stopped as failed. A run that a player started waits up to 15 minutes for its player instead. |
+| `AiPlayerbot.DungeonLead.RecoveryEscalationSeconds` | 60 | 10-600 | How long the escalation (a bot member brought to the leader, never a real player) gets before the run is stopped as failed. In a wait for mana or health it ends the combat of bots that have no enemy left. A run that a player started waits up to 15 minutes for its player instead. |
 | `AiPlayerbot.DungeonLead.RunBackOnFoot` | 1 | 0-1 | Dead and straggling bots walk back to the party. 0 = they are put back by teleport. |
 | `AiPlayerbot.DungeonLead.RezOrder` | 1 | 0-1 | Out of combat the leader tells the party's resurrecter to resurrect a dead bot. 0 = the healer decides alone. |
 | `AiPlayerbot.DungeonLead.LeadershipAcquireTimeoutSeconds` | 5 | 1-60 | How long a start waits to see the tank as group leader before it asks again. |

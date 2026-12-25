@@ -19,7 +19,7 @@
  *   leadership_lost     wait for it to come back           none - recorded
  *   master_unavailable  wait (reconnect, release, rejoin)  none - recorded
  *   master_too_far      wait for the real player to return  none - recorded
- *   persistent_wait     wait (drink/heal/mana up)          none - recorded
+ *   persistent_wait     wait (drink/heal/mana up)          end the combat of bots with no enemy left
  *
  * A bot is not brought into enemies: while a hostile creature that does not fight the party can get at the leader's
  * spot (in a fight near it, or awake with an aggro distance that reaches it and a line of sight to it:
@@ -31,7 +31,7 @@
  * .cpp's `movable` check in the Escalate step - only party_fragmented/member_lost ever qualify).
  * master_unavailable/master_too_far/persistent_wait exist so a session can't be held open forever
  * by a dead/departed real player, one stuck past the leash, or a resource wait that never
- * resolves - but escalation for them is still a no-op: waiting is the only "action", abort is the
+ * resolves - but escalation for them moves nobody: waiting is the "action", abort is the
  * actual bound. In a session a player started, master_unavailable/master_too_far wait for the
  * player up to DungeonLeadKernel::kPlayerWaitMaxMs of one absence instead of the recovery
  * windows; the absence is timed on every pass, apart from the recovery

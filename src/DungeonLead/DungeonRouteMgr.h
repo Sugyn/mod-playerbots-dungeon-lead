@@ -629,6 +629,7 @@ struct DungeonLeadState
     uint32 sampleTs = 0;
     DungeonLeadKernel::LeadState sampleState = DungeonLeadKernel::LeadState::WaitingReady;
     uint32 sampleStep = 0;
+    uint32 staleCombatEndTs = 0;      // last look for bots in combat with no enemy left
     uint32 escalationDeferSince = 0;  // recovery escalation waiting for the leader to be on the ground
     DungeonLeadKernel::GapClock bringHold;  // recovery escalation waiting for the leader's spot to be clear of enemies
     DungeonLeadKernel::GapClock packLockGone;  // how long the creatures an engaged pack is locked to have all been out of the world
@@ -668,6 +669,7 @@ struct DungeonLeadState
     uint32 stragglerSeenTs = 0;        // last recovery pass that saw it as the offender
     bool recoveryWalkBack = false;  // the leader is on a recovery walk back to a straggler
     std::vector<std::pair<ObjectGuid, uint32>> staleCombatSince;  // members in combat with no enemy, since
+    std::vector<std::pair<ObjectGuid, uint32>> staleCombatEnded;  // bots whose stale combat was ended, last time
     // Group::GetFirstMember() (and PlayerbotAI::GetMaster() once mod-playerbots'
     // own RandomPlayerbotMgr::OnPlayerLogout clears it on a full logout) only ever resolve a live
     // Player*; a fully offline member/master produces no object at all, not merely a "not ready"

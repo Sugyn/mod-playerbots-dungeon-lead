@@ -12,6 +12,7 @@
 
 #include "DungeonLeadActions.h"
 #include "DungeonLeadConfig.h"
+#include "DungeonPack.h"
 #include "DungeonPartyState.h"
 #include "DungeonRouteMgr.h"
 #include "DungeonRunBack.h"
@@ -26,6 +27,7 @@
 #include "Playerbots.h"
 #include "Timer.h"
 
+#include <algorithm>
 #include <cmath>
 #include <list>
 
@@ -41,6 +43,74 @@ namespace
     bool IsBotMember(Player* p)
     {
         return DungeonLead::IsBotActor(p);
+    }
+
+    // Ends the combat of every bot of the party that has no enemy left (DungeonLeadKernel::EndsStaleCombat) and says what held
+    // it. Returns how many.
+    uint32 EndStaleCombat(PlayerbotAI* botAI, bool escalated)
+    {
+        Player* bot = botAI->GetBot();
+        Group* group = bot->GetGroup();
+        uint32 ended = 0;
+        DungeonLeadState& st = sDungeonRouteMgr.State(bot->GetGUID());
+        DungeonRoute const* const route = st.lfgId ? sDungeonRouteMgr.GetByLfgId(st.lfgId) : nullptr;
+        for (GroupReference* ref = group ? group->GetFirstMember() : nullptr; ref; ref = ref->next())
+        {
+            Player* m = ref->GetSource();
+            if (!m || !m->IsInWorld() || m->GetMap() != bot->GetMap())
+                continue;
+            auto const& refs = m->GetCombatManager().GetPvECombatRefs();
+            if (refs.empty())
+                continue;
+            DungeonLeadKernel::StaleCombatFacts f;
+            f.isBot = IsBotMember(m);
+            f.alive = m->IsAlive();
+            f.inCombat = m->IsInCombat();
+            f.fightsEnemy = f.inCombat && DungeonPartyState::MemberFightsEnemy(bot, m);
+            f.escalated = escalated;
+            f.holdersFar = true;
+            for (auto const& [guid, combat] : refs)
+            {
+                Unit* other = combat->GetOther(m);
+                if (!other || !other->IsAlive())
+                    continue;
+                bool const near = DungeonLeadKernel::EnemyCounts(other->IsInMap(m), m->GetDistance(other));
+                Creature* creature = other->ToCreature();
+                bool const boss = creature &&
+                                  (creature->IsDungeonBoss() || (route && DungeonPacks::IsRouteBossUnit(*route, creature))) &&
+                                  !DungeonLeadKernel::StuckIgnored(st.stuckIgnored, creature->GetGUID().GetRawValue());
+                Unit* victim = other->GetVictim();
+                Player* attacked = victim ? victim->GetCharmerOrOwnerPlayerOrPlayerItself() : nullptr;
+                if (attacked && group->IsMember(attacked->GetGUID()) && (near || !IsBotMember(attacked)))
+                    f.fightsEnemy = true;
+                f.holdersFar = f.holdersFar && !near && !boss;
+                f.bossNear = f.bossNear || (near && boss);
+            }
+            if (!DungeonLeadKernel::EndsStaleCombat(f))
+                continue;
+            Unit* holder = refs.begin()->second->GetOther(m);
+            Creature* creature = holder ? holder->ToCreature() : nullptr;
+            DungeonLead::RecordEventV2(botAI, "stale_combat_ended",
+                                       DungeonLeadKernel::JsonLine()
+                                           .Str("who", m->GetName())
+                                           .Num("combat_refs", uint32_t(refs.size()))
+                                           .Num("pvp_refs", uint32_t(m->GetCombatManager().GetPvPCombatRefs().size()))
+                                           .Str("holder", holder ? holder->GetName() : "")
+                                           .Num("holder_entry", uint32_t(holder ? holder->GetEntry() : 0))
+                                           .Num("holder_spawn", uint32_t(creature ? creature->GetSpawnId() : 0))
+                                           .Bool("holder_alive", holder && holder->IsAlive())
+                                           .Num("holder_dist", holder && holder->IsInMap(m) ? m->GetDistance(holder) : -1.f)
+                                           .Done());
+            m->GetCombatManager().EndAllPvECombat();
+            auto const it = std::find_if(st.staleCombatEnded.begin(), st.staleCombatEnded.end(),
+                                         [&](auto const& p) { return p.first == m->GetGUID(); });
+            if (it != st.staleCombatEnded.end())
+                it->second = getMSTime();
+            else
+                st.staleCombatEnded.emplace_back(m->GetGUID(), getMSTime());
+            ++ended;
+        }
+        return ended;
     }
 
     // The enemies that would take a member arriving alone at the leader's spot (DungeonLeadKernel::BringSpotDanger):
@@ -180,6 +250,12 @@ bool DungeonRecoveryController::Update(PlayerbotAI* botAI, DungeonPartySnapshot 
                                        .Str("how", "back_for_minute")
                                        .Str("state", DungeonLeadKernel::ToString(st.state))
                                        .Done());
+
+    if (bot->IsAlive() && !st.paused && getMSTimeDiff(st.staleCombatEndTs, now) >= DungeonLeadKernel::kStaleCombatAgainMs)
+    {
+        st.staleCombatEndTs = now;
+        EndStaleCombat(botAI, st.recovery.reason == RecoveryReason::PersistentWait && st.recovery.step == RecoveryStep::Escalate);
+    }
 
     // Only between fights, with the leader alive: in combat the fight comes first, and the
     // leader's own death is WipeRecovery.
@@ -533,7 +609,9 @@ bool DungeonRecoveryController::Update(PlayerbotAI* botAI, DungeonPartySnapshot 
             else
             {
                 st.bringHold = DungeonLeadKernel::GapClock();
-                detail += " action=none";
+                st.staleCombatEndTs = now;
+                uint32 const ended = observed == RecoveryReason::PersistentWait ? EndStaleCombat(botAI, true) : 0;
+                detail += ended ? " action=stale_combat_ended bots=" + std::to_string(ended) : std::string(" action=none");
             }
             LOG_INFO("playerbots.dungeonlead", "[DungeonLead] {} recovery escalate: {}", bot->GetName(), detail);
             DungeonLead::RecordEvent(botAI, "recovery_escalate", detail);

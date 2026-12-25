@@ -1000,7 +1000,9 @@ reorder a fight.
 
 Recovery reasons (fragmented party, lost member, dead member, lost leadership, unavailable master,
 persistent waits) each have an action, a timeout, an escalation and an abort. Escalation only ever
-moves bot members - a real player is never teleported. Dead bots come back like players: a
+moves bot members - a real player is never teleported. A bot held in combat by a unit that is out of reach and no
+boss is taken out of that combat; a persistent wait that escalates does the same for a unit near by that attacks
+nobody (`EndsStaleCombat`, event `stale_combat_ended`). Dead bots come back like players: a
 resurrecter of the party brings a bot back in place when it can (its release is held for that, and
 once the fight is over the leader orders the resurrecter to cast on it - only a bot resurrecter whose
 own target it is, that is in reach, standing still, out of combat, not casting and has the mana, every
