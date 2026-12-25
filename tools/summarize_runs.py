@@ -11,14 +11,23 @@ a failure before touching code. ALERT lines flag what should never happen in a h
 import csv
 import sys
 from collections import Counter, OrderedDict
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from tools.run_replay.schema import open_parts  # noqa: E402
 
 # failure reasons of a run the server ended (tools/run_replay/analyze_run.py: EXCLUDED_FAILURE_REASONS)
 EXCLUDED_REASONS = ("instance_reset", "setup_mismatch")
 
 
 def read(path):
-    with open(path, newline="", encoding="utf-8", errors="replace") as f:
-        return list(csv.reader(f))
+    """The rows of a file and of the older files it was renamed to (PATH.2, PATH.1, PATH), one header."""
+    rows = []
+    for _, f in open_parts(path, newline="", errors="replace"):
+        with f:
+            new = list(csv.reader(f))
+        rows += new[1:] if rows else new
+    return rows
 
 
 def main():

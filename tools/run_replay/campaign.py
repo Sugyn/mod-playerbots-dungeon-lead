@@ -24,6 +24,21 @@ def _write(path, text):
         f.write(text)
 
 
+def join_records(old, new):
+    """The raw lines of a run known so far joined with those of a later copy of the log, None when the
+    two do not agree. The later copy may go further and may have lost its first lines."""
+    a, b = old.splitlines(True), new.splitlines(True)
+    if not a or not b:
+        return old or new
+    if b[0] not in a:
+        return None
+    at = a.index(b[0])
+    common = min(len(a) - at, len(b))
+    if a[at:at + common] != b[:common]:
+        return None
+    return "".join(a + b[common:])
+
+
 def _json(obj):
     return json.dumps(obj, indent=1, sort_keys=True, ensure_ascii=False) + "\n"
 
@@ -62,12 +77,11 @@ def build(events_path, campaigns_path, campaign_id, out_root):
 
     # raw lines of this campaign's runs, verbatim
     raw = {}
-    with open(events_path, encoding="utf-8") as f:
-        for line in f:
-            if f'"campaign_id":"{campaign_id}"' not in line:
-                continue
-            ev = json.loads(line)
-            raw.setdefault(ev["run_id"], []).append(line if line.endswith("\n") else line + "\n")
+    for _, _, line in schema.lines(events_path):
+        if f'"campaign_id":"{campaign_id}"' not in line:
+            continue
+        ev = json.loads(line)
+        raw.setdefault(ev["run_id"], []).append(line if line.endswith("\n") else line + "\n")
 
     started = next((r for r in records if r.get("record") == "campaign_started"), {})
     entries = []
@@ -77,10 +91,12 @@ def build(events_path, campaigns_path, campaign_id, out_root):
         new = "".join(lines)
         old = open(raw_path, encoding="utf-8").read() if os.path.exists(raw_path) else ""
         if new != old:
-            # the server file only grows: a later copy may extend the raw record, never change it
-            if not new.startswith(old):
+            # a later copy may extend the raw record or miss its beginning (the server deletes its
+            # oldest files), never change it
+            joined = join_records(old, new)
+            if joined is None:
                 raise SystemExit(f"run {run_id}: raw record changed, refusing to overwrite {raw_path}")
-            _write(raw_path, new)
+            _write(raw_path, joined)
         evs, dropped = schema.load_events(raw_path, run_id)
         m = model.reconstruct(evs, dropped)
         from .cli import campaign_result  # same matching rule as the CLI

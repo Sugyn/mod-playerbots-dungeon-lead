@@ -354,6 +354,7 @@ namespace
             {
                 registered = true;
                 LOG_INFO("playerbots", "[DungeonLead] module loaded, world tick reached - registering...");
+                DungeonLead::StartTelemetry();
                 RegisterEverywhere();
                 InjectIntoDefaultStrategies();
                 // Route/config/mmap digests once, here on the world thread, not on the first event

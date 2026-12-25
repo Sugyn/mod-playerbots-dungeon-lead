@@ -502,7 +502,8 @@ account. Reports without the notes below cannot be acted on. Questions go to
    recreated). The files: `DungeonLeadSessions.csv` (a row for every event of every run, each run with
    its own `run_id`), `DungeonLeadRuns.csv` (a row per finished run), `DungeonLeadDebug.log` (the
    detailed notes) and `DungeonLeadEvents.v2.jsonl` (every event as structured data,
-   [format](docs/telemetry-schema-v2.md)).
+   [format](docs/telemetry-schema-v2.md)). A full file is renamed: the rows before those of
+   `DungeonLeadSessions.csv` are in `DungeonLeadSessions.csv.1`, the older ones in `.2` and so on.
 3. **Find the rows of your run.** Open `DungeonLeadSessions.csv` in a spreadsheet program (the first
    row names the columns). Your run is the one with the newest `timestamp`; its number is also in the
    bot's answer to `startdungeon status` ("run #..."). Keep the rows whose `run_id` is that number, and

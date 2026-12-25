@@ -22,6 +22,7 @@
 #include <set>
 #include "DungeonGearSummary.h"
 #include "DungeonLeadKernels.h"
+#include "DungeonLogFiles.h"
 #include "DungeonPack.h"
 #include "DungeonInteractionController.h"
 #include "GameObject.h"
@@ -215,36 +216,48 @@ namespace
     // FlushTelemetry() - see DungeonTelemetryBuffer.h. 20000 lines is minutes of a busy server.
     DungeonLeadKernel::TelemetryBuffer g_telemetry(20000);
 
-    // Files are opened once, on first write, and kept open for the life of the process. Only the
-    // world thread (FlushTelemetry) touches them.
-    FILE* OpenPersistent(char const* path, FILE*& handle)
+    // The data files, in TelemetryFile order, with their limits (DungeonLogFiles.h). Only the world
+    // thread (FlushTelemetry, StartTelemetry) touches them.
+    char const* const kLogNames[DungeonLeadKernel::TelemetrySinkHealth::kFiles] = {
+        "DungeonLeadSessions.csv", "DungeonLeadRuns.csv", "DungeonLeadDebug.log", "DungeonLeadEvents.v2.jsonl",
+        "DungeonLeadCampaigns.jsonl"};
+    DungeonLeadKernel::LogFiles g_logFiles("", {
+        {kLogNames[0], "timestamp,run_id,player,lfg_id,dungeon,tank,group_members,event,detail,outcome,"
+                       "failure_domain,failure_reason,map_id,instance_id,state,step,pack_id\n"},
+        {kLogNames[1], "ended_at,run_id,tank,lfg_id,dungeon,origin,outcome,failure_domain,failure_reason,"
+                       "skipped_steps,wipes,duration_ms,terminal_reason\n"},
+        {kLogNames[2], ""},
+        {kLogNames[3], ""},
+        {kLogNames[4], ""}});
+
+    uint64 SteadyMs()
     {
-        if (!handle)
-            handle = fopen(path, "a");
-        return handle;
+        return uint64(std::chrono::duration_cast<std::chrono::milliseconds>(
+                          std::chrono::steady_clock::now().time_since_epoch()).count());
     }
 
-    FILE* g_sessionsLogFile = nullptr;
-    FILE* g_runsLogFile = nullptr;
-    FILE* g_debugLogFile = nullptr;
-    FILE* g_eventsV2File = nullptr;
-    FILE* g_campaignsFile = nullptr;
+    void ApplyLogLimits()
+    {
+        DungeonLeadKernel::LogLimits limits;
+        limits.maxFileBytes = uint64(sDungeonLeadConfig.dungeonLeadLogMaxFileMB) << 20;
+        limits.keepFiles = sDungeonLeadConfig.dungeonLeadLogKeepFiles;
+        limits.totalBytes = uint64(sDungeonLeadConfig.dungeonLeadLogTotalMB) << 20;
+        g_logFiles.SetLimits(limits);
+    }
+
+    void ReportLogFiles()
+    {
+        for (std::string const& p : g_logFiles.TakeProblems())
+            LOG_ERROR("playerbots.dungeonlead", "[DungeonLead] log files: {}", p);
+        for (std::string const& r : g_logFiles.TakeRemoved())
+            LOG_INFO("playerbots.dungeonlead", "[DungeonLead] log files: over the limit, deleted {}", r);
+    }
+
     DungeonLeadKernel::TelemetrySinkHealth g_sinkHealth;  // world thread only (FlushTelemetry)
     // GuardActiveSessions pass durations since the last heartbeat (world thread only)
     DungeonLeadKernel::DurationWindow g_guardCost;
     // the same passes by section (heartbeat guard_parts_us; world thread only)
     DungeonLeadKernel::GuardParts g_guardParts;
-
-    // Writes the header into a fresh (empty) file the first time it is opened.
-    void EnsureHeader(FILE* f, bool& done, char const* header)
-    {
-        if (done)
-            return;
-        fseek(f, 0, SEEK_END);
-        if (ftell(f) == 0)
-            fputs(header, f);
-        done = true;
-    }
 
     // Session correlation id: every telemetry row from one "startdungeon" run carries the same
     // value, so a bug report's CSV rows (which interleave every dungeon-lead bot on the whole
@@ -559,6 +572,16 @@ namespace
                             std::string const* detail, std::string const& payload)
     {
         using DungeonLeadKernel::JsonLine;
+        // Liveness counts progress events only; a fight's own watch counts fewer still. The run needs
+        // these times and the numbering with the event log off too.
+        if (DungeonLeadKernel::LivenessCountsEvent(event))
+            st.lastEventTs = getMSTime();
+        if (DungeonLeadKernel::FightCountsEvent(event))
+            st.fightEventTs = getMSTime();
+        ++st.eventSeq;
+        if (!sDungeonLeadConfig.dungeonLeadEventLog)
+            return "";
+
         DungeonRoute const* route = st.lfgId ? sDungeonRouteMgr.GetByLfgId(st.lfgId) : nullptr;
         std::string p = "{";
         if (detail)
@@ -571,14 +594,9 @@ namespace
         }
         p += "}";
 
-        // Liveness counts progress events only; a fight's own watch counts fewer still.
-        if (DungeonLeadKernel::LivenessCountsEvent(event))
-            st.lastEventTs = getMSTime();
-        if (DungeonLeadKernel::FightCountsEvent(event))
-            st.fightEventTs = getMSTime();
         JsonLine j;
         j.Num("schema_version", int32_t(DungeonLeadKernel::kTelemetrySchemaVersion))
-            .Num("event_seq", uint32_t(++st.eventSeq))
+            .Num("event_seq", uint32_t(st.eventSeq))
             .Str("event_type", event)
             .Str("run_id", std::to_string(st.runId))
             .Str("campaign_id", st.campaignId)
@@ -615,6 +633,13 @@ namespace
             .Close()
             .Raw("payload", p);
         return j.Done() + "\n";
+    }
+
+    // An empty line is an event with the event log off (AiPlayerbot.DungeonLead.EventLog = 0).
+    void PushV2(std::string line)
+    {
+        if (!line.empty())
+            g_telemetry.Push(DungeonLeadKernel::TelemetryFile::EventsV2, std::move(line));
     }
 
     std::string FormatLogTimestamp()
@@ -916,6 +941,9 @@ void DungeonLead::RecordEvent(PlayerbotAI* botAI, std::string const& event, std:
     if (!sDungeonRouteMgr.HasState(bot->GetGUID()))
         return;  // an event belongs to a run; a bot without a session has none
     DungeonLeadState& st = sDungeonRouteMgr.State(bot->GetGUID());
+    PushV2(BuildV2Line(bot, st, event, &detail, payload));
+    if (!sDungeonLeadConfig.dungeonLeadEventLog)
+        return;
     Player* master = botAI->GetMaster();
     DungeonRoute const* route = st.lfgId ? sDungeonRouteMgr.GetByLfgId(st.lfgId) : nullptr;
 
@@ -928,7 +956,6 @@ void DungeonLead::RecordEvent(PlayerbotAI* botAI, std::string const& event, std:
          << "\",\"" << ToString(st.failureReason) << "\"," << bot->GetMapId() << "," << bot->GetInstanceId() << ",\""
          << DungeonLeadKernel::ToString(st.state) << "\"," << st.stepIndex << "," << st.packId << "\n";
     g_telemetry.Push(DungeonLeadKernel::TelemetryFile::Sessions, line.str());
-    g_telemetry.Push(DungeonLeadKernel::TelemetryFile::EventsV2, BuildV2Line(bot, st, event, &detail, payload));
 }
 
 void DungeonLead::RecordEventV2(PlayerbotAI* botAI, std::string const& event, std::string const& payload)
@@ -937,7 +964,7 @@ void DungeonLead::RecordEventV2(PlayerbotAI* botAI, std::string const& event, st
     if (!sDungeonRouteMgr.HasState(bot->GetGUID()))
         return;
     DungeonLeadState& st = sDungeonRouteMgr.State(bot->GetGUID());
-    g_telemetry.Push(DungeonLeadKernel::TelemetryFile::EventsV2, BuildV2Line(bot, st, event, nullptr, payload));
+    PushV2(BuildV2Line(bot, st, event, nullptr, payload));
 }
 
 void DungeonLead::RecordRunEventAfterSession(ObjectGuid tank, DungeonRunTag& tag, std::string const& event,
@@ -963,7 +990,7 @@ void DungeonLead::RecordRunEventAfterSession(ObjectGuid tank, DungeonRunTag& tag
                 line = BuildV2Line(e, live, event, nullptr, payload);
             }
             tag.eventSeq = live.eventSeq;
-            g_telemetry.Push(DungeonLeadKernel::TelemetryFile::EventsV2, line);
+            PushV2(line);
             return;
         }
     }
@@ -1002,7 +1029,7 @@ void DungeonLead::RecordRunEventAfterSession(ObjectGuid tank, DungeonRunTag& tag
         line = BuildV2Line(e, scratch, event, nullptr, payload);
     }
     tag.eventSeq = scratch.eventSeq;
-    g_telemetry.Push(DungeonLeadKernel::TelemetryFile::EventsV2, line);
+    PushV2(line);
 }
 
 void DungeonLead::SamplePosition(PlayerbotAI* botAI, DungeonLeadState& st)
@@ -2409,6 +2436,14 @@ void DungeonLead::RecordDebug(PlayerbotAI* /*botAI*/, std::string const& line)
     g_telemetry.Push(DungeonLeadKernel::TelemetryFile::Debug, FormatLogTimestamp() + " " + line + "\n");
 }
 
+void DungeonLead::StartTelemetry()
+{
+    g_logFiles.SetExtras(sLog->GetLogsDir(), "DungeonLeadScan_lfg");
+    ApplyLogLimits();
+    g_logFiles.Enforce(SteadyMs());
+    ReportLogFiles();
+}
+
 void DungeonLead::FlushTelemetry(bool force)
 {
     static uint32 lastFlushTs = 0;
@@ -2423,6 +2458,7 @@ void DungeonLead::FlushTelemetry(bool force)
     if (!force && (!lastHeartbeatTs || GetMSTimeDiffToNow(lastHeartbeatTs) >= 60000))
     {
         lastHeartbeatTs = getMSTime();
+        g_logFiles.Refresh();
         g_telemetry.Push(DungeonLeadKernel::TelemetryFile::Campaigns,
                          DungeonLeadKernel::JsonLine()
                                  .Num("schema_version", 2u)
@@ -2464,83 +2500,59 @@ void DungeonLead::FlushTelemetry(bool force)
     if (lines.empty() && !dropped)
         return;
 
-    static bool sessionsHeader = false, runsHeader = false;
-    FILE* sessions = OpenPersistent("DungeonLeadSessions.csv", g_sessionsLogFile);
-    FILE* runs = OpenPersistent("DungeonLeadRuns.csv", g_runsLogFile);
-    OpenPersistent("DungeonLeadDebug.log", g_debugLogFile);
-    FILE* eventsV2 = OpenPersistent("DungeonLeadEvents.v2.jsonl", g_eventsV2File);
-    OpenPersistent("DungeonLeadCampaigns.jsonl", g_campaignsFile);
-    if (sessions)
-        EnsureHeader(sessions, sessionsHeader,
-                     "timestamp,run_id,player,lfg_id,dungeon,tank,group_members,event,detail,outcome,"
-                     "failure_domain,failure_reason,map_id,instance_id,state,step,pack_id\n");
-    if (runs)
-        EnsureHeader(runs, runsHeader,
-                     "ended_at,run_id,tank,lfg_id,dungeon,origin,outcome,failure_domain,failure_reason,"
-                     "skipped_steps,wipes,duration_ms,terminal_reason\n");
-
+    ApplyLogLimits();
     // Every line that does not reach its file is counted (g_sinkHealth) and reported to
     // the core log, which does not depend on these files. A file that failed is closed and opened
-    // again on the next flush - one attempt per flush, no retry loop, lines are not re-queued.
+    // again by its next line; lines are not re-queued.
     using DungeonLeadKernel::TelemetryFile;
     constexpr size_t kFiles = DungeonLeadKernel::TelemetrySinkHealth::kFiles;
-    FILE** const handles[kFiles] = {&g_sessionsLogFile, &g_runsLogFile, &g_debugLogFile, &g_eventsV2File,
-                                     &g_campaignsFile};  // TelemetryFile order
-    char const* const names[kFiles] = {"DungeonLeadSessions.csv", "DungeonLeadRuns.csv", "DungeonLeadDebug.log",
-                                       "DungeonLeadEvents.v2.jsonl", "DungeonLeadCampaigns.jsonl"};
+    uint64 const nowMs = SteadyMs();
+    g_logFiles.BeginBatch();
     uint64 written[kFiles] = {};
     uint64 lost[kFiles] = {};
-    bool failed[kFiles] = {};
     for (DungeonLeadKernel::TelemetryLine const& l : lines)
     {
         size_t const i = size_t(l.file);
-        FILE* f = i < kFiles ? *handles[i] : nullptr;
-        if (!f)
-            ++lost[i < kFiles ? i : size_t(TelemetryFile::Debug)];
-        else if (fputs(l.text.c_str(), f) == EOF)
-        {
-            ++lost[i];
-            failed[i] = true;
-        }
+        if (i >= kFiles)
+            ++lost[size_t(TelemetryFile::Debug)];
         else
-            ++written[i];
+            ++(g_logFiles.Write(i, l.text, nowMs) ? written[i] : lost[i]);
     }
     if (dropped)
     {
         // a gap in the record is reported, never silent
         LOG_ERROR("playerbots.dungeonlead", "[DungeonLead] telemetry buffer full - {} line(s) dropped", dropped);
-        if (sessions)
-            fprintf(sessions, "%s,0,\"?\",0,\"?\",\"?\",\"\",\"telemetry_dropped\",\"%llu lines\",\"\",\"\",\"\",0,0,\"\",0,0\n",
-                    FormatLogTimestamp().c_str(), static_cast<unsigned long long>(dropped));
-        if (eventsV2)
-            fprintf(eventsV2, "{\"schema_version\":%d,\"event_type\":\"telemetry_dropped\",\"wall_time\":\"%s\","
-                              "\"payload\":{\"lines\":%llu}}\n",
-                    DungeonLeadKernel::kTelemetrySchemaVersion, WallTimeIso().c_str(),
-                    static_cast<unsigned long long>(dropped));
+        if (sDungeonLeadConfig.dungeonLeadEventLog)
+        {
+            g_logFiles.Write(size_t(TelemetryFile::Sessions),
+                             FormatLogTimestamp() + ",0,\"?\",0,\"?\",\"?\",\"\",\"telemetry_dropped\",\"" +
+                                 std::to_string(dropped) + " lines\",\"\",\"\",\"\",0,0,\"\",0,0\n",
+                             nowMs);
+            g_logFiles.Write(size_t(TelemetryFile::EventsV2),
+                             "{\"schema_version\":" + std::to_string(DungeonLeadKernel::kTelemetrySchemaVersion) +
+                                 ",\"event_type\":\"telemetry_dropped\",\"wall_time\":\"" + WallTimeIso() +
+                                 "\",\"payload\":{\"lines\":" + std::to_string(dropped) + "}}\n",
+                             nowMs);
+        }
     }
     for (size_t i = 0; i < kFiles; ++i)
     {
-        FILE*& f = *handles[i];
-        if (f && (fflush(f) != 0 || ferror(f)))
-            failed[i] = true;
-        if (failed[i])
+        if (!g_logFiles.Flush(i))
         {
             lost[i] += written[i];  // not confirmed on disk
             written[i] = 0;
-            if (f)
-                fclose(f);
-            f = nullptr;
         }
         if (g_sinkHealth.Record(TelemetryFile(i), written[i], lost[i]))
         {
             if (g_sinkHealth.failing[i])
                 LOG_ERROR("playerbots.dungeonlead", "[DungeonLead] telemetry file {} failing - {} line(s) lost ({} in total)",
-                          names[i], lost[i], g_sinkHealth.lost[i]);
+                          kLogNames[i], lost[i], g_sinkHealth.lost[i]);
             else
                 LOG_INFO("playerbots.dungeonlead", "[DungeonLead] telemetry file {} writing again ({} line(s) lost in total)",
-                         names[i], g_sinkHealth.lost[i]);
+                         kLogNames[i], g_sinkHealth.lost[i]);
         }
     }
+    ReportLogFiles();
     static uint32 lastLossReportTs = 0;
     if (g_sinkHealth.AnyFailing() && (!lastLossReportTs || GetMSTimeDiffToNow(lastLossReportTs) >= 60000))
     {
@@ -3221,14 +3233,13 @@ namespace
             e.z = st.sampleZ;
         }
         std::string const detail = how + " state=" + DungeonLeadKernel::ToString(st.state);
-        g_telemetry.Push(DungeonLeadKernel::TelemetryFile::EventsV2,
-                         BuildV2Line(e, st, "leader_disconnected", &detail,
-                                     DungeonLeadKernel::JsonLine()
-                                         .Str("how", how)
-                                         .Str("last_state", DungeonLeadKernel::ToString(st.state))
-                                         .Num("ms_gone", msGone)
-                                         .Bool("position_known", st.sampleHave)
-                                         .Done()));
+        PushV2(BuildV2Line(e, st, "leader_disconnected", &detail,
+                DungeonLeadKernel::JsonLine()
+                    .Str("how", how)
+                    .Str("last_state", DungeonLeadKernel::ToString(st.state))
+                    .Num("ms_gone", msGone)
+                    .Bool("position_known", st.sampleHave)
+                    .Done()));
     }
 
     // Closes out the session of a leader that has left the world, from the session's state alone
