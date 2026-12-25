@@ -446,172 +446,162 @@ Legend: `spawn` = static spawn in `creature` table (entry + x/y/z resolved), `sc
 ### Gnomeregan (LFD 14, map 90)
 
 1. **Gnomeregan path entrance tunnel** *(optional)* — entry 1 @ (-404.9, 43.3, -154.8) — path anchor: first leg of the way from the entrance to the west tunnel
-2. **Irradiated Pillager** *(optional)* — entry 6329 @ (-397.2, 50.2, -154.7) — the way to Blastmaster Emi Shortfuse: lone Irradiated Pillager
-3. **Irradiated Pillager** *(optional)* — entry 6329 @ (-410.2, 39.5, -154.7) — the way to Blastmaster Emi Shortfuse: lone Irradiated Pillager
-4. **Caverndeep Burrower** *(optional)* — entry 6206 @ (-451.3, 40.4, -154.7) — the way to Blastmaster Emi Shortfuse: a Caverndeep Burrower and an Irradiated Pillager
-5. **Irradiated Pillager** *(optional)* — entry 6329 @ (-472.1, 43.8, -154.7) — the way to Blastmaster Emi Shortfuse: lone Irradiated Pillager
-6. **Gnomeregan path west tunnel** *(optional)* — entry 1 @ (-465.4, 44.8, -154.7) — path anchor: west end of the entrance tunnel; the side corridor to Emi branches south from here
-7. **path Gnomeregan path west tunnel to Blastmaster Emi Shortfuse 1** *(optional)* — entry 1 @ (-480, 50.3, -155.6) — path anchor: the way from Gnomeregan path west tunnel to Blastmaster Emi Shortfuse (the straight line leaves the mesh)
-8. **Caverndeep Burrower** *(optional)* — entry 6206 @ (-499.7, 43.3, -156.4) — the way to Blastmaster Emi Shortfuse: lone Caverndeep Burrower
-9. **Irradiated Pillager** *(optional)* — entry 6329 @ (-524.1, 17.9, -156.4) — the way to Blastmaster Emi Shortfuse: lone Irradiated Pillager
-10. **Gnomeregan path side corridor north** *(optional)* — entry 1 @ (-522.2, 14.1, -156.5) — path anchor: north end of the side corridor to Emi
-11. **path Gnomeregan pat to Blastmaster Em 1** *(optional)* — entry 1 @ (-533.2, -6.1, -156.3) — path anchor: the way from Gnomeregan path side corridor north to Blastmaster Emi Shortfuse (a leg of 96 yd of path and the straight line leaves the mesh)
-12. **path Gnomeregan pat to Blastmaster Em 2** *(optional)* — entry 1 @ (-535, -65.7, -150) — path anchor: the way from Gnomeregan path side corridor north to Blastmaster Emi Shortfuse (a leg of 96 yd of path and the straight line leaves the mesh)
-13. **Gnomeregan path side corridor middle** *(optional)* — entry 1 @ (-528.4, -77.1, -153.2) — path anchor: middle of the side corridor to Emi
-14. **Gnomeregan path side corridor south** *(optional)* — entry 1 @ (-516.4, -118.2, -156.1) — path anchor: south end of the side corridor; Emi stands 20 yd on
-15. **Blastmaster Emi Shortfuse** **[event]** — entry 7998 @ (-514.9, -138.5, -152.4) — Grubbis event: a player takes her gossip option and Emi walks the corridor north with waves from both sides; Grubbis comes with the last wave (script-spawned)
-16. **Grubbis** **[event]** `script` — entry 7361 (no static spawn)
-17. **path Blastmaster Emi Shortfuse to Electrocutioner 6000 1** *(optional)* — entry 1 @ (-517.1, -108.5, -154.6) — path anchor: the way from Blastmaster Emi Shortfuse to Electrocutioner 6000 (a leg of 106 yd of path and the straight line leaves the mesh)
-18. **path Blastmaster Emi Shortfuse to Electrocutioner 6000 2** *(optional)* — entry 1 @ (-535, -66.1, -150) — path anchor: the way from Blastmaster Emi Shortfuse to Electrocutioner 6000 (a leg of 106 yd of path and the straight line leaves the mesh)
-19. **Gnomeregan path side corridor way back** *(optional)* — entry 1 @ (-533.4, -36.7, -153.2) — path anchor: the way back from Emi up the side corridor (a shorter leg for the pathfinder than the walk straight back to the junction)
-20. **Gnomeregan path Grubbis to Electrocutioner 6000 1** *(optional)* — entry 1 @ (-532.2, -5.9, -155.5) — path anchor: the way from Grubbis to Electrocutioner 6000 (a leg of 118 yd of path and the straight line leaves the mesh)
-21. **Gnomeregan path Grubbis to Electrocutioner 6000 2** *(optional)* — entry 1 @ (-525.3, 18.9, -156.3) — path anchor: the way from Grubbis to Electrocutioner 6000 (a leg of 118 yd of path and the straight line leaves the mesh)
-22. **Gnomeregan path Grubbis to Electrocutioner 6000 3** *(optional)* — entry 1 @ (-494.4, 55.7, -156.4) — path anchor: the way from Grubbis to Electrocutioner 6000 (a leg of 118 yd of path and the straight line leaves the mesh)
-23. **Irradiated Pillager** *(optional)* — entry 6329 @ (-497, 67.8, -154.7) — the way to Electrocutioner 6000: lone Irradiated Pillager
-24. **Gnomeregan path tunnel junction** *(optional)* — entry 1 @ (-497, 56.6, -157) — path anchor: where the side corridor meets the entrance tunnel; the long walk north starts here
-25. **Gnomeregan path Grubbis to Electrocutioner 6000 4** *(optional)* — entry 1 @ (-503.1, 81.5, -154.7) — path anchor: the way from Grubbis to Electrocutioner 6000 (a leg of 60 yd of path)
-26. **Irradiated Pillager** *(optional)* — entry 6329 @ (-507.7, 110.8, -154.7) — the way to Electrocutioner 6000: two Irradiated Pillagers and a Caverndeep Burrower
-27. **Irradiated Pillager** *(optional)* — entry 6329 @ (-500.5, 145.5, -154.6) — the way to Electrocutioner 6000: lone Irradiated Pillager
-28. **Gnomeregan path north corridor** *(optional)* — entry 1 @ (-503.4, 145.4, -154.7) — path anchor: north corridor above the ramp
-29. **Gnomeregan path Grubbis to Electrocutioner 6000 5** *(optional)* — entry 1 @ (-494.5, 152.3, -154.5) — path anchor: the way from Grubbis to Electrocutioner 6000 (the straight line leaves the mesh)
-30. **Gnomeregan path Grubbis to Electrocutioner 6000 6** *(optional)* — entry 1 @ (-494.1, 160.1, -154.5) — path anchor: the way from Grubbis to Electrocutioner 6000 (the straight line leaves the mesh)
-31. **Irradiated Pillager** *(optional)* — entry 6329 @ (-506.6, 182.6, -155.2) — the way to Electrocutioner 6000: lone Irradiated Pillager
-32. **Gnomeregan path Grubbis to Electrocutioner 6000 7** *(optional)* — entry 1 @ (-499.9, 193.3, -155.2) — path anchor: the way from Grubbis to Electrocutioner 6000 (a leg of 96 yd of path and the straight line leaves the mesh)
-33. **Gnomeregan path Grubbis to Electrocutioner 6000 8** *(optional)* — entry 1 @ (-491.8, 202.4, -159.8) — path anchor: the way from Grubbis to Electrocutioner 6000 (a leg of 96 yd of path and the straight line leaves the mesh)
-34. **Gnomeregan path Grubbis to Electrocutioner 6000 9** *(optional)* — entry 1 @ (-499.8, 226.9, -174) — path anchor: the way from Grubbis to Electrocutioner 6000 (a leg of 96 yd of path and the straight line leaves the mesh)
-35. **Holdout Warrior** *(optional)* — entry 6391 @ (-526.8, 202.1, -193.6) — the way to Electrocutioner 6000: lone Holdout Warrior
-36. **Gnomeregan path ramp foot** *(optional)* — entry 1 @ (-520.6, 201.7, -192.2) — path anchor: foot of the spiral ramp that leads down to the gear hall (the ramp winds out and back; the path is more than twice the straight line)
-37. **Holdout Warrior** *(optional)* — entry 6391 @ (-543.7, 167.1, -193.7) — the way to Electrocutioner 6000: two Holdout Warriors
-38. **Gnomeregan path Grubbis to Electrocutioner 6000 10** *(optional)* — entry 1 @ (-551.3, 149.3, -201.9) — path anchor: the way from Grubbis to Electrocutioner 6000 (the straight line leaves the mesh)
-39. **Irradiated Pillager** *(optional)* — entry 6329 @ (-546.1, 137.8, -202.1) — the way to Electrocutioner 6000: two Irradiated Pillagers
-40. **Gnomeregan path gear hall west** *(optional)* — entry 1 @ (-546.2, 142.1, -202.2) — path anchor: west side of the gear hall
-41. **Gnomeregan path Grubbis to Electrocutioner 6000 11** *(optional)* — entry 1 @ (-530.4, 114.1, -204.4) — path anchor: the way from Grubbis to Electrocutioner 6000 (a leg of 63 yd of path and the straight line leaves the mesh)
-42. **Gnomeregan path gear hall east** *(optional)* — entry 1 @ (-507.8, 95.8, -208.3) — path anchor: east side of the gear hall
-43. **Corrosive Lurker** *(optional)* — entry 6219 @ (-491.2, 82.4, -206.4) — the way to Electrocutioner 6000: lone Corrosive Lurker
-44. **Irradiated Horror** *(optional)* — entry 6220 @ (-472.2, 67.7, -208.5) — the way to Electrocutioner 6000: lone Irradiated Horror
-45. **Viscous Fallout** *(optional)* — entry 7079 @ (-471.4, 48.5, -208) — Hall of Gears
-46. **Irradiated Slime** *(optional)* — entry 6218 @ (-456.8, 92.3, -210) — the way to Electrocutioner 6000: lone Irradiated Slime
-47. **Irradiated Horror** *(optional)* — entry 6220 @ (-452.9, 118.5, -210.3) — the way to Electrocutioner 6000: lone Irradiated Horror
-48. **Gnomeregan path gear hall north** *(optional)* — entry 1 @ (-453.2, 134.2, -209.9) — path anchor: the hall leads north towards the sentry halls
-49. **Irradiated Horror** *(optional)* — entry 6220 @ (-445, 174.4, -208.7) — the way to Electrocutioner 6000: lone Irradiated Horror
-50. **Mobile Alert System** *(optional)* — entry 7849 @ (-446.1, 224.4, -207.9) — the way to Electrocutioner 6000: lone Mobile Alert System
-51. **Gnomeregan path sentry hall south** *(optional)* — entry 1 @ (-448, 214.8, -207.9) — path anchor: south end of the sentry halls
-52. **Gnomeregan path Grubbis to Electrocutioner 6000 12** *(optional)* — entry 1 @ (-448.3, 242.7, -207.8) — path anchor: the way from Grubbis to Electrocutioner 6000 (the straight line leaves the mesh)
-53. **Mechanized Sentry** *(optional)* — entry 6233 @ (-455, 257.6, -207.8) — the way to Electrocutioner 6000: two Mechanized Sentrys
-54. **Leprous Defender** *(optional)* — entry 6223 @ (-468, 262.7, -207.8) — the way to Electrocutioner 6000: a Leprous Defender and a Mechanized Sentry
-55. **Gnomeregan path sentry hall north** *(optional)* — entry 1 @ (-468.4, 264.9, -207.9) — path anchor: north end of the sentry halls
-56. **Leprous Defender** *(optional)* — entry 6223 @ (-490.5, 272.7, -211) — the way to Electrocutioner 6000: lone Leprous Defender
-57. **Mechanized Sentry** *(optional)* — entry 6233 @ (-516.4, 281.1, -211.5) — the way to Electrocutioner 6000: lone Mechanized Sentry
-58. **Mechanized Sentry** *(optional)* — entry 6233 @ (-539, 299.7, -213.3) — the way to Electrocutioner 6000: lone Mechanized Sentry
-59. **Gnomeregan path lower ramp** *(optional)* — entry 1 @ (-532.5, 297.7, -212.1) — path anchor: top of the ramp that leads down to the lower hall
-60. **Gnomeregan path Grubbis to Electrocutioner 6000 13** *(optional)* — entry 1 @ (-535.2, 309.4, -216.7) — path anchor: the way from Grubbis to Electrocutioner 6000 (the straight line leaves the mesh)
-61. **Gnomeregan path lower ramp foot** *(optional)* — entry 1 @ (-548.9, 349.9, -230.3) — path anchor: foot of the lower ramp
-62. **Mechanized Sentry** *(optional)* — entry 6233 @ (-538.5, 370.8, -231.4) — the way to Electrocutioner 6000: lone Mechanized Sentry
-63. **Leprous Technician** *(optional)* — entry 6222 @ (-532, 416.3, -230.5) — the way to Electrocutioner 6000: a Leprous Assistant and a Leprous Technician
-64. **Gnomeregan path lower hall west** *(optional)* — entry 1 @ (-532.4, 408, -230.6) — path anchor: lower hall west
-65. **Gnomeregan path Grubbis to Electrocutioner 6000 14** *(optional)* — entry 1 @ (-505.6, 423.5, -230.5) — path anchor: the way from Grubbis to Electrocutioner 6000 (a leg of 62 yd of path)
-66. **Leprous Assistant** *(optional)* — entry 7603 @ (-480.3, 440.9, -230.5) — the way to Electrocutioner 6000: four Leprous Assistants and a Mechanized Sentry
-67. **Leprous Assistant** *(optional)* — entry 7603 @ (-464.1, 453.5, -230.5) — the way to Electrocutioner 6000: two Leprous Assistants
-68. **Gnomeregan path lower hall east** *(optional)* — entry 1 @ (-471.5, 446.5, -230.6) — path anchor: lower hall east
-69. **Leprous Assistant** *(optional)* — entry 7603 @ (-469.3, 480, -230.6) — the way to Electrocutioner 6000: four Leprous Assistants and a Mechanized Sentry
-70. **Leprous Assistant** *(optional)* — entry 7603 @ (-467.9, 517, -230.5) — the way to Electrocutioner 6000: a Leprous Assistant and a Leprous Technician
-71. **Gnomeregan path lower hall north** *(optional)* — entry 1 @ (-465.6, 512.2, -230.6) — path anchor: lower hall north
-72. **Mechanized Sentry** *(optional)* — entry 6233 @ (-480, 553.2, -230.6) — the way to Electrocutioner 6000: four Leprous Assistants, a Leprous Technician and a Mechanized Sentry
-73. **Gnomeregan path Grubbis to Electrocutioner 6000 15** *(optional)* — entry 1 @ (-486.4, 565.3, -230.5) — path anchor: the way from Grubbis to Electrocutioner 6000 (the straight line leaves the mesh)
-74. **Leprous Technician** *(optional)* — entry 6222 @ (-515.6, 587.2, -230.6) — the way to Electrocutioner 6000: lone Leprous Technician
-75. **Gnomeregan path lower hall corner** *(optional)* — entry 1 @ (-531.5, 587.7, -230.6) — path anchor: north corner of the lower hall; the ramp up to Electrocutioner 6000 starts here
-76. **Gnomeregan path Grubbis to Electrocutioner 6000 16** *(optional)* — entry 1 @ (-543.4, 534, -216.6) — path anchor: the way from Grubbis to Electrocutioner 6000 (a leg of 89 yd of path and the straight line leaves the mesh)
-77. **Electrocutioner 6000** — entry 6235 @ (-552, 502.9, -216.7) — drops the Workshop Key; the Workshop Door it opens is not on the way to the later bosses
-78. **Gnomeregan path Electrocutioner 6000 to Crowd Pummeler 9-60 1** *(optional)* — entry 1 @ (-546.8, 533.6, -216.4) — path anchor: the way from Electrocutioner 6000 to Crowd Pummeler 9-60 (a leg of 105 yd of path and the straight line leaves the mesh)
-79. **Gnomeregan path Electrocutioner 6000 to Crowd Pummeler 9-60 2** *(optional)* — entry 1 @ (-536.9, 582.8, -229.3) — path anchor: the way from Electrocutioner 6000 to Crowd Pummeler 9-60 (a leg of 105 yd of path and the straight line leaves the mesh)
-80. **Leprous Assistant** *(optional)* — entry 7603 @ (-552.4, 597.7, -230.6) — the way to Crowd Pummeler 9-60: two Leprous Assistants
-81. **Gnomeregan path lower hall far west** *(optional)* — entry 1 @ (-576, 588, -230) — path anchor: on the floor of the lower hall west of the ramp; the way to the next boss leaves the hall here
-82. **Leprous Assistant** *(optional)* — entry 7603 @ (-599.2, 579.2, -230.6) — the way to Crowd Pummeler 9-60: two Leprous Assistants
-83. **Gnomeregan path Electrocutioner 6000 to Crowd Pummeler 9-60 3** *(optional)* — entry 1 @ (-628.8, 550.6, -230.5) — path anchor: the way from Electrocutioner 6000 to Crowd Pummeler 9-60 (a leg of 79 yd of path and the straight line leaves the mesh)
-84. **Gnomeregan path Electrocutioner 6000 to Crowd Pummeler 9-60 4** *(optional)* — entry 1 @ (-634.4, 537.8, -230.5) — path anchor: the way from Electrocutioner 6000 to Crowd Pummeler 9-60 (a leg of 79 yd of path and the straight line leaves the mesh)
-85. **Leprous Technician** *(optional)* — entry 6222 @ (-635.6, 513.2, -230.6) — the way to Crowd Pummeler 9-60: three Leprous Assistants, a Leprous Technician and a Mechanized Sentry
-86. **Gnomeregan path long hall** *(optional)* — entry 1 @ (-634, 500, -230) — path anchor: the long hall west of Electrocutioner 6000 (it runs south)
-87. **Gnomeregan path Electrocutioner 6000 to Crowd Pummeler 9-60 5** *(optional)* — entry 1 @ (-634.8, 439.5, -230.5) — path anchor: the way from Electrocutioner 6000 to Crowd Pummeler 9-60 (a leg of 78 yd of path and the straight line leaves the mesh)
-88. **Gnomeregan path long hall south** *(optional)* — entry 1 @ (-641, 423, -230) — path anchor: south end of the long hall
-89. **Gnomeregan path Electrocutioner 6000 to Crowd Pummeler 9-60 6** *(optional)* — entry 1 @ (-645.3, 417.1, -230.5) — path anchor: the way from Electrocutioner 6000 to Crowd Pummeler 9-60 (a leg of 65 yd of path and the straight line leaves the mesh)
-90. **Gnomeregan path Electrocutioner 6000 to Crowd Pummeler 9-60 7** *(optional)* — entry 1 @ (-641.8, 407.2, -230.4) — path anchor: the way from Electrocutioner 6000 to Crowd Pummeler 9-60 (a leg of 65 yd of path and the straight line leaves the mesh)
-91. **Gnomeregan path Electrocutioner 6000 to Crowd Pummeler 9-60 8** *(optional)* — entry 1 @ (-625, 380.8, -246.6) — path anchor: the way from Electrocutioner 6000 to Crowd Pummeler 9-60 (a leg of 65 yd of path and the straight line leaves the mesh)
-92. **Leprous Defender** *(optional)* — entry 6223 @ (-617.5, 370.7, -247.2) — the way to Crowd Pummeler 9-60: lone Leprous Defender
-93. **Gnomeregan path ramp down** *(optional)* — entry 1 @ (-628, 366, -250) — path anchor: ramp down to the lowest level
-94. **Gnomeregan path Electrocutioner 6000 to Crowd Pummeler 9-60 9** *(optional)* — entry 1 @ (-640.9, 361.4, -255.5) — path anchor: the way from Electrocutioner 6000 to Crowd Pummeler 9-60 (a leg of 82 yd of path and the straight line leaves the mesh)
-95. **Gnomeregan path Electrocutioner 6000 to Crowd Pummeler 9-60 10** *(optional)* — entry 1 @ (-660.2, 385.3, -272.1) — path anchor: the way from Electrocutioner 6000 to Crowd Pummeler 9-60 (a leg of 82 yd of path and the straight line leaves the mesh)
-96. **Leprous Assistant** *(optional)* — entry 7603 @ (-680, 412.7, -273.1) — the way to Crowd Pummeler 9-60: lone Leprous Assistant
-97. **Gnomeregan path lowest level** *(optional)* — entry 1 @ (-686, 405, -273) — path anchor: bottom of the ramp
-98. **Gnomeregan path Electrocutioner 6000 to Crowd Pummeler 9-60 11** *(optional)* — entry 1 @ (-715.6, 436.9, -272.9) — path anchor: the way from Electrocutioner 6000 to Crowd Pummeler 9-60 (a leg of 88 yd of path and the straight line leaves the mesh)
-99. **Gnomeregan path Electrocutioner 6000 to Crowd Pummeler 9-60 12** *(optional)* — entry 1 @ (-723.6, 437.6, -272.9) — path anchor: the way from Electrocutioner 6000 to Crowd Pummeler 9-60 (a leg of 88 yd of path and the straight line leaves the mesh)
-100. **Gnomeregan path workshop west** *(optional)* — entry 1 @ (-757, 418, -272) — path anchor: the passage west towards Crowd Pummeler 9-60
-101. **Gnomeregan path Electrocutioner 6000 to Crowd Pummeler 9-60 13** *(optional)* — entry 1 @ (-789.2, 420.1, -272.3) — path anchor: the way from Electrocutioner 6000 to Crowd Pummeler 9-60 (a leg of 67 yd of path)
-102. **Mechano-Frostwalker** *(optional)* — entry 6227 @ (-822.5, 425.8, -272.6) — the way to Crowd Pummeler 9-60: three Leprous Assistants, two Leprous Machinesmiths, a Mechanized Sentry and a Mechano-Frostwalker
-103. **Gnomeregan path workshop far** *(optional)* — entry 1 @ (-848, 430, -272) — path anchor: end of the passage; Crowd Pummeler 9-60 stands 70 yd south
-104. **Gnomeregan path Electrocutioner 6000 to Crowd Pummeler 9-60 14** *(optional)* — entry 1 @ (-876.7, 430.7, -272.3) — path anchor: the way from Electrocutioner 6000 to Crowd Pummeler 9-60 (a leg of 105 yd of path and the straight line leaves the mesh)
-105. **Gnomeregan path Electrocutioner 6000 to Crowd Pummeler 9-60 15** *(optional)* — entry 1 @ (-889.6, 422.5, -272.3) — path anchor: the way from Electrocutioner 6000 to Crowd Pummeler 9-60 (a leg of 105 yd of path and the straight line leaves the mesh)
-106. **Gnomeregan path Electrocutioner 6000 to Crowd Pummeler 9-60 16** *(optional)* — entry 1 @ (-895.6, 383.2, -272.3) — path anchor: the way from Electrocutioner 6000 to Crowd Pummeler 9-60 (a leg of 105 yd of path and the straight line leaves the mesh)
-107. **Crowd Pummeler 9-60** — entry 6229 @ (-889.1, 360.7, -272.5) — dead end west of the lowest level; the way there has no door
-108. **Gnomeregan path Crowd Pummeler 9-60 to Mekgineer Thermaplugg 1** *(optional)* — entry 1 @ (-895.6, 382.9, -272.3) — path anchor: the way from Crowd Pummeler 9-60 to Mekgineer Thermaplugg (a leg of 133 yd of path and the straight line leaves the mesh)
-109. **Gnomeregan path Crowd Pummeler 9-60 to Mekgineer Thermaplugg 2** *(optional)* — entry 1 @ (-889.1, 424, -272.3) — path anchor: the way from Crowd Pummeler 9-60 to Mekgineer Thermaplugg (a leg of 133 yd of path and the straight line leaves the mesh)
-110. **Gnomeregan path Crowd Pummeler 9-60 to Mekgineer Thermaplugg 3** *(optional)* — entry 1 @ (-877, 430.7, -272.3) — path anchor: the way from Crowd Pummeler 9-60 to Mekgineer Thermaplugg (a leg of 133 yd of path and the straight line leaves the mesh)
-111. **Gnomeregan path way back west** *(optional)* — entry 1 @ (-820, 431, -272) — path anchor: the way back from Crowd Pummeler 9-60 east along the passage
-112. **Gnomeregan path Crowd Pummeler 9-60 to Mekgineer Thermaplugg 4** *(optional)* — entry 1 @ (-807.7, 422.8, -272.3) — path anchor: the way from Crowd Pummeler 9-60 to Mekgineer Thermaplugg (a leg of 104 yd of path and the straight line leaves the mesh)
-113. **Gnomeregan path Crowd Pummeler 9-60 to Mekgineer Thermaplugg 5** *(optional)* — entry 1 @ (-767.8, 416.2, -272.3) — path anchor: the way from Crowd Pummeler 9-60 to Mekgineer Thermaplugg (a leg of 104 yd of path and the straight line leaves the mesh)
-114. **Gnomeregan path Crowd Pummeler 9-60 to Mekgineer Thermaplugg 6** *(optional)* — entry 1 @ (-754.4, 417.9, -272.4) — path anchor: the way from Crowd Pummeler 9-60 to Mekgineer Thermaplugg (a leg of 104 yd of path and the straight line leaves the mesh)
-115. **Gnomeregan path way back middle** *(optional)* — entry 1 @ (-727, 442, -273) — path anchor: the passage back to the lowest level
-116. **Gnomeregan path Crowd Pummeler 9-60 to Mekgineer Thermaplugg 7** *(optional)* — entry 1 @ (-705.8, 429.9, -272.9) — path anchor: the way from Crowd Pummeler 9-60 to Mekgineer Thermaplugg (a leg of 106 yd of path and the straight line leaves the mesh)
-117. **Gnomeregan path Crowd Pummeler 9-60 to Mekgineer Thermaplugg 8** *(optional)* — entry 1 @ (-677.8, 420.5, -272.9) — path anchor: the way from Crowd Pummeler 9-60 to Mekgineer Thermaplugg (a leg of 106 yd of path and the straight line leaves the mesh)
-118. **Leprous Technician** *(optional)* — entry 6222 @ (-633.9, 447.4, -273.1) — the way to Mekgineer Thermaplugg: two Leprous Technicians and a Leprous Assistant
-119. **Gnomeregan path way back east** *(optional)* — entry 1 @ (-643, 454, -273) — path anchor: east end of the passage
-120. **Gnomeregan path Crowd Pummeler 9-60 to Mekgineer Thermaplugg 9** *(optional)* — entry 1 @ (-621.2, 454.5, -272.9) — path anchor: the way from Crowd Pummeler 9-60 to Mekgineer Thermaplugg (a leg of 101 yd of path and the straight line leaves the mesh)
-121. **Gnomeregan path Crowd Pummeler 9-60 to Mekgineer Thermaplugg 10** *(optional)* — entry 1 @ (-602.9, 469.5, -272.9) — path anchor: the way from Crowd Pummeler 9-60 to Mekgineer Thermaplugg (a leg of 101 yd of path and the straight line leaves the mesh)
-122. **Gnomeregan path Crowd Pummeler 9-60 to Mekgineer Thermaplugg 11** *(optional)* — entry 1 @ (-610.6, 473.2, -272.9) — path anchor: the way from Crowd Pummeler 9-60 to Mekgineer Thermaplugg (a leg of 101 yd of path and the straight line leaves the mesh)
-123. **Gnomeregan path Crowd Pummeler 9-60 to Mekgineer Thermaplugg 12** *(optional)* — entry 1 @ (-614.6, 484.3, -272.9) — path anchor: the way from Crowd Pummeler 9-60 to Mekgineer Thermaplugg (a leg of 101 yd of path and the straight line leaves the mesh)
-124. **Gnomeregan path Crowd Pummeler 9-60 to Mekgineer Thermaplugg 13** *(optional)* — entry 1 @ (-618.8, 501.8, -272.9) — path anchor: the way from Crowd Pummeler 9-60 to Mekgineer Thermaplugg (a leg of 101 yd of path and the straight line leaves the mesh)
-125. **Gnomeregan path way back hall** *(optional)* — entry 1 @ (-628, 521, -273) — path anchor: lowest level under the long hall; the way down to Thermaplugg starts here
-126. **Gnomeregan path Crowd Pummeler 9-60 to Mekgineer Thermaplugg 14** *(optional)* — entry 1 @ (-649.5, 530.4, -273.3) — path anchor: the way from Crowd Pummeler 9-60 to Mekgineer Thermaplugg (the straight line leaves the mesh)
-127. **Gnomeregan path Crowd Pummeler 9-60 to Mekgineer Thermaplugg 15** *(optional)* — entry 1 @ (-660.9, 534.9, -276.8) — path anchor: the way from Crowd Pummeler 9-60 to Mekgineer Thermaplugg (the straight line leaves the mesh)
-128. **Mechanized Guardian** *(optional)* — entry 6234 @ (-672.5, 539.3, -285.7) — the way to Mekgineer Thermaplugg: a Dark Iron Agent and a Mechanized Guardian
-129. **Gnomeregan path way down** *(optional)* — entry 1 @ (-686, 541, -289) — path anchor: top of the spiral ramps to the final chamber
-130. **Dark Iron Agent** *(optional)* — entry 6212 @ (-706.8, 549.3, -295.5) — the way to Mekgineer Thermaplugg: lone Dark Iron Agent
-131. **Arcane Nullifier X-21** *(optional)* — entry 6232 @ (-735.9, 556, -303.7) — the way to Mekgineer Thermaplugg: an Arcane Nullifier X-21 and a Dark Iron Agent
-132. **Dark Iron Agent** *(optional)* — entry 6212 @ (-755.6, 580.2, -303.7) — the way to Mekgineer Thermaplugg: an Arcane Nullifier X-21 and a Dark Iron Agent
-133. **Gnomeregan path spiral 1** *(optional)* — entry 1 @ (-754, 580, -304) — path anchor: lower spiral ramp (first turn) (a second ramp winds above it to the Dark Iron Ambassador)
-134. **Dark Iron Agent** *(optional)* — entry 6212 @ (-751, 604.8, -306) — the way to Mekgineer Thermaplugg: lone Dark Iron Agent
-135. **Dark Iron Agent** *(optional)* — entry 6212 @ (-743.1, 622.6, -312.7) — the way to Mekgineer Thermaplugg: two Dark Iron Agents and a Mechanized Guardian
-136. **Gnomeregan path spiral 2** *(optional)* — entry 1 @ (-741, 632, -316) — path anchor: lower spiral ramp (second turn)
-137. **Arcane Nullifier X-21** *(optional)* — entry 6232 @ (-737.3, 659.8, -323.5) — the way to Mekgineer Thermaplugg: two Dark Iron Agents and an Arcane Nullifier X-21
-138. **Gnomeregan path Crowd Pummeler 9-60 to Mekgineer Thermaplugg 16** *(optional)* — entry 1 @ (-730.1, 682.3, -330.6) — path anchor: the way from Crowd Pummeler 9-60 to Mekgineer Thermaplugg (the straight line leaves the mesh)
-139. **Mechanized Guardian** *(optional)* — entry 6234 @ (-727.2, 693.4, -330.7) — the way to Mekgineer Thermaplugg: a Dark Iron Agent and a Mechanized Guardian
-140. **Gnomeregan path spiral 3** *(optional)* — entry 1 @ (-724, 690, -331) — path anchor: foot of the spiral ramps
-141. **Gnomeregan path Crowd Pummeler 9-60 to Mekgineer Thermaplugg 17** *(optional)* — entry 1 @ (-708.5, 702.8, -330.7) — path anchor: the way from Crowd Pummeler 9-60 to Mekgineer Thermaplugg (the straight line leaves the mesh)
-142. **Dark Iron Agent** *(optional)* — entry 6212 @ (-688.2, 704.6, -330.7) — the way to Mekgineer Thermaplugg: lone Dark Iron Agent
-143. **Mechanized Guardian** *(optional)* — entry 6234 @ (-664.3, 697.7, -331.7) — the way to Mekgineer Thermaplugg: a Dark Iron Agent and a Mechanized Guardian
-144. **Gnomeregan path final passage** *(optional)* — entry 1 @ (-663, 695, -332) — path anchor: passage east to the door of the final chamber
-145. **Gnomeregan path Crowd Pummeler 9-60 to Mekgineer Thermaplugg 18** *(optional)* — entry 1 @ (-651.9, 684.7, -326.5) — path anchor: the way from Crowd Pummeler 9-60 to Mekgineer Thermaplugg (a leg of 74 yd of path and the straight line leaves the mesh)
-146. **Dark Iron Agent** *(optional)* — entry 6212 @ (-705.8, 692.9, -318) — the way to Mekgineer Thermaplugg: three Dark Iron Agents
-147. **Gnomeregan path Crowd Pummeler 9-60 to Mekgineer Thermaplugg 19** *(optional)* — entry 1 @ (-717.1, 687, -317.7) — path anchor: the way from Crowd Pummeler 9-60 to Mekgineer Thermaplugg (a leg of 125 yd of path and the straight line leaves the mesh)
-148. **Gnomeregan path Crowd Pummeler 9-60 to Mekgineer Thermaplugg 20** *(optional)* — entry 1 @ (-720.2, 674.6, -317.6) — path anchor: the way from Crowd Pummeler 9-60 to Mekgineer Thermaplugg (a leg of 125 yd of path and the straight line leaves the mesh)
-149. **Gnomeregan path Crowd Pummeler 9-60 to Mekgineer Thermaplugg 21** *(optional)* — entry 1 @ (-730.3, 635, -304.2) — path anchor: the way from Crowd Pummeler 9-60 to Mekgineer Thermaplugg (a leg of 125 yd of path and the straight line leaves the mesh)
-150. **Gnomeregan path Crowd Pummeler 9-60 to Mekgineer Thermaplugg 22** *(optional)* — entry 1 @ (-739.2, 599.7, -291.9) — path anchor: the way from Crowd Pummeler 9-60 to Mekgineer Thermaplugg (a leg of 125 yd of path and the straight line leaves the mesh)
-151. **Dark Iron Agent** *(optional)* — entry 6212 @ (-742.2, 581.6, -291) — the way to Mekgineer Thermaplugg: three Dark Iron Agents
-152. **Gnomeregan path Crowd Pummeler 9-60 to Mekgineer Thermaplugg 23** *(optional)* — entry 1 @ (-736.2, 569.7, -290.8) — path anchor: the way from Crowd Pummeler 9-60 to Mekgineer Thermaplugg (the straight line leaves the mesh)
-153. **Dark Iron Ambassador** *(optional)* — entry 6228 @ (-718.1, 565.2, -289.1) — rare (present in 15 percent of the runs); top of the upper spiral ramp north of the foot of the ramps; the walk is left out when he is not there
-154. **Gnomeregan path Crowd Pummeler 9-60 to Mekgineer Thermaplugg 24** *(optional)* — entry 1 @ (-736, 569.5, -290.8) — path anchor: the way from Crowd Pummeler 9-60 to Mekgineer Thermaplugg (a leg of 241 yd of path and the straight line leaves the mesh)
-155. **Gnomeregan path Crowd Pummeler 9-60 to Mekgineer Thermaplugg 25** *(optional)* — entry 1 @ (-743.6, 582.7, -290.7) — path anchor: the way from Crowd Pummeler 9-60 to Mekgineer Thermaplugg (a leg of 241 yd of path and the straight line leaves the mesh)
-156. **Gnomeregan path Crowd Pummeler 9-60 to Mekgineer Thermaplugg 26** *(optional)* — entry 1 @ (-739.3, 599.3, -291.7) — path anchor: the way from Crowd Pummeler 9-60 to Mekgineer Thermaplugg (a leg of 241 yd of path and the straight line leaves the mesh)
-157. **Gnomeregan path Crowd Pummeler 9-60 to Mekgineer Thermaplugg 27** *(optional)* — entry 1 @ (-730.4, 634.6, -304) — path anchor: the way from Crowd Pummeler 9-60 to Mekgineer Thermaplugg (a leg of 241 yd of path and the straight line leaves the mesh)
-158. **Gnomeregan path Crowd Pummeler 9-60 to Mekgineer Thermaplugg 28** *(optional)* — entry 1 @ (-720.1, 675.1, -317.6) — path anchor: the way from Crowd Pummeler 9-60 to Mekgineer Thermaplugg (a leg of 241 yd of path and the straight line leaves the mesh)
-159. **Gnomeregan path Crowd Pummeler 9-60 to Mekgineer Thermaplugg 29** *(optional)* — entry 1 @ (-717.4, 686.6, -317.7) — path anchor: the way from Crowd Pummeler 9-60 to Mekgineer Thermaplugg (a leg of 241 yd of path and the straight line leaves the mesh)
-160. **Gnomeregan path Crowd Pummeler 9-60 to Mekgineer Thermaplugg 30** *(optional)* — entry 1 @ (-704.4, 694.4, -317.7) — path anchor: the way from Crowd Pummeler 9-60 to Mekgineer Thermaplugg (a leg of 241 yd of path and the straight line leaves the mesh)
-161. **Gnomeregan path Crowd Pummeler 9-60 to Mekgineer Thermaplugg 31** *(optional)* — entry 1 @ (-659.7, 683.7, -326.8) — path anchor: the way from Crowd Pummeler 9-60 to Mekgineer Thermaplugg (a leg of 241 yd of path and the straight line leaves the mesh)
-162. **Gnomeregan path Crowd Pummeler 9-60 to Mekgineer Thermaplugg 32** *(optional)* — entry 1 @ (-649.7, 684.7, -326.4) — path anchor: the way from Crowd Pummeler 9-60 to Mekgineer Thermaplugg (a leg of 241 yd of path and the straight line leaves the mesh)
-163. **Dark Iron Agent** *(optional)* — entry 6212 @ (-626.6, 695.1, -327) — the way to Mekgineer Thermaplugg: an Arcane Nullifier X-21, a Dark Iron Agent and a Mechanized Guardian
-164. **The Final Chamber** **[door]** `gameobject` — entry 142207 @ (-618.608, 691.118, -327.049) — no script opens it; the leader opens it by hand before the walk goes through
-165. **Leprous Machinesmith** *(optional)* — entry 6224 @ (-589.4, 686.1, -327) — the way to Mekgineer Thermaplugg: five Leprous Machinesmiths and two Mechanized Guardians
-166. **Gnomeregan path Crowd Pummeler 9-60 to Mekgineer Thermaplugg 33** *(optional)* — entry 1 @ (-561, 677.3, -327) — path anchor: the way from Crowd Pummeler 9-60 to Mekgineer Thermaplugg (a leg of 61 yd of path)
-167. **Mekgineer Thermaplugg** — entry 7800 @ (-531.3, 670.2, -325.2) — buttons must be pressed during fight (scripted): six Buttons around the room each stop one Gnome Face that sends Walking Bombs; the module has no button mechanism and does not press them
+2. **Irradiated Pillager** *(optional)* — entry 6329 @ (-397.2, 50.2, -154.7) — the entrance tunnel: lone Irradiated Pillager
+3. **Irradiated Pillager** *(optional)* — entry 6329 @ (-410.2, 39.5, -154.7) — the entrance tunnel: lone Irradiated Pillager
+4. **Caverndeep Burrower** *(optional)* — entry 6206 @ (-451.3, 40.4, -154.7) — the entrance tunnel: a Caverndeep Burrower and an Irradiated Pillager
+5. **Irradiated Pillager** *(optional)* — entry 6329 @ (-472.1, 43.8, -154.7) — the entrance tunnel: lone Irradiated Pillager
+6. **Gnomeregan path west tunnel** *(optional)* — entry 1 @ (-465.4, 44.8, -154.7) — path anchor: west end of the entrance tunnel
+7. **Blastmaster Emi Shortfuse** **[event]** — entry 7998 (no static spawn) — Grubbis event: a player starts it by talking to her, then she has to be escorted through waves; the route does not walk there
+8. **Grubbis** **[event]** `script` — entry 7361 (no static spawn)
+9. **Gnomeregan path Grubbis to Electrocutioner 6000 3** *(optional)* — entry 1 @ (-494.4, 55.7, -156.4) — path anchor: the way from the entrance tunnel to Electrocutioner 6000
+10. **Irradiated Pillager** *(optional)* — entry 6329 @ (-497, 67.8, -154.7) — the way to Electrocutioner 6000: lone Irradiated Pillager
+11. **Gnomeregan path tunnel junction** *(optional)* — entry 1 @ (-497, 56.6, -157) — path anchor: where the side corridor meets the entrance tunnel; the long walk north starts here
+12. **Gnomeregan path Grubbis to Electrocutioner 6000 4** *(optional)* — entry 1 @ (-503.1, 81.5, -154.7) — path anchor: the way from Grubbis to Electrocutioner 6000 (a leg of 60 yd of path)
+13. **Irradiated Pillager** *(optional)* — entry 6329 @ (-507.7, 110.8, -154.7) — the way to Electrocutioner 6000: two Irradiated Pillagers and a Caverndeep Burrower
+14. **Irradiated Pillager** *(optional)* — entry 6329 @ (-500.5, 145.5, -154.6) — the way to Electrocutioner 6000: lone Irradiated Pillager
+15. **Gnomeregan path north corridor** *(optional)* — entry 1 @ (-503.4, 145.4, -154.7) — path anchor: north corridor above the ramp
+16. **Gnomeregan path Grubbis to Electrocutioner 6000 5** *(optional)* — entry 1 @ (-494.5, 152.3, -154.5) — path anchor: the way from Grubbis to Electrocutioner 6000 (the straight line leaves the mesh)
+17. **Gnomeregan path Grubbis to Electrocutioner 6000 6** *(optional)* — entry 1 @ (-494.1, 160.1, -154.5) — path anchor: the way from Grubbis to Electrocutioner 6000 (the straight line leaves the mesh)
+18. **Irradiated Pillager** *(optional)* — entry 6329 @ (-506.6, 182.6, -155.2) — the way to Electrocutioner 6000: lone Irradiated Pillager
+19. **Gnomeregan path Grubbis to Electrocutioner 6000 7** *(optional)* — entry 1 @ (-499.9, 193.3, -155.2) — path anchor: the way from Grubbis to Electrocutioner 6000 (a leg of 96 yd of path and the straight line leaves the mesh)
+20. **Gnomeregan path Grubbis to Electrocutioner 6000 8** *(optional)* — entry 1 @ (-491.8, 202.4, -159.8) — path anchor: the way from Grubbis to Electrocutioner 6000 (a leg of 96 yd of path and the straight line leaves the mesh)
+21. **Gnomeregan path Grubbis to Electrocutioner 6000 9** *(optional)* — entry 1 @ (-499.8, 226.9, -174) — path anchor: the way from Grubbis to Electrocutioner 6000 (a leg of 96 yd of path and the straight line leaves the mesh)
+22. **Holdout Warrior** *(optional)* — entry 6391 @ (-526.8, 202.1, -193.6) — the way to Electrocutioner 6000: two Holdout Warriors at the ramp foot; pulled up to the ramp above the floor where the other Holdouts stand; team=horde; stand=-509/217/-181; fight=spot
+23. **Holdout Warrior** *(optional)* — entry 6391 @ (-513.3, 177.0, -193.6) — the way to Electrocutioner 6000: a Holdout Warrior and a Holdout Medic east of the ramp foot; team=horde; stand=-524/199/-193.6; fight=spot
+24. **Gnomeregan path ramp foot** *(optional)* — entry 1 @ (-520.6, 201.7, -192.2) — path anchor: foot of the spiral ramp that leads down to the gear hall (the ramp winds out and back; the path is more than twice the straight line)
+25. **Holdout Warrior** *(optional)* — entry 6391 @ (-543.7, 167.1, -193.7) — the way to Electrocutioner 6000: two Holdout Warriors on the way south; pulled from the north so that the three Holdouts behind them stay out; team=horde; stand=-531/191/-193.6; fight=spot
+26. **Gnomeregan path Grubbis to Electrocutioner 6000 10** *(optional)* — entry 1 @ (-551.3, 149.3, -201.9) — path anchor: the way from Grubbis to Electrocutioner 6000 (the straight line leaves the mesh)
+27. **Irradiated Pillager** *(optional)* — entry 6329 @ (-546.1, 137.8, -202.1) — the way to Electrocutioner 6000: two Irradiated Pillagers
+28. **Gnomeregan path gear hall west** *(optional)* — entry 1 @ (-546.2, 142.1, -202.2) — path anchor: west side of the gear hall
+29. **Gnomeregan path Grubbis to Electrocutioner 6000 11** *(optional)* — entry 1 @ (-530.4, 114.1, -204.4) — path anchor: the way from Grubbis to Electrocutioner 6000 (a leg of 63 yd of path and the straight line leaves the mesh)
+30. **Gnomeregan path gear hall east** *(optional)* — entry 1 @ (-507.8, 95.8, -208.3) — path anchor: east side of the gear hall
+31. **Corrosive Lurker** *(optional)* — entry 6219 @ (-491.2, 82.4, -206.4) — the way to Electrocutioner 6000: lone Corrosive Lurker
+32. **Irradiated Horror** *(optional)* — entry 6220 @ (-472.2, 67.7, -208.5) — the way to Electrocutioner 6000: lone Irradiated Horror
+33. **Viscous Fallout** *(optional)* — entry 7079 @ (-471.4, 48.5, -208) — Hall of Gears
+34. **Irradiated Slime** *(optional)* — entry 6218 @ (-456.8, 92.3, -210) — the way to Electrocutioner 6000: lone Irradiated Slime
+35. **Irradiated Horror** *(optional)* — entry 6220 @ (-452.9, 118.5, -210.3) — the way to Electrocutioner 6000: lone Irradiated Horror
+36. **Gnomeregan path gear hall north** *(optional)* — entry 1 @ (-453.2, 134.2, -209.9) — path anchor: the hall leads north towards the sentry halls
+37. **Irradiated Horror** *(optional)* — entry 6220 @ (-445, 174.4, -208.7) — the way to Electrocutioner 6000: lone Irradiated Horror
+38. **Mobile Alert System** *(optional)* — entry 7849 @ (-446.1, 224.4, -207.9) — the way to Electrocutioner 6000: Mobile Alert System; once in a fight it calls a Leprous Assistant and a Leprous Defender again and again; first=7849; stand=-447/206/-208; fight=spot
+39. **Mobile Alert System** *(optional)* — entry 7849 @ (-428.1, 223.9, -211.5) — the second Mobile Alert System in the channel to the east; left alive it joins the fights here and calls more of them; first=7849; stand=-440/212/-208; fight=spot
+40. **Gnomeregan path sentry hall south** *(optional)* — entry 1 @ (-448, 214.8, -207.9) — path anchor: south end of the sentry halls
+41. **Gnomeregan path Grubbis to Electrocutioner 6000 12** *(optional)* — entry 1 @ (-448.3, 242.7, -207.8) — path anchor: the way from Grubbis to Electrocutioner 6000 (the straight line leaves the mesh)
+42. **Mechanized Sentry** *(optional)* — entry 6233 @ (-455, 257.6, -207.8) — the way to Electrocutioner 6000: two Mechanized Sentrys
+43. **Leprous Defender** *(optional)* — entry 6223 @ (-468, 262.7, -207.8) — the way to Electrocutioner 6000: a Leprous Defender and a Mechanized Sentry
+44. **Gnomeregan path sentry hall north** *(optional)* — entry 1 @ (-468.4, 264.9, -207.9) — path anchor: north end of the sentry halls
+45. **Leprous Defender** *(optional)* — entry 6223 @ (-490.5, 272.7, -211) — the way to Electrocutioner 6000: lone Leprous Defender
+46. **Mechanized Sentry** *(optional)* — entry 6233 @ (-516.4, 281.1, -211.5) — the way to Electrocutioner 6000: lone Mechanized Sentry
+47. **Mechanized Sentry** *(optional)* — entry 6233 @ (-539, 299.7, -213.3) — the way to Electrocutioner 6000: lone Mechanized Sentry
+48. **Gnomeregan path lower ramp** *(optional)* — entry 1 @ (-532.5, 297.7, -212.1) — path anchor: top of the ramp that leads down to the lower hall
+49. **Gnomeregan path Grubbis to Electrocutioner 6000 13** *(optional)* — entry 1 @ (-540.5, 310, -216.6) — path anchor: the way from Grubbis to Electrocutioner 6000 (the straight line leaves the mesh)
+50. **Gnomeregan path lower ramp foot** *(optional)* — entry 1 @ (-548.9, 349.9, -230.3) — path anchor: foot of the lower ramp
+51. **Mechanized Sentry** *(optional)* — entry 6233 @ (-538.5, 370.8, -231.4) — the way to Electrocutioner 6000: lone Mechanized Sentry
+52. **Leprous Technician** *(optional)* — entry 6222 @ (-532, 416.3, -230.5) — the way to Electrocutioner 6000: a Leprous Assistant and a Leprous Technician
+53. **Gnomeregan path lower hall west** *(optional)* — entry 1 @ (-532.4, 408, -230.6) — path anchor: lower hall west
+54. **Gnomeregan path Grubbis to Electrocutioner 6000 14** *(optional)* — entry 1 @ (-505.6, 423.5, -230.5) — path anchor: the way from Grubbis to Electrocutioner 6000 (a leg of 62 yd of path)
+55. **Leprous Assistant** *(optional)* — entry 7603 @ (-480.3, 440.9, -230.5) — the way to Electrocutioner 6000: four Leprous Assistants and a Mechanized Sentry
+56. **Leprous Assistant** *(optional)* — entry 7603 @ (-464.1, 453.5, -230.5) — the way to Electrocutioner 6000: two Leprous Assistants
+57. **Gnomeregan path lower hall east** *(optional)* — entry 1 @ (-471.5, 446.5, -230.6) — path anchor: lower hall east
+58. **Leprous Assistant** *(optional)* — entry 7603 @ (-469.3, 480, -230.6) — the way to Electrocutioner 6000: four Leprous Assistants and a Mechanized Sentry
+59. **Leprous Assistant** *(optional)* — entry 7603 @ (-467.9, 517, -230.5) — the way to Electrocutioner 6000: a Leprous Assistant and a Leprous Technician
+60. **Gnomeregan path lower hall north** *(optional)* — entry 1 @ (-465.6, 512.2, -230.6) — path anchor: lower hall north
+61. **Mechanized Sentry** *(optional)* — entry 6233 @ (-480, 553.2, -230.6) — the way to Electrocutioner 6000: four Leprous Assistants, a Leprous Technician and a Mechanized Sentry
+62. **Gnomeregan path Grubbis to Electrocutioner 6000 15** *(optional)* — entry 1 @ (-486.4, 565.3, -230.5) — path anchor: the way from Grubbis to Electrocutioner 6000 (the straight line leaves the mesh)
+63. **Leprous Assistant** *(optional)* — entry 7603 @ (-503.6, 588.7, -230.5) — the way to Electrocutioner 6000: four Leprous Assistants and a Leprous Technician
+64. **Leprous Technician** *(optional)* — entry 6222 @ (-515.6, 587.2, -230.6) — the way to Electrocutioner 6000: lone Leprous Technician
+65. **Gnomeregan path lower hall corner** *(optional)* — entry 1 @ (-531.5, 587.7, -230.6) — path anchor: north corner of the lower hall; the ramp up to Electrocutioner 6000 starts here
+66. **Gnomeregan path Grubbis to Electrocutioner 6000 16** *(optional)* — entry 1 @ (-543.4, 534, -216.6) — path anchor: the way from Grubbis to Electrocutioner 6000 (a leg of 89 yd of path and the straight line leaves the mesh)
+67. **Electrocutioner 6000** — entry 6235 @ (-552, 502.9, -216.7) — drops the Workshop Key; the Workshop Door it opens is not on the way to the later bosses
+68. **Gnomeregan path Electrocutioner 6000 to Crowd Pummeler 9-60 1** *(optional)* — entry 1 @ (-546.8, 533.6, -216.4) — path anchor: the way from Electrocutioner 6000 to Crowd Pummeler 9-60 (a leg of 105 yd of path and the straight line leaves the mesh)
+69. **Gnomeregan path Electrocutioner 6000 to Crowd Pummeler 9-60 2** *(optional)* — entry 1 @ (-536.9, 582.8, -229.3) — path anchor: the way from Electrocutioner 6000 to Crowd Pummeler 9-60 (a leg of 105 yd of path and the straight line leaves the mesh)
+70. **Leprous Assistant** *(optional)* — entry 7603 @ (-552.4, 597.7, -230.6) — the way to Crowd Pummeler 9-60: two Leprous Assistants
+71. **Gnomeregan path lower hall far west** *(optional)* — entry 1 @ (-576, 588, -230) — path anchor: on the floor of the lower hall west of the ramp; the way to the next boss leaves the hall here
+72. **Leprous Assistant** *(optional)* — entry 7603 @ (-599.2, 579.2, -230.6) — the way to Crowd Pummeler 9-60: two Leprous Assistants
+73. **Gnomeregan path Electrocutioner 6000 to Crowd Pummeler 9-60 3** *(optional)* — entry 1 @ (-628.8, 550.6, -230.5) — path anchor: the way from Electrocutioner 6000 to Crowd Pummeler 9-60 (a leg of 79 yd of path and the straight line leaves the mesh)
+74. **Gnomeregan path Electrocutioner 6000 to Crowd Pummeler 9-60 4** *(optional)* — entry 1 @ (-634.4, 537.8, -230.5) — path anchor: the way from Electrocutioner 6000 to Crowd Pummeler 9-60 (a leg of 79 yd of path and the straight line leaves the mesh)
+75. **Leprous Technician** *(optional)* — entry 6222 @ (-635.6, 513.2, -230.6) — the way to Crowd Pummeler 9-60: three Leprous Assistants, a Leprous Technician and a Mechanized Sentry
+76. **Gnomeregan path long hall** *(optional)* — entry 1 @ (-634, 500, -230) — path anchor: the long hall west of Electrocutioner 6000 (it runs south)
+77. **path Electrocutioner 6000 to Crowd Pummeler 9-60 1** *(optional)* — entry 1 @ (-635.1, 469.1, -230.5) — path anchor: the way from Electrocutioner 6000 to Crowd Pummeler 9-60 (a leg of 61 yd of path)
+78. **Gnomeregan path Electrocutioner 6000 to Crowd Pummeler 9-60 5** *(optional)* — entry 1 @ (-634.8, 439.5, -230.5) — path anchor: the way from Electrocutioner 6000 to Crowd Pummeler 9-60 (a leg of 78 yd of path and the straight line leaves the mesh)
+79. **Gnomeregan path long hall south** *(optional)* — entry 1 @ (-641, 423, -230) — path anchor: south end of the long hall
+80. **Gnomeregan path Electrocutioner 6000 to Crowd Pummeler 9-60 6** *(optional)* — entry 1 @ (-645.3, 417.1, -230.5) — path anchor: the way from Electrocutioner 6000 to Crowd Pummeler 9-60 (a leg of 65 yd of path and the straight line leaves the mesh)
+81. **Gnomeregan path Electrocutioner 6000 to Crowd Pummeler 9-60 7** *(optional)* — entry 1 @ (-641.8, 407.2, -230.4) — path anchor: the way from Electrocutioner 6000 to Crowd Pummeler 9-60 (a leg of 65 yd of path and the straight line leaves the mesh)
+82. **Gnomeregan path Electrocutioner 6000 to Crowd Pummeler 9-60 8** *(optional)* — entry 1 @ (-625, 380.8, -246.6) — path anchor: the way from Electrocutioner 6000 to Crowd Pummeler 9-60 (a leg of 65 yd of path and the straight line leaves the mesh)
+83. **Leprous Defender** *(optional)* — entry 6223 @ (-617.5, 370.7, -247.2) — the way to Crowd Pummeler 9-60: lone Leprous Defender
+84. **Gnomeregan path ramp down** *(optional)* — entry 1 @ (-628, 366, -250) — path anchor: ramp down to the lowest level
+85. **Gnomeregan path Electrocutioner 6000 to Crowd Pummeler 9-60 9** *(optional)* — entry 1 @ (-640.9, 361.4, -255.5) — path anchor: the way from Electrocutioner 6000 to Crowd Pummeler 9-60 (a leg of 82 yd of path and the straight line leaves the mesh)
+86. **Gnomeregan path Electrocutioner 6000 to Crowd Pummeler 9-60 10** *(optional)* — entry 1 @ (-660.2, 385.3, -272.1) — path anchor: the way from Electrocutioner 6000 to Crowd Pummeler 9-60 (a leg of 82 yd of path and the straight line leaves the mesh)
+87. **Leprous Assistant** *(optional)* — entry 7603 @ (-680, 412.7, -273.1) — the way to Crowd Pummeler 9-60: Leprous Assistant with others close by
+88. **Gnomeregan path lowest level** *(optional)* — entry 1 @ (-686, 405, -273) — path anchor: bottom of the ramp
+89. **Gnomeregan path Electrocutioner 6000 to Crowd Pummeler 9-60 11** *(optional)* — entry 1 @ (-715.6, 436.9, -272.9) — path anchor: the way from Electrocutioner 6000 to Crowd Pummeler 9-60 (a leg of 88 yd of path and the straight line leaves the mesh)
+90. **Gnomeregan path Electrocutioner 6000 to Crowd Pummeler 9-60 12** *(optional)* — entry 1 @ (-723.6, 437.6, -272.9) — path anchor: the way from Electrocutioner 6000 to Crowd Pummeler 9-60 (a leg of 88 yd of path and the straight line leaves the mesh)
+91. **Gnomeregan path workshop west** *(optional)* — entry 1 @ (-757, 418, -272) — path anchor: the passage west towards Crowd Pummeler 9-60
+92. **Gnomeregan path Electrocutioner 6000 to Crowd Pummeler 9-60 13** *(optional)* — entry 1 @ (-789.2, 420.1, -272.3) — path anchor: the way from Electrocutioner 6000 to Crowd Pummeler 9-60 (a leg of 67 yd of path)
+93. **Mechano-Frostwalker** *(optional)* — entry 6227 @ (-822.5, 425.8, -272.6) — the way to Crowd Pummeler 9-60: three Leprous Assistants, two Leprous Machinesmiths, a Mechanized Sentry and a Mechano-Frostwalker
+94. **Gnomeregan path workshop far** *(optional)* — entry 1 @ (-848, 430, -272) — path anchor: end of the passage; Crowd Pummeler 9-60 stands 70 yd south
+95. **Gnomeregan path Electrocutioner 6000 to Crowd Pummeler 9-60 14** *(optional)* — entry 1 @ (-876.7, 430.7, -272.3) — path anchor: the way from Electrocutioner 6000 to Crowd Pummeler 9-60 (a leg of 105 yd of path and the straight line leaves the mesh)
+96. **Gnomeregan path Electrocutioner 6000 to Crowd Pummeler 9-60 15** *(optional)* — entry 1 @ (-889.6, 422.5, -272.3) — path anchor: the way from Electrocutioner 6000 to Crowd Pummeler 9-60 (a leg of 105 yd of path and the straight line leaves the mesh)
+97. **Gnomeregan path Electrocutioner 6000 to Crowd Pummeler 9-60 16** *(optional)* — entry 1 @ (-895.6, 383.2, -272.3) — path anchor: the way from Electrocutioner 6000 to Crowd Pummeler 9-60 (a leg of 105 yd of path and the straight line leaves the mesh)
+98. **Crowd Pummeler 9-60** — entry 6229 @ (-889.1, 360.7, -272.5) — dead end west of the lowest level; the way there has no door
+99. **Gnomeregan path Crowd Pummeler 9-60 to Mekgineer Thermaplugg 1** *(optional)* — entry 1 @ (-895.6, 382.9, -272.3) — path anchor: the way from Crowd Pummeler 9-60 to Mekgineer Thermaplugg (a leg of 133 yd of path and the straight line leaves the mesh)
+100. **Gnomeregan path Crowd Pummeler 9-60 to Mekgineer Thermaplugg 2** *(optional)* — entry 1 @ (-889.1, 424, -272.3) — path anchor: the way from Crowd Pummeler 9-60 to Mekgineer Thermaplugg (a leg of 133 yd of path and the straight line leaves the mesh)
+101. **Gnomeregan path Crowd Pummeler 9-60 to Mekgineer Thermaplugg 3** *(optional)* — entry 1 @ (-877, 430.7, -272.3) — path anchor: the way from Crowd Pummeler 9-60 to Mekgineer Thermaplugg (a leg of 133 yd of path and the straight line leaves the mesh)
+102. **Gnomeregan path way back west** *(optional)* — entry 1 @ (-820, 431, -272) — path anchor: the way back from Crowd Pummeler 9-60 east along the passage
+103. **Gnomeregan path Crowd Pummeler 9-60 to Mekgineer Thermaplugg 4** *(optional)* — entry 1 @ (-807.7, 422.8, -272.3) — path anchor: the way from Crowd Pummeler 9-60 to Mekgineer Thermaplugg (a leg of 104 yd of path and the straight line leaves the mesh)
+104. **Gnomeregan path Crowd Pummeler 9-60 to Mekgineer Thermaplugg 5** *(optional)* — entry 1 @ (-767.8, 416.2, -272.3) — path anchor: the way from Crowd Pummeler 9-60 to Mekgineer Thermaplugg (a leg of 104 yd of path and the straight line leaves the mesh)
+105. **Gnomeregan path Crowd Pummeler 9-60 to Mekgineer Thermaplugg 6** *(optional)* — entry 1 @ (-754.4, 417.9, -272.4) — path anchor: the way from Crowd Pummeler 9-60 to Mekgineer Thermaplugg (a leg of 104 yd of path and the straight line leaves the mesh)
+106. **Gnomeregan path way back middle** *(optional)* — entry 1 @ (-727, 442, -273) — path anchor: the passage back to the lowest level
+107. **Gnomeregan path Crowd Pummeler 9-60 to Mekgineer Thermaplugg 7** *(optional)* — entry 1 @ (-705.8, 429.9, -272.9) — path anchor: the way from Crowd Pummeler 9-60 to Mekgineer Thermaplugg (a leg of 106 yd of path and the straight line leaves the mesh)
+108. **Gnomeregan path Crowd Pummeler 9-60 to Mekgineer Thermaplugg 8** *(optional)* — entry 1 @ (-677.8, 420.5, -272.9) — path anchor: the way from Crowd Pummeler 9-60 to Mekgineer Thermaplugg (a leg of 106 yd of path and the straight line leaves the mesh)
+109. **Leprous Technician** *(optional)* — entry 6222 @ (-633.9, 447.4, -273.1) — the way to Mekgineer Thermaplugg: two Leprous Technicians and a Leprous Assistant
+110. **Gnomeregan path way back east** *(optional)* — entry 1 @ (-643, 454, -273) — path anchor: east end of the passage
+111. **Gnomeregan path Crowd Pummeler 9-60 to Mekgineer Thermaplugg 9** *(optional)* — entry 1 @ (-621.2, 454.5, -272.9) — path anchor: the way from Crowd Pummeler 9-60 to Mekgineer Thermaplugg (a leg of 101 yd of path and the straight line leaves the mesh)
+112. **Gnomeregan path Crowd Pummeler 9-60 to Mekgineer Thermaplugg 10** *(optional)* — entry 1 @ (-602.9, 469.5, -272.9) — path anchor: the way from Crowd Pummeler 9-60 to Mekgineer Thermaplugg (a leg of 101 yd of path and the straight line leaves the mesh)
+113. **Gnomeregan path Crowd Pummeler 9-60 to Mekgineer Thermaplugg 11** *(optional)* — entry 1 @ (-610.6, 473.2, -272.9) — path anchor: the way from Crowd Pummeler 9-60 to Mekgineer Thermaplugg (a leg of 101 yd of path and the straight line leaves the mesh)
+114. **Gnomeregan path Crowd Pummeler 9-60 to Mekgineer Thermaplugg 12** *(optional)* — entry 1 @ (-614.6, 484.3, -272.9) — path anchor: the way from Crowd Pummeler 9-60 to Mekgineer Thermaplugg (a leg of 101 yd of path and the straight line leaves the mesh)
+115. **Gnomeregan path Crowd Pummeler 9-60 to Mekgineer Thermaplugg 13** *(optional)* — entry 1 @ (-618.8, 501.8, -272.9) — path anchor: the way from Crowd Pummeler 9-60 to Mekgineer Thermaplugg (a leg of 101 yd of path and the straight line leaves the mesh)
+116. **Gnomeregan path way back hall** *(optional)* — entry 1 @ (-628, 521, -273) — path anchor: lowest level under the long hall; the way down to Thermaplugg starts here
+117. **Gnomeregan path Crowd Pummeler 9-60 to Mekgineer Thermaplugg 14** *(optional)* — entry 1 @ (-649.5, 530.4, -273.3) — path anchor: the way from Crowd Pummeler 9-60 to Mekgineer Thermaplugg (the straight line leaves the mesh)
+118. **Gnomeregan path Crowd Pummeler 9-60 to Mekgineer Thermaplugg 15** *(optional)* — entry 1 @ (-660.9, 534.9, -276.8) — path anchor: the way from Crowd Pummeler 9-60 to Mekgineer Thermaplugg (the straight line leaves the mesh)
+119. **Mechanized Guardian** *(optional)* — entry 6234 @ (-672.5, 539.3, -285.7) — the way to Mekgineer Thermaplugg: a Dark Iron Agent and a Mechanized Guardian
+120. **Gnomeregan path way down** *(optional)* — entry 1 @ (-686, 541, -289) — path anchor: top of the spiral ramps to the final chamber
+121. **Dark Iron Agent** *(optional)* — entry 6212 @ (-706.8, 549.3, -295.5) — the way to Mekgineer Thermaplugg: two Dark Iron Agents and a Mechanized Guardian; pulled back along the way already cleared; stand=-689.5/541.4/-290.8; fight=spot
+122. **Arcane Nullifier X-21** *(optional)* — entry 6232 @ (-735.9, 556, -303.7) — the way to Mekgineer Thermaplugg: an Arcane Nullifier X-21 and a Dark Iron Agent; pulled back along the way already cleared; stand=-716.6/550.8/-299.6; fight=spot
+123. **Dark Iron Agent** *(optional)* — entry 6212 @ (-755.6, 580.2, -303.7) — the way to Mekgineer Thermaplugg: an Arcane Nullifier X-21 and a Dark Iron Agent; pulled back along the way already cleared; stand=-745/564/-303.5; fight=spot
+124. **Gnomeregan path spiral 1** *(optional)* — entry 1 @ (-754, 580, -304) — path anchor: lower spiral ramp (first turn) (a second ramp winds above it to the Dark Iron Ambassador)
+125. **Dark Iron Agent** *(optional)* — entry 6212 @ (-751, 604.8, -306) — the way to Mekgineer Thermaplugg: a Dark Iron Agent and a Mechanized Guardian; pulled back along the way already cleared; stand=-753/585.7/-303.5; fight=spot
+126. **Dark Iron Agent** *(optional)* — entry 6212 @ (-743.1, 622.6, -312.7) — the way to Mekgineer Thermaplugg: two Dark Iron Agents and a Mechanized Guardian; pulled back along the way already cleared; stand=-749.4/609.1/-307.9; fight=spot
+127. **Arcane Nullifier X-21** *(optional)* — entry 6232 @ (-737.3, 659.8, -323.5) — the way to Mekgineer Thermaplugg: two Dark Iron Agents and an Arcane Nullifier X-21; pulled back along the way already cleared; stand=-750/640/-317.4; fight=spot
+128. **Mechanized Guardian** *(optional)* — entry 6234 @ (-727.2, 693.4, -330.7) — the way to Mekgineer Thermaplugg: a Dark Iron Agent and a Mechanized Guardian; pulled back along the way already cleared; stand=-733.1/674.3/-328.4; fight=spot
+129. **Gnomeregan path spiral 3** *(optional)* — entry 1 @ (-724, 690, -331) — path anchor: foot of the spiral ramps
+130. **Gnomeregan path Crowd Pummeler 9-60 to Mekgineer Thermaplugg 17** *(optional)* — entry 1 @ (-708.5, 702.8, -330.7) — path anchor: the way from Crowd Pummeler 9-60 to Mekgineer Thermaplugg (the straight line leaves the mesh)
+131. **Dark Iron Agent** *(optional)* — entry 6212 @ (-688.2, 704.6, -330.7) — the way to Mekgineer Thermaplugg: lone Dark Iron Agent; pulled back along the way already cleared; stand=-708.5/702.8/-330.7; fight=spot
+132. **Mechanized Guardian** *(optional)* — entry 6234 @ (-664.3, 697.7, -331.7) — the way to Mekgineer Thermaplugg: a Dark Iron Agent and a Mechanized Guardian; pulled back along the way already cleared; stand=-684.5/703.4/-330.7; fight=spot
+133. **Gnomeregan path final passage** *(optional)* — entry 1 @ (-663, 695, -332) — path anchor: passage east to the door of the final chamber
+134. **Gnomeregan path Crowd Pummeler 9-60 to Mekgineer Thermaplugg 18** *(optional)* — entry 1 @ (-651.9, 684.7, -326.5) — path anchor: the way from Crowd Pummeler 9-60 to Mekgineer Thermaplugg (a leg of 74 yd of path and the straight line leaves the mesh)
+135. **path Crowd Pummeler 9-60 to Mekgineer Thermaplugg 1** *(optional)* — entry 1 @ (-659.9, 683.7, -326.8) — path anchor: the way from Crowd Pummeler 9-60 to Mekgineer Thermaplugg (the straight line leaves the mesh)
+136. **Dark Iron Agent** *(optional)* — entry 6212 @ (-705.8, 692.9, -318) — the way to Mekgineer Thermaplugg: three Dark Iron Agents
+137. **Gnomeregan path Crowd Pummeler 9-60 to Mekgineer Thermaplugg 19** *(optional)* — entry 1 @ (-717.1, 687, -317.7) — path anchor: the way from Crowd Pummeler 9-60 to Mekgineer Thermaplugg (a leg of 125 yd of path and the straight line leaves the mesh)
+138. **Gnomeregan path Crowd Pummeler 9-60 to Mekgineer Thermaplugg 20** *(optional)* — entry 1 @ (-720.2, 674.6, -317.6) — path anchor: the way from Crowd Pummeler 9-60 to Mekgineer Thermaplugg (a leg of 125 yd of path and the straight line leaves the mesh)
+139. **Gnomeregan path Crowd Pummeler 9-60 to Mekgineer Thermaplugg 21** *(optional)* — entry 1 @ (-730.3, 635, -304.2) — path anchor: the way from Crowd Pummeler 9-60 to Mekgineer Thermaplugg (a leg of 125 yd of path and the straight line leaves the mesh)
+140. **Gnomeregan path Crowd Pummeler 9-60 to Mekgineer Thermaplugg 22** *(optional)* — entry 1 @ (-739.2, 599.7, -291.9) — path anchor: the way from Crowd Pummeler 9-60 to Mekgineer Thermaplugg (a leg of 125 yd of path and the straight line leaves the mesh)
+141. **Dark Iron Agent** *(optional)* — entry 6212 @ (-742.2, 581.6, -291) — the way to Mekgineer Thermaplugg: three Dark Iron Agents
+142. **Gnomeregan path Crowd Pummeler 9-60 to Mekgineer Thermaplugg 23** *(optional)* — entry 1 @ (-736.2, 569.7, -290.8) — path anchor: the way from Crowd Pummeler 9-60 to Mekgineer Thermaplugg (the straight line leaves the mesh)
+143. **Dark Iron Ambassador** *(optional)* — entry 6228 @ (-718.1, 565.2, -289.1) — rare (present in 15 percent of the runs); top of the upper spiral ramp north of the foot of the ramps; the walk is left out when he is not there
+144. **Gnomeregan path Crowd Pummeler 9-60 to Mekgineer Thermaplugg 24** *(optional)* — entry 1 @ (-736, 569.5, -290.8) — path anchor: the way from Crowd Pummeler 9-60 to Mekgineer Thermaplugg (a leg of 241 yd of path and the straight line leaves the mesh)
+145. **Gnomeregan path Crowd Pummeler 9-60 to Mekgineer Thermaplugg 25** *(optional)* — entry 1 @ (-743.6, 582.7, -290.7) — path anchor: the way from Crowd Pummeler 9-60 to Mekgineer Thermaplugg (a leg of 241 yd of path and the straight line leaves the mesh)
+146. **Gnomeregan path Crowd Pummeler 9-60 to Mekgineer Thermaplugg 26** *(optional)* — entry 1 @ (-739.3, 599.3, -291.7) — path anchor: the way from Crowd Pummeler 9-60 to Mekgineer Thermaplugg (a leg of 241 yd of path and the straight line leaves the mesh)
+147. **Gnomeregan path Crowd Pummeler 9-60 to Mekgineer Thermaplugg 27** *(optional)* — entry 1 @ (-730.4, 634.6, -304) — path anchor: the way from Crowd Pummeler 9-60 to Mekgineer Thermaplugg (a leg of 241 yd of path and the straight line leaves the mesh)
+148. **Gnomeregan path Crowd Pummeler 9-60 to Mekgineer Thermaplugg 28** *(optional)* — entry 1 @ (-720.1, 675.1, -317.6) — path anchor: the way from Crowd Pummeler 9-60 to Mekgineer Thermaplugg (a leg of 241 yd of path and the straight line leaves the mesh)
+149. **Gnomeregan path Crowd Pummeler 9-60 to Mekgineer Thermaplugg 29** *(optional)* — entry 1 @ (-717.4, 686.6, -317.7) — path anchor: the way from Crowd Pummeler 9-60 to Mekgineer Thermaplugg (a leg of 241 yd of path and the straight line leaves the mesh)
+150. **Gnomeregan path Crowd Pummeler 9-60 to Mekgineer Thermaplugg 30** *(optional)* — entry 1 @ (-704.4, 694.4, -317.7) — path anchor: the way from Crowd Pummeler 9-60 to Mekgineer Thermaplugg (a leg of 241 yd of path and the straight line leaves the mesh)
+151. **Gnomeregan path Crowd Pummeler 9-60 to Mekgineer Thermaplugg 31** *(optional)* — entry 1 @ (-659.7, 683.7, -326.8) — path anchor: the way from Crowd Pummeler 9-60 to Mekgineer Thermaplugg (a leg of 241 yd of path and the straight line leaves the mesh)
+152. **Gnomeregan path Crowd Pummeler 9-60 to Mekgineer Thermaplugg 32** *(optional)* — entry 1 @ (-649.7, 684.7, -326.4) — path anchor: the way from Crowd Pummeler 9-60 to Mekgineer Thermaplugg (a leg of 241 yd of path and the straight line leaves the mesh)
+153. **Dark Iron Agent** *(optional)* — entry 6212 @ (-626.6, 695.1, -327) — the way to Mekgineer Thermaplugg: an Arcane Nullifier X-21, a Dark Iron Agent and a Mechanized Guardian
+154. **The Final Chamber** **[door]** `gameobject` — entry 142207 @ (-618.608, 691.118, -327.049) — no script opens it; the leader opens it by hand before the walk goes through
+155. **Leprous Machinesmith** *(optional)* — entry 6224 @ (-589.4, 686.1, -327) — the way to Mekgineer Thermaplugg: five Leprous Machinesmiths and two Mechanized Guardians
+156. **Gnomeregan path Crowd Pummeler 9-60 to Mekgineer Thermaplugg 33** *(optional)* — entry 1 @ (-561, 677.3, -327) — path anchor: the way from Crowd Pummeler 9-60 to Mekgineer Thermaplugg (a leg of 61 yd of path)
+157. **Mekgineer Thermaplugg** — entry 7800 @ (-531.3, 670.2, -325.2) — buttons must be pressed during fight (scripted): six Buttons around the room each stop one Gnome Face that sends Walking Bombs; the module has no button mechanism and does not press them
 ### Razorfen Kraul (LFD 16, map 47)
 
 1. **Razorfen Quilguard** *(optional)* — entry 4436 @ (1997, 1606, 82) — entrance corridor: first pack at the junction with the way north (a Handler and two Quilguards)

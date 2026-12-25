@@ -77,7 +77,7 @@ table above, so a level can lag behind the latest campaign.
 | Classic | Dire Maul - East | Route data only |  |
 | Classic | Dire Maul - North | Route data only |  |
 | Classic | Dire Maul - West | Route data only |  |
-| Classic | Gnomeregan | Route data only |  |
+| Classic | Gnomeregan | Experimental | 25 of 32 runs at levels 25 and 28 reached the route end; the spiral before Mekgineer Thermaplugg and the Holdout ramp cost most of the wipes, and party P3 reached the end in 2 of 8 runs; Blastmaster Emi Shortfuse and the Grubbis event are not played |
 | Classic | Lower Blackrock Spire | Route data only |  |
 | Classic | Maraudon - Orange Crystals | Route data only |  |
 | Classic | Maraudon - Pristine Waters | Route data only |  |

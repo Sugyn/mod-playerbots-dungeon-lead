@@ -58,7 +58,7 @@ struct DungeonRouteStep
     // holds this step's fight (DungeonLeadKernel::ParseStandNote). Parsed once at load.
     bool hasStand = false;
     float standX = 0.f, standY = 0.f, standZ = 0.f;
-    // Boss, required and event rows: the creature entries named by `first=<entry>[/<entry>...]` in the
+    // Boss, required, optional (not path anchors) and event rows: the creature entries named by `first=<entry>[/<entry>...]` in the
     // note, which the party kills before the row's own unit while they live and are in the fight
     // (DungeonLeadKernel::ParseFirstNote). Parsed once at load; empty = none.
     std::vector<uint32_t> killFirst;
