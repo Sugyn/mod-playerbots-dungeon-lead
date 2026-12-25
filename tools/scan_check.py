@@ -10,6 +10,7 @@ route:
 
   door_row_before       a door row of the blocker's entry (within 10 yd of it) was walked before the leg began
   door_row_at_arrival   the leg ends at the blocker's own door row (the leader opens it on arrival)
+  use_row_object        the leg ends or starts at the `use` row of the blocker itself (an altar the leader stops beside)
   boss_row_before       the door's data names a creature whose death opens it, and a boss row of that creature
                         (or of the unit its note names with encounter=) was walked before the leg began
   (none)                a hit: nothing on the route opens it first - exit 1
@@ -94,7 +95,7 @@ def check(scan, routes, doors):
             why = S.judge_block(b, leg, rows, door_table.get(b.get("spawn_id")))
             if why is None and (lfg, b.get("spawn_id")) in ACCEPTED:
                 why = "accepted: " + ACCEPTED[(lfg, b["spawn_id"])]
-            if why is not None and b.get("cover", "none") == "none" and not why.startswith(("boss_row", "accepted")):
+            if why is not None and b.get("cover", "none") == "none" and not why.startswith(("boss_row", "use_row", "accepted")):
                 warn("cover_differs", f"{label}: {b.get('name')} guid {b.get('spawn_id')} is {why} here but the scan "
                      f"wrote cover none", leg=name)
             if why is None:

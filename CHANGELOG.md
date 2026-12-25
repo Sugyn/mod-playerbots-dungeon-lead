@@ -6,6 +6,15 @@ while the module is in alpha.
 
 ## [Unreleased]
 
+### Changed
+
+- Uldaman: the route uses the Altar of the Keepers and the Altar of Archaedas, opens the temple doors and ends at Archaedas. Ironaya needs the Staff of Prehistoria and is listed but not walked to. Groups that stand close together are pulled one at a time from a safe spot (update `0071_uldaman_altars.sql`; restart the worldserver after applying it).
+- `tools/scan_check.py` no longer reports an altar that the route itself uses as something in the way.
+
+### Fixed
+
+- Uldaman: an Alliance party no longer stops at Baelog, who is friendly to it and ended its run at the first step. Only a Horde party fights him.
+
 ## [0.21.0-alpha] - 2026-12-23
 
 Before you upgrade: this version needs a newer AzerothCore (Playerbot branch) and a newer mod-playerbots, because the module now reads spell cooldowns through the core's spell history. The minimum is AzerothCore `03fe795879c9` and mod-playerbots `b239315262c4`; older revisions do not build (see "Requirements" in the README). Load `sql/playerbots_dungeon_route.sql` again, and load `sql/playerbots_dungeon_threat.sql` too (its columns changed; with the old table the module logs an error and runs without it). Then build again and restart the worldserver.

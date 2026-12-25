@@ -110,6 +110,15 @@ class Gate(unittest.TestCase):
         fails, _ = run(None, scan_lines([1, 2, 3], [leg(0, 1, [block(along=10.0)]), leg(1, 2), leg(2, 3)]), routes_rows=rows)
         self.assertEqual(self.kinds(fails), ["blocked"])
 
+    def test_the_object_of_a_use_row_is_no_blocker_beside_that_row(self):
+        rows = [BOSS, route_row(2, "use", 500, 50, 1), NEXT]
+        beside = [leg(0, 1), leg(1, 2, [block(along=95.0)]), leg(2, 3, [block(along=2.0)])]
+        fails, _ = run(None, scan_lines([1, 2, 3], beside), routes_rows=rows)
+        self.assertEqual(fails, [])
+        far = [leg(0, 1, [block(along=10.0)]), leg(1, 2, [block(along=40.0)]), leg(2, 3, [block(along=60.0)])]
+        fails, _ = run(None, scan_lines([1, 2, 3], far), routes_rows=rows)
+        self.assertEqual(self.kinds(fails), ["blocked"] * 3)
+
     def door_data(self, why):
         return {900: {"guid": 900, "entry": 500, "name": "Door", "x": 50.0, "y": 0.0, "z": 10.0, "state": 1,
                       "opened_by": why}}

@@ -132,17 +132,23 @@ def judge_block(block, leg, rows, door):
     """Why a player may pass the blocker, or None when nothing on the route opens it first.
 
     block: a block record of a leg; leg: its leg record; rows: the route's CSV rows; door: the door table's entry
-    of the blocker (or None). Returns one of door_row_before, door_row_at_arrival, boss_row_before, or None.
+    of the blocker (or None). Returns one of use_row_object, door_row_before, door_row_at_arrival, boss_row_before, or None.
     """
     at = block.get("go_at") or block.get("at")
     from_step, to_step = int(leg["from_step"]), int(leg["to_step"])
     if block.get("entry") and at:
         for r in rows:
-            if r["kind"] != "door" or r["entry"] in ("", "NULL") or int(r["entry"]) != block["entry"]:
+            if r["kind"] not in ("door", "use") or r["entry"] in ("", "NULL") or int(r["entry"]) != block["entry"]:
                 continue
             if math.hypot(float(r["x"]) - at[0], float(r["y"]) - at[1]) > DOOR_ROW_RANGE:
                 continue
             step = int(r["step"])
+            if r["kind"] == "use":
+                # the object itself, such as an altar: the leader stops beside it and walks on around it
+                if (step == to_step and leg["length"] - block["along"] <= ARRIVAL_YD) or \
+                        (step == from_step and block["along"] <= ARRIVAL_YD):
+                    return "use_row_object"
+                continue
             if step <= from_step:
                 return "door_row_before"
             if step == to_step and leg["length"] - block["along"] <= ARRIVAL_YD:
