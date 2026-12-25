@@ -140,10 +140,13 @@ namespace
         Player* bot = botAI->GetBot();
         Group* group = bot->GetGroup();
         Creature* unit = target->ToCreature();
-        if (!group || !unit || !bot->GetMap() || !PullStandCovers(sDungeonLeadConfig.dungeonLeadTankStand, bot->GetMap()->IsHeroic()))
+        bool const rowKeepsSpot = DungeonPullController::RowKeepsSpot(bot);
+        if (!group || !unit || !bot->GetMap() ||
+            !StandRuleCovers(sDungeonLeadConfig.dungeonLeadTankStand, bot->GetMap()->IsHeroic(), rowKeepsSpot))
             return false;
         uint32 const now = std::max<uint32>(getMSTime(), 1);
         TankStandFacts f;
+        f.rowKeepsSpot = rowKeepsSpot;
         f.inCombat = bot->IsInCombat();
         f.boss = unit->IsDungeonBoss() || unit->isWorldBoss();
         f.targetFights = unit->IsInCombat();
@@ -151,17 +154,17 @@ namespace
         f.targetYd = bot->GetDistance(unit);
         if (Unit* victim = unit->GetVictim())
             if (Player* victimPlayer = victim->GetCharmerOrOwnerPlayerOrPlayerItself())
-                f.targetOnMember = victimPlayer != bot && bot->IsInSameGroupWith(victimPlayer);
-        if (f.inCombat && !f.boss && f.targetFights && !f.targetMoves && !f.targetOnMember && f.targetYd > kTankStandReachYd)
-        {
-            for (GroupReference* ref = group->GetFirstMember(); ref && !f.rangedUp; ref = ref->next())
             {
-                Player* m = ref->GetSource();
-                f.rangedUp = m && m != bot && m->IsInWorld() && m->IsAlive() && m->GetMap() == bot->GetMap() &&
-                             PlayerbotAI::IsRanged(m) && !PlayerbotAI::IsHeal(m, /*bySpec*/ true) &&
-                             m->GetDistance(unit) <= kFarFightHealNearYd && m->IsWithinLOSInMap(unit);
+                f.targetOnMember = victimPlayer != bot && bot->IsInSameGroupWith(victimPlayer);
+                f.targetBeatsMember = f.targetOnMember && unit->IsWithinMeleeRange(victim);
             }
-            f.idleNearTarget = f.rangedUp && IdleBeside(bot, st, unit, now);
+        bool const goesToMember = f.targetOnMember && !(rowKeepsSpot && f.targetYd > kPullStandAwayYd);
+        bool const walksOff = rowKeepsSpot && f.targetMoves && f.targetYd > kPullStandAwayYd;
+        if (f.inCombat && !f.boss && f.targetFights && (!f.targetMoves || walksOff) && !goesToMember &&
+            f.targetYd > kTankStandReachYd)
+        {
+            f.rangedUp = DungeonPullController::RangedCanHit(bot, unit);
+            f.idleNearTarget = (f.rangedUp || walksOff) && IdleBeside(bot, st, unit, now);
         }
         if (st.tankStandGuid != unit->GetGUID() || !st.tankStandAskedTs ||
             getMSTimeDiff(st.tankStandAskedTs, now) >= kTankStandQuietMs)
@@ -348,7 +351,7 @@ float DungeonLeadMultiplier::GetValue(Action* action)
         if (gapCloser)
             return ChargeHeld(botAI, st, target, chaseAllowed) ? 0.0f : 1.0f;
         if (chaseAllowed)
-            return name == "reach melee" && target && sDungeonLeadConfig.dungeonLeadTankStand && TankStandHeld(botAI, st, target)
+            return name == "reach melee" && target && TankStandHeld(botAI, st, target)
                        ? 0.0f
                        : 1.0f;
         if (!st.lastLeashLogTs || GetMSTimeDiffToNow(st.lastLeashLogTs) > 5000)
@@ -437,8 +440,9 @@ float DungeonLeadFightMultiplier::GetValue(Action* action)
     if (sDungeonLeadConfig.dungeonLeadThreatHold && DungeonLead::ThreatHold::Vetoed(botAI, action))
         return 0.0f;
     // A melee damage dealer does not run or charge at a unit that stands away from the tank beside an idle group
-    // (DungeonPullController::MeleeStandHolds). (the setting is asked for first: the action's target is worked out only with it)
-    if (sDungeonLeadConfig.dungeonLeadMeleeStand &&
+    // (DungeonPullController::MeleeStandHolds). (the setting and the routes are asked first: the action's target is worked out
+    // only with them)
+    if ((sDungeonLeadConfig.dungeonLeadMeleeStand || sDungeonRouteMgr.AnyFightAtSpot()) &&
         (action->getName() == "reach melee" || DungeonLeadKernel::IsGapCloserAction(action->getName())))
     {
         Unit* target = action->GetTarget();

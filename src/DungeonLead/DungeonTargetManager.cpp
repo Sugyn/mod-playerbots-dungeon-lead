@@ -480,7 +480,8 @@ bool DungeonTargetManager::Update(PlayerbotAI* botAI)
             t.ccRefused = std::find(st.ccFailed.begin(), st.ccFailed.end(), guid) != st.ccFailed.end();
             t.fleeing = fleeing;
             t.killFirst = killFirst && std::find(killFirst->begin(), killFirst->end(), c->GetEntry()) != killFirst->end();
-            if (inCombat && DungeonLeadKernel::PullStandCovers(sDungeonLeadConfig.dungeonLeadMeleeStand, heroicMap))
+            if (inCombat && DungeonLeadKernel::StandRuleCovers(sDungeonLeadConfig.dungeonLeadMeleeStand, heroicMap,
+                                                               DungeonPullController::RowKeepsSpot(bot)))
             {
                 float const tankYd = bot->GetDistance(c);
                 t.apart = DungeonLeadKernel::UnitStandsApart(

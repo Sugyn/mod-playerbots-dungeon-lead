@@ -314,8 +314,7 @@ namespace
                 (!sDungeonLeadConfig.dungeonLeadPetHold ||
                  (ctx->GetStrategy("dungeon lead pet") != nullptr && ctx->GetAction("dungeon lead pet hold") != nullptr));
             // the holds of the damage dealers (a name that is not there would be left out of the session's set without a word)
-            bool const fight = (!sDungeonLeadConfig.dungeonLeadThreatHold && !sDungeonLeadConfig.dungeonLeadMeleeStand) ||
-                               ctx->GetStrategy("dungeon lead fight") != nullptr;
+            bool const fight = ctx->GetStrategy("dungeon lead fight") != nullptr;
             bool const all = strategy && action && trigger && formation && avoidAoe && dodge && ccStrategies && fight;
             (all ? ok : failed)++;
             if (all)

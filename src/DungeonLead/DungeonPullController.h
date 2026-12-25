@@ -118,6 +118,12 @@ namespace DungeonPullController
     // From a member's own AI: a melee damage dealer makes no run and no charge at `target` now
     // (AiPlayerbot.DungeonLead.MeleeStand, DungeonLeadKernel::DecideMeleeStand).
     bool MeleeStandHolds(PlayerbotAI* botAI, Unit* target);
+    // A living ranged damage dealer of the leader's party, other than the leader, stands near enough to the target and sees it
+    bool RangedCanHit(Player* leader, Unit* target);
+
+    // The route row `leader` is at keeps its fight at the stand spot (`fight=spot`, DungeonLeadKernel::ParseFightNote): a
+    // copy the controller's pass publishes, for the members' own ticks.
+    bool RowKeepsSpot(Player* leader);
 
     // An idle enemy would notice `bot` at the place of `target` (a search of the grid: ask where it decides something).
     bool IdleEnemyBeside(Player* bot, Unit* target);

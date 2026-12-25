@@ -2957,6 +2957,13 @@ namespace
         Check(with([](MeleeStandFacts& g) { g.tankUp = false; }) == MeleeStand::NoTank, "no tank to stay with");
         Check(with([](MeleeStandFacts& g) { g.msHeld = kMeleeStandMaxMs - 1; }) == MeleeStand::Stay, "still waiting before the bound");
         Check(with([](MeleeStandFacts& g) { g.msHeld = kMeleeStandMaxMs; }) == MeleeStand::TimeLimit, "the wait is bounded");
+        Check(with([](MeleeStandFacts& g) { g.rowKeepsSpot = g.rangedUp = true; g.msHeld = kRowSpotMaxMs - 1; }) == MeleeStand::Stay,
+              "fight=spot: the melee waits longer while a ranged member can kill the unit");
+        Check(with([](MeleeStandFacts& g) { g.rowKeepsSpot = g.rangedUp = true; g.msHeld = kRowSpotMaxMs; }) == MeleeStand::TimeLimit,
+              "fight=spot: that wait is bounded too");
+        Check(with([](MeleeStandFacts& g) { g.rowKeepsSpot = true; g.msHeld = kMeleeStandMaxMs; }) == MeleeStand::TimeLimit,
+              "fight=spot: nobody can hit it from the spot, so the wait is the usual one");
+        Check(MeleeStandMaxMs(false, true) == kMeleeStandMaxMs, "a row without fight=spot keeps the usual bound");
         // the bound of a fight is not started again by the pause between two questions in it
         Check(kMeleeStandLookMs < kMeleeStandQuietMs && kMeleeStandQuietMs < kMeleeStandMaxMs, "the times fit together");
     }
@@ -12556,6 +12563,14 @@ namespace
             Check(ParseTeamNote(bad) == TeamNoteKind::Malformed, "another value -> malformed");
         Check(ParseTeamNote("steam=x; team=horde") == TeamNoteKind::Horde, "a later real token is found past a lookalike");
 
+        // `fight=spot`: the fight is kept at the row's stand spot
+        for (char const* good : {"stand=1/2/3; fight=spot", "fight=spot; stand=1/2/3", "(fight=spot)", "fight=spot, x"})
+            Check(ParseFightNote(good) == FightNoteKind::Spot, "fight=spot anywhere in the note");
+        for (char const* none : {"", "the fight at the spot", "prefight=spot"})
+            Check(ParseFightNote(none) == FightNoteKind::None, "no token -> none");
+        for (char const* bad : {"fight=", "fight=Spot", "fight=spots", "fight=spot1", "fight=here"})
+            Check(ParseFightNote(bad) == FightNoteKind::Malformed, "another value -> malformed");
+
         // a pack's lock to creatures that are gone (their group was respawned as new objects)
         Check(PackLockStale(3, 0, false, kPackLockGoneMs), "locked to three creatures, none in the world for the wait, no fight: stale");
         Check(!PackLockStale(3, 0, false, kPackLockGoneMs - 1), "gone for less than the wait (the respawn gap): not stale yet");
@@ -15012,8 +15027,35 @@ void TestTankStand()
     Check(with([](TankStandFacts& g) { g.targetYd = kTankStandReachYd; }) == TankStand::Close, "one at the tank is fought");
     Check(with([](TankStandFacts& g) { g.targetOnMember = true; }) == TankStand::OnMember, "one that beats a member is taken");
     Check(with([](TankStandFacts& g) { g.rangedUp = false; }) == TankStand::NoRanged, "nobody else can reach it");
+    // a row that keeps its fight at the spot
+    Check(with([](TankStandFacts& g) { g.rowKeepsSpot = g.targetOnMember = true; }) == TankStand::Stay,
+          "fight=spot: a caster far off that casts at a member is left to the ranged members");
+    Check(with([](TankStandFacts& g) { g.rowKeepsSpot = g.targetOnMember = true; g.targetYd = kPullStandAwayYd; }) == TankStand::OnMember,
+          "fight=spot: one that beats a member near the tank is taken");
+    Check(with([](TankStandFacts& g) { g.rowKeepsSpot = g.targetOnMember = g.targetBeatsMember = true; }) == TankStand::OnMember,
+          "fight=spot: one that stands at a member and beats it is taken, however far off");
+    Check(with([](TankStandFacts& g) { g.rowKeepsSpot = g.targetOnMember = g.targetBeatsMember = g.targetMoves = true; }) == TankStand::OnMember,
+          "fight=spot: also while it moves with that member");
+    Check(with([](TankStandFacts& g) { g.rowKeepsSpot = g.boss = true; }) == TankStand::NoCase, "fight=spot: a boss is fought where it stands");
+    Check(with([](TankStandFacts& g) { g.rowKeepsSpot = true; g.msHeld = kRowSpotMaxMs - 1; }) == TankStand::Stay,
+          "fight=spot: the tank waits longer for a caster that stays with its camp");
+    Check(with([](TankStandFacts& g) { g.rowKeepsSpot = true; g.msHeld = kRowSpotMaxMs; }) == TankStand::TimeLimit,
+          "fight=spot: the wait is bounded all the same");
+    Check(StandRuleCovers(kPullStandOff, false, true) && !StandRuleCovers(kPullStandOff, true, false) &&
+              StandRuleCovers(kPullStandHeroic, true, false) && !StandRuleCovers(kPullStandHeroic, false, false),
+          "the rule holds by its setting or by the row");
     Check(with([](TankStandFacts& g) { g.idleNearTarget = false; }) == TankStand::Clear, "nobody idle there: go");
     Check(with([](TankStandFacts& g) { g.msHeld = kTankStandMaxMs - 1; }) == TankStand::Stay, "still waiting before the bound");
+    auto const walker = [&](auto change)
+    {
+        return with([&](TankStandFacts& g) { g.rowKeepsSpot = g.targetMoves = true; g.targetYd = 30.0f; g.rangedUp = false; change(g); });
+    };
+    Check(walker([](TankStandFacts&) {}) == TankStand::Stay, "fight=spot: a patrol that walks off beside the next group is not followed");
+    Check(walker([](TankStandFacts& g) { g.targetOnMember = true; }) == TankStand::Stay, "fight=spot: nor when it is after another member");
+    Check(walker([](TankStandFacts& g) { g.idleNearTarget = false; }) == TankStand::Clear, "nobody idle beside it: the tank may go");
+    Check(walker([](TankStandFacts& g) { g.targetYd = 10.0f; }) == TankStand::NoCase, "one that walks near the tank is fought");
+    Check(walker([](TankStandFacts& g) { g.msHeld = kRowSpotMaxMs; }) == TankStand::TimeLimit, "bounded like the other waits");
+    Check(walker([](TankStandFacts& g) { g.rowKeepsSpot = false; }) == TankStand::NoCase, "a row without the note: as before");
     Check(with([](TankStandFacts& g) { g.msHeld = kTankStandMaxMs; }) == TankStand::TimeLimit, "the wait is bounded");
 }
 

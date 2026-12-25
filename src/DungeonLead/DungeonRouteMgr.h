@@ -62,6 +62,8 @@ struct DungeonRouteStep
     // note, which the party kills before the row's own unit while they live and are in the fight
     // (DungeonLeadKernel::ParseFirstNote). Parsed once at load; empty = none.
     std::vector<uint32_t> killFirst;
+    // With a stand spot: `fight=spot` in the note, the tank and the melee stay at it (DungeonLeadKernel::ParseFightNote).
+    bool fightAtSpot = false;
     // Path anchor rows: the zone named by `near=<x>/<y>/<z>/<r>` in the note, the only place the row is walked
     // from (DungeonLeadKernel::ParseNearNote). Parsed once at load.
     bool hasNear = false;
@@ -1075,6 +1077,8 @@ public:
     // Digest of the route table as loaded (normalized rows, load order) and its row count.
     std::string RouteDigest();
     uint32 RouteRows();
+    // Whether any loaded row keeps its fight at the spot (DungeonRouteStep::fightAtSpot).
+    bool AnyFightAtSpot();
     std::vector<DungeonRoute const*> GetByMap(uint32 mapId, uint32 difficulty);
 
     // DungeonLeadState is only ever read/written by its own bot's own AI update and the world-thread
@@ -1152,6 +1156,7 @@ private:
     std::unordered_map<uint32, DungeonRoute> routes;
     std::string routeDigest = "unknown";
     uint32 routeRows = 0;
+    bool anyFightAtSpot = false;  // written by Load() only
     std::unordered_map<ObjectGuid, DungeonLeadState> states;
     RunEndObserver queueRunObserver;  // under mtx
     std::unordered_map<uint32, std::unordered_set<uint32>> killedByInstance;

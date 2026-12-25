@@ -781,7 +781,8 @@ namespace
                     WithCcHold(WithCcOpen(WithConeDodge(WithAvoidAoe(leaderRole ? LeaderCombatStrategies(uint32(who->getClass()))
                                                                                 : WithFightHolds(FollowerCombatStrategies(),
                                                                                                  sDungeonLeadConfig.dungeonLeadThreatHold,
-                                                                                                 sDungeonLeadConfig.dungeonLeadMeleeStand),
+                                                                                                 sDungeonLeadConfig.dungeonLeadMeleeStand ||
+                                                                                                     sDungeonRouteMgr.AnyFightAtSpot()),
                                                                      keepAvoidAoe),
                                                         sDungeonLeadConfig.dungeonLeadConeDodge), keepCcOpen), keepCcHold),
                     keepInterrupts), keepPetHold), canCreate);
